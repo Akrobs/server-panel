@@ -153,21 +153,35 @@ if ($view === 'licenses') {
                 $msg = '<p class="alert">Срок действия укажите датой или оставьте пустым.</p>';
             } else {
                 $key = hub_license_new_key();
-                $all = [$key => ['owner' => $owner, 'note' => hub_clean_text($_POST['note'] ?? '', 300), 'expires' => $exp, 'revoked' => false, 'created' => time(), 'seen' => []]] + $all;
+                $all = [$key => ['owner' => $owner, 'contact' => '', 'purpose' => '', 'note' => hub_clean_text($_POST['note'] ?? '', 300), 'expires' => $exp, 'revoked' => false, 'paused' => false, 'pending' => false, 'source' => 'manual', 'created' => time(), 'seen' => []]] + $all;
                 $msg = '<p class="ok">Лицензия выдана. Ключ: <b class="mono">' . $key . '</b> — передайте его владельцу, он вводит ключ в панели: «Настройки» → «Лицензия».</p>';
             }
-        } elseif (isset($all[$key]) && in_array($op, ['revoke', 'restore', 'delete'], true)) {
+        } elseif ($op === 'auto_on' || $op === 'auto_off') {
+            $c = hub_cfg();
+            $c['lic_auto'] = $op === 'auto_on';
+            hub_cfg_save($c);
+            $msg = '<p class="ok">' . ($op === 'auto_on' ? 'Заявки из панелей одобряются сразу.' : 'Заявки из панелей ждут вашего одобрения.') . '</p>';
+        } elseif (isset($all[$key]) && in_array($op, ['approve', 'pause', 'resume', 'revoke', 'restore', 'delete'], true)) {
             if ($op === 'delete') {
                 unset($all[$key]);
+            } elseif ($op === 'approve') {
+                $all[$key]['pending'] = false;
+            } elseif ($op === 'pause' || $op === 'resume') {
+                $all[$key]['paused'] = $op === 'pause';
             } else {
                 $all[$key]['revoked'] = $op === 'revoke';
             }
-            $msg = '<p class="ok">' . ['revoke' => 'Лицензия отозвана. Панель узнает об этом в течение суток.', 'restore' => 'Лицензия снова действует.', 'delete' => 'Лицензия удалена.'][$op] . '</p>';
+            $msg = '<p class="ok">' . ['approve' => 'Заявка одобрена, лицензия действует.', 'pause' => 'Лицензия приостановлена. Панель узнает об этом в течение суток.', 'resume' => 'Лицензия снова действует.',
+                'revoke' => 'Лицензия заблокирована. Панель узнает об этом в течение суток.', 'restore' => 'Блокировка снята.', 'delete' => 'Лицензия удалена.'][$op] . '</p>';
         }
         hub_licenses_save($all);
     }
-    $names = ['active' => ['ok', 'Действует'], 'revoked' => ['bad', 'Отозвана'], 'expired' => ['warn', 'Истекла']];
-    $b = $msg . '<form class="panel form" method="post" action="index.php?v=licenses" autocomplete="off">' . $csrf . '<input type="hidden" name="op" value="create"><h2>Выдать лицензию</h2><div class="row">'
+    $auto = !empty(hub_cfg()['lic_auto']);
+    $names = ['active' => ['ok', 'Действует'], 'revoked' => ['bad', 'Заблокирована'], 'expired' => ['warn', 'Истекла'], 'paused' => ['warn', 'Приостановлена'], 'pending' => ['info', 'Ждёт одобрения']];
+    $b = $msg . '<section class="panel"><div class="lic-row" style="padding:0"><div><b>Заявки из панелей</b> <span class="badge ' . ($auto ? 'ok' : 'warn') . '">' . ($auto ? 'одобряются сразу' : 'ждут одобрения') . '</span>'
+        . '<div class="muted">Пользователь запрашивает лицензию прямо в панели. ' . ($auto ? 'Ключ выдаётся сразу; вы получаете уведомление и можете приостановить или заблокировать лицензию.' : 'Ключ начнёт действовать после вашего одобрения.') . '</div></div>'
+        . '<form method="post" action="index.php?v=licenses">' . $csrf . '<button class="btn" type="submit" name="op" value="' . ($auto ? 'auto_off' : 'auto_on') . '">' . ($auto ? 'Одобрять вручную' : 'Одобрять сразу') . '</button></form></div></section>'
+        . '<form class="panel form" method="post" action="index.php?v=licenses" autocomplete="off">' . $csrf . '<input type="hidden" name="op" value="create"><h2>Выдать лицензию</h2><div class="row">'
         . '<label style="flex:2;min-width:220px">Кому<input name="owner" required placeholder="ООО «Ромашка», Иван Петров"></label>'
         . '<label style="flex:1;min-width:160px">Действует до <span class="muted">пусто — бессрочно</span><input type="date" name="expires"></label></div>'
         . '<label>Заметка для себя<input name="note" placeholder="хостинг на 40 сайтов, оплачено до…"></label><div><button class="btn primary" type="submit">Выдать ключ</button></div></form>';
@@ -176,7 +190,8 @@ if ($view === 'licenses') {
     } else {
         $b .= '<section class="panel lic">';
         foreach ($all as $key => $lic) {
-            $st = $names[hub_license_status($lic)];
+            $state = hub_license_status($lic);
+            $st = $names[$state];
             $seen = (array) ($lic['seen'] ?? []);
             $last = $seen ? max(array_column($seen, 'time')) : 0;
             $btn = function (string $op, string $label, string $cls = '') use ($csrf, $key): string {
@@ -185,8 +200,11 @@ if ($view === 'licenses') {
             $b .= '<div class="lic-row"><div><b>' . hub_h($lic['owner']) . '</b> <span class="badge ' . $st[0] . '">' . $st[1] . '</span><div class="mono">' . hub_h($key) . '</div><div class="muted">'
                 . 'выдана ' . date('d.m.Y', (int) $lic['created']) . ' · ' . ($lic['expires'] !== '' ? 'до ' . date('d.m.Y', (int) strtotime($lic['expires'])) : 'бессрочно')
                 . ' · серверов: ' . count($seen) . ($last ? ' · последняя проверка ' . date('d.m.Y H:i', $last) : ' · панель ещё не обращалась')
+                . (($lic['source'] ?? '') === 'request' ? '<br>Заявка из панели · ' . (($lic['purpose'] ?? '') === 'clients' ? 'услуги клиентам' : 'свои сайты') . ' · связь: ' . hub_h($lic['contact'] ?? '') : '')
                 . ($lic['note'] !== '' ? '<br>' . hub_h($lic['note']) : '') . '</div></div><div class="row">'
-                . (empty($lic['revoked']) ? $btn('revoke', 'Отозвать') : $btn('restore', 'Вернуть')) . $btn('delete', 'Удалить', 'danger') . '</div></div>';
+                . ($state === 'pending' ? $btn('approve', 'Одобрить', 'primary') : '')
+                . (empty($lic['revoked']) && $state !== 'pending' ? (empty($lic['paused']) ? $btn('pause', 'Приостановить') : $btn('resume', 'Возобновить')) : '')
+                . (empty($lic['revoked']) ? $btn('revoke', 'Заблокировать') : $btn('restore', 'Снять блокировку')) . $btn('delete', 'Удалить', 'danger') . '</div></div>';
         }
         $b .= '</section>';
     }

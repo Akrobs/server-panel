@@ -360,7 +360,7 @@ function page_ai(): void
             return;
         }
         $res = license_post(form_post());
-        if ($res && $res[0] === 0 && feature_allowed('ai')) {
+        if ($res && feature_allowed('ai')) {
             header('Location: ?p=ai');
             exit;
         }

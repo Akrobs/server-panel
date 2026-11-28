@@ -2224,10 +2224,26 @@ function alerts_send(string $text): array
     return tg_call($c['token'], 'sendMessage', ['chat_id' => $c['chat_id'], 'text' => $text, 'disable_web_page_preview' => 'true']);
 }
 
+/** Доступна ли функция: действует лицензия или автор открыл функцию всем (файл POLICY). */
+function license_allows(string $feature): bool
+{
+    $panel = is_file(PANEL_CFG) ? (array) (include PANEL_CFG) : [];
+    $dir = (string) ($panel['data_dir'] ?? '/var/lib/dewiar-panel');
+    $l = json_decode((string) @file_get_contents("$dir/license.json"), true);
+    if (is_array($l) && ($l['status'] ?? '') === 'active') {
+        return true;
+    }
+    $p = json_decode((string) @file_get_contents("$dir/cache-policy.json"), true);
+    if (!is_array($p)) {
+        $p = json_decode((string) @file_get_contents('/opt/dewiar-panel/POLICY'), true);
+    }
+    return !empty($p['free'][$feature]);
+}
+
 function alerts_run(): void
 {
     $c = alerts_cfg();
-    if (!$c['enabled']) {
+    if (!$c['enabled'] || !license_allows('alerts')) {
         exit(0);
     }
     $r = $c['rules'];

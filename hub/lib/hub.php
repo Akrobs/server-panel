@@ -87,7 +87,7 @@ function hub_cfg(bool $fresh = false): array
                 hub_data_write("$dir/settings.php", $c);
             }
         }
-        $c += ['admin_hash' => '', 'tg_token' => '', 'tg_chat' => '', 'tg_bot' => '', 'secret' => ''];
+        $c += ['admin_hash' => '', 'tg_token' => '', 'tg_chat' => '', 'tg_bot' => '', 'secret' => '', 'lic_auto' => true];
     }
     return $c;
 }
@@ -292,11 +292,17 @@ function hub_license_new_key(): string
     return 'DWR-' . implode('-', $parts);
 }
 
-/** Состояние лицензии: active, revoked, expired. */
+/** Состояние лицензии: pending (ждёт одобрения), revoked (заблокирована), paused (приостановлена), expired, active. */
 function hub_license_status(array $lic): string
 {
     if (!empty($lic['revoked'])) {
         return 'revoked';
+    }
+    if (!empty($lic['pending'])) {
+        return 'pending';
+    }
+    if (!empty($lic['paused'])) {
+        return 'paused';
     }
     return ($lic['expires'] ?? '') !== '' && strtotime($lic['expires'] . ' 23:59:59') < time() ? 'expired' : 'active';
 }

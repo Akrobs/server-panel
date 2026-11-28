@@ -14,7 +14,7 @@ curl -fsSL https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/ge
 
 ![Главная страница](docs/home.png)
 
-> **Версия 0.15.0, ранняя.** Панель работает на реальном сервере автора, но ещё не прошла широкую
+> **Версия 0.16.0, ранняя.** Панель работает на реальном сервере автора, но ещё не прошла широкую
 > проверку и независимый аудит безопасности. Она управляет сервером с правами администратора,
 > учитывайте это. Для своих сайтов панель бесплатна, условия в разделе [«Лицензия»](#лицензия).
 
@@ -69,7 +69,7 @@ curl -fsSL https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/ge
 
 ![Подключение поставщика ИИ](docs/ai-setup.png)
 
-ИИ-помощник входит в лицензию, см. ниже.
+ИИ-помощник входит в лицензию. Она запрашивается прямо в панели и обычно выдаётся сразу, см. ниже.
 
 ## Возможности
 
@@ -79,7 +79,7 @@ curl -fsSL https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/ge
 | **Сайты** | Карточка на каждый сайт из действующей конфигурации nginx, включая созданные в FASTPANEL |
 | **SSL** | Выпуск и автопродление Let's Encrypt, wildcard-сертификаты через TXT-записи в DNS |
 | **Аналитика** | Посещаемость по журналам nginx: запросы, посетители, трафик, ошибки, популярные страницы, источники. Без счётчиков и сторонних сервисов |
-| **Оповещения** | Telegram: истекающие сертификаты, нехватка места и памяти, перегрузка, упавшие службы, всплески ошибок и трафика, новые письма в выбранных ящиках |
+| **Оповещения** (по лицензии) | Telegram: истекающие сертификаты, нехватка места и памяти, перегрузка, упавшие службы, всплески ошибок и трафика, новые письма в выбранных ящиках |
 | **Новый сайт** | PHP (отдельный пользователь и пул PHP-FPM), статический сайт, прокси на приложение |
 | **Git** | Выкладка сайта из GitHub, GitLab и других Git-серверов кнопкой или автоматически при отправке изменений |
 | **Приложения** | Установка WordPress одной кнопкой: сайт, база и файлы |
@@ -109,11 +109,12 @@ curl -fsSL https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/ge
 | **Бесплатно, без запроса** | Ставить панель на свои серверы и управлять своими сайтами, в том числе сайтами своей фирмы. Читать код и проверять его безопасность |
 | **Только с лицензией автора** | Оказывать на базе панели услуги другим (хостинг, администрирование), продавать её и встраивать в свои продукты. Изменять код и делать на его основе свои программы. Копировать и распространять панель |
 
-- Лицензия выдаётся ключом через https://dewiar.pro. Ключ вводится в панели: «Настройки» → «Лицензия».
-- **Ключ ничего не блокирует.** Без ключа, после его отзыва или если dewiar.pro недоступен, сайты
-  и управление ими работают как обычно.
-- Ключ открывает функции, которые автор оставил для владельцев лицензии. Сейчас это ИИ-помощник.
-  Обновления получают все.
+- Лицензия запрашивается прямо в панели: «Настройки» → «Лицензия» → «Получить лицензию». Заявка уходит автору
+  на dewiar.pro, обычно ключ выдаётся сразу. Автор может приостановить или заблокировать лицензию.
+- **Ключ ничего не блокирует.** Без ключа, после приостановки или блокировки, или если dewiar.pro недоступен,
+  сайты и управление ими работают как обычно.
+- Лицензия открывает функции, которые автор оставил для её владельцев. Сейчас это ИИ-помощник
+  и оповещения в Telegram. Обновления получают все.
 - Запросы на лицензию и сообщения об уязвимостях: через контакты на https://dewiar.pro.
   Об уязвимостях, пожалуйста, сообщайте лично, до публикации.
 
@@ -179,8 +180,9 @@ Google Диск, веб-почта, файловый менеджер.
 - Перед заменой сертификата или файла настроек прежняя версия сохраняется, при ошибке возвращается.
 - Панель ничего не отправляет наружу сама. Исключения: проверка новой версии на GitHub, Let's Encrypt
   и Telegram, если вы включили оповещения.
-- Панель с введённым ключом лицензии раз в сутки спрашивает у dewiar.pro, действует ли он, и передаёт
-  версию панели и случайный номер установки. Панель без ключа к dewiar.pro не обращается.
+- Заявка на лицензию отправляет на dewiar.pro то, что вы сами ввели в форму, версию панели и случайный
+  номер установки. Панель с ключом раз в сутки спрашивает, действует ли он. Панель без ключа
+  к dewiar.pro не обращается.
 - ИИ-помощник выключен, пока вы не вставите ключ поставщика. После подключения выбранному поставщику
   уходят ваши вопросы, прикреплённые файлы и вывод выполненных команд; пароли, токены и ключи из вывода
   вырезаются. Со своей моделью в локальной сети данные сеть не покидают.
@@ -230,7 +232,7 @@ curl -fsSL https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/ge
 
 A minute later the installer prints the address, login and password. Everything else happens in the browser.
 
-> **Version 0.15.0, early.** The panel runs on the author's production server, but it has not yet
+> **Version 0.16.0, early.** The panel runs on the author's production server, but it has not yet
 > been widely tested or independently audited. It manages the server with administrator
 > privileges, so keep that in mind. It is free for your own sites; see [License](#license).
 
@@ -279,7 +281,7 @@ reads logs, services and configs on its own, finds the cause and proposes a fix.
   in command output are masked before anything is sent. Every command is logged.
 - **Server access is enabled separately**, with the panel administrator's password or a terminal command.
 
-The AI assistant is part of the license, see below.
+The AI assistant is part of the license. You request it right in the panel and usually get it at once, see below.
 
 ## Features
 
@@ -289,7 +291,7 @@ The AI assistant is part of the license, see below.
 | **Sites** | A card for every site in the live nginx configuration, including sites created in FASTPANEL |
 | **SSL** | Let's Encrypt issue and auto-renewal, wildcard certificates through DNS TXT records |
 | **Analytics** | Traffic from nginx logs: requests, visitors, bandwidth, errors, top pages, referrers. No tracking scripts, no third parties |
-| **Alerts** | Telegram: expiring certificates, low disk and memory, overload, stopped services, error and traffic spikes, new mail in selected mailboxes |
+| **Alerts** (licensed) | Telegram: expiring certificates, low disk and memory, overload, stopped services, error and traffic spikes, new mail in selected mailboxes |
 | **New site** | PHP (own system user and PHP-FPM pool), static site, reverse proxy to an application |
 | **Git** | Deploy a site from GitHub, GitLab or any Git server with a button or automatically on push |
 | **Apps** | One-click WordPress: site, database and files |
@@ -317,11 +319,12 @@ The source is available, but this is **not an open-source license**. Full text: 
 | **Free, no need to ask** | Install the panel on your own servers and manage your own sites, including your company's. Read the code and review its security |
 | **Only with a license from the author** | Provide services to others on top of the panel (hosting, administration), sell it or bundle it. Modify the code or build your own software on it. Copy or redistribute the panel |
 
-- A license is issued as a key through https://dewiar.pro and entered in the panel under Settings → License.
-- **The key never locks anything.** Without a key, after it is revoked, or if dewiar.pro is down,
+- A license is requested right in the panel: Settings → License → "Get a license". The request goes to the
+  author at dewiar.pro and the key is usually issued at once. The author can pause or block a license.
+- **The key never locks anything.** Without a key, after it is paused or blocked, or if dewiar.pro is down,
   sites and their management keep working.
-- The key unlocks features the author reserves for licensees. Today that is the AI assistant.
-  Updates are available to everyone.
+- The license unlocks features the author reserves for licensees. Today these are the AI assistant
+  and Telegram alerts. Updates are available to everyone.
 - License requests and vulnerability reports: through the contacts at https://dewiar.pro.
   Please report vulnerabilities privately, before publishing.
 
@@ -348,8 +351,9 @@ These services keep running on the server as before. The missing parts are on th
 - Before a certificate or a config file is replaced, the previous version is saved and restored on error.
 - The panel sends nothing outside on its own, except the version check on GitHub, Let's Encrypt,
   and Telegram if you enable alerts.
-- A panel with a license key asks dewiar.pro once a day whether the key is valid and sends the panel
-  version and a random installation number. A panel without a key never contacts dewiar.pro.
+- A license request sends to dewiar.pro what you typed into the form, the panel version and a random
+  installation number. A panel with a key asks once a day whether it is still valid. A panel without
+  a key never contacts dewiar.pro.
 - The AI assistant is off until you add a provider key. Once connected, your questions, attached
   files and the output of executed commands go to the provider you chose; passwords, tokens and keys
   are stripped from the output. With your own model on the local network nothing leaves it.

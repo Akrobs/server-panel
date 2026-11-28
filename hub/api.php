@@ -26,6 +26,36 @@ if ($action === 'ping') {
     out(['ok' => true, 'hub' => HUB_VERSION]);
 }
 
+if ($action === 'license_request') { // заявка на лицензию прямо из панели
+    if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
+        out(['ok' => false, 'error' => 'Нужен POST'], 405);
+    }
+    $install = substr((string) preg_replace('/[^a-f0-9]/', '', (string) ($in['install'] ?? '')), 0, 16);
+    $owner = hub_clean_text($in['name'] ?? '', 120);
+    $contact = hub_clean_text($in['contact'] ?? '', 160);
+    if (strlen($install) !== 16 || mb_strlen($owner) < 2 || mb_strlen($contact) < 4) {
+        out(['ok' => false, 'error' => 'Укажите, кто вы, и как с вами связаться.'], 400);
+    }
+    $all = hub_licenses();
+    foreach ($all as $key => $lic) { // с одного сервера — одна заявка: повторный запрос возвращает прежний ключ
+        if (($lic['install'] ?? '') === $install) {
+            out(['ok' => true, 'key' => $key, 'status' => hub_license_status($lic), 'owner' => (string) $lic['owner'], 'expires' => (string) $lic['expires']]);
+        }
+    }
+    if (!hub_rate_ok('licreq:' . hub_client_addr(), 5)) {
+        out(['ok' => false, 'error' => 'Слишком много заявок с вашего адреса. Повторите через час.'], 429);
+    }
+    $auto = !empty(hub_cfg()['lic_auto']);
+    $purpose = ($in['purpose'] ?? '') === 'clients' ? 'clients' : 'own';
+    $key = hub_license_new_key();
+    $all = [$key => ['owner' => $owner, 'contact' => $contact, 'purpose' => $purpose, 'note' => hub_clean_text($in['comment'] ?? '', 500), 'expires' => '', 'revoked' => false, 'paused' => false,
+        'pending' => !$auto, 'source' => 'request', 'install' => $install, 'created' => time(), 'seen' => [$install => ['time' => time(), 'version' => hub_clean_text($in['version'] ?? '', 20)]]]] + $all;
+    hub_licenses_save($all);
+    hub_notify('🔑 Заявка на лицензию ' . ($auto ? '(одобрена автоматически)' : '(ждёт вашего одобрения)') . "\n" . $owner . "\n" . $contact . "\n"
+        . ($purpose === 'clients' ? 'Назначение: услуги клиентам' : 'Назначение: свои сайты') . ($all[$key]['note'] !== '' ? "\n" . $all[$key]['note'] : ''));
+    out(['ok' => true, 'key' => $key, 'status' => $auto ? 'active' : 'pending', 'owner' => $owner, 'expires' => '']);
+}
+
 if ($action === 'license') { // панель с введённым ключом раз в сутки спрашивает, действует ли он
     if (!hub_rate_ok('lic:' . hub_client_addr(), 120)) {
         out(['ok' => false, 'error' => 'Слишком много запросов'], 429);
