@@ -21,13 +21,19 @@ find_php() {
   local c
   for c in "$(command -v php 2>/dev/null || true)" /opt/php8*/bin/php /opt/php7*/bin/php /usr/bin/php8* /usr/bin/php7*; do
     [ -n "$c" ] && [ -x "$c" ] || continue
-    if "$c" -d disable_functions= -r 'exit(PHP_VERSION_ID>=70400 && function_exists("proc_open") && function_exists("json_encode") && function_exists("session_start") ? 0 : 1);' 2>/dev/null; then
+    if "$c" -d disable_functions= -r 'exit(PHP_VERSION_ID>=70400 && function_exists("proc_open") && function_exists("json_encode") && function_exists("session_start") && function_exists("mb_substr") ? 0 : 1);' 2>/dev/null; then
       echo "$c"; return 0
     fi
   done
   return 1
 }
-PHP="$(find_php)" || { echo "Не найден PHP 7.4+ (cli). Установите, например: apt install php-cli"; exit 1; }
+PHP="$(find_php)" || {
+  if command -v apt-get >/dev/null; then
+    echo "Устанавливаю PHP для панели (php-cli, php-mbstring)…"
+    DEBIAN_FRONTEND=noninteractive apt-get install -y php-cli php-mbstring >/dev/null 2>&1 || true
+  fi
+  PHP="$(find_php)" || { echo "Не найден PHP 7.4+ с модулем mbstring. Установите: apt install php-cli php-mbstring"; exit 1; }
+}
 command -v nginx >/dev/null || { echo "nginx не найден — панель рассчитана на сервер с nginx"; exit 1; }
 if ! command -v sudo >/dev/null; then
   echo "Устанавливаю sudo…"
@@ -102,6 +108,7 @@ chown -R root:root "$APP"; chmod -R a+rX,go-w "$APP"
 rm -f "$DATA"/cache-*.json
 
 install -m 700 -o root -g root "$SRC/helper/helper.php" "$LIB/helper.php"
+install -m 700 -o root -g root "$SRC/helper/helper_ext.php" "$LIB/helper_ext.php"
 cat > /usr/local/sbin/dewiar-helper <<EOF
 #!/bin/sh
 exec "$PHP" -d disable_functions= -d open_basedir= "$LIB/helper.php" "\$@"

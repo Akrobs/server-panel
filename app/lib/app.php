@@ -239,9 +239,44 @@ function session_boot(): void
     }
 }
 
+/** Все пользователи панели: владелец из основного файла настроек и остальные из users.json. */
+function users_all(): array
+{
+    $c = cfg();
+    $u = [(string) $c['login'] => ['hash' => (string) ($c['pass_hash'] ?? ''), 'role' => 'admin', 'totp' => (string) ($c['totp'] ?? ''), 'owner' => true]];
+    $file = (string) ($c['users_file'] ?? '/etc/dewiar-panel/users.json');
+    foreach (json_decode((string) @file_get_contents($file), true) ?: [] as $login => $x) {
+        if (!isset($u[$login]) && isset($x['hash'], $x['role'])) {
+            $u[(string) $login] = ['hash' => (string) $x['hash'], 'role' => (string) $x['role'], 'totp' => (string) ($x['totp'] ?? ''), 'owner' => false];
+        }
+    }
+    return $u;
+}
+
+function current_user(): ?array
+{
+    static $me = false;
+    if ($me === false) {
+        $login = (string) ($_SESSION['user'] ?? '');
+        $all = $login !== '' ? users_all() : [];
+        $me = isset($all[$login]) ? $all[$login] + ['login' => $login] : null;
+    }
+    return $me;
+}
+
 function logged_in(): bool
 {
-    return !empty($_SESSION['user']);
+    return current_user() !== null; // удалённый пользователь теряет доступ при следующем запросе
+}
+
+const ROLE_LEVEL = ['viewer' => 1, 'manager' => 2, 'admin' => 3];
+const ROLE_NAMES = ['admin' => 'Администратор', 'manager' => 'Менеджер', 'viewer' => 'Наблюдатель'];
+
+/** Хватает ли прав текущему пользователю: viewer < manager < admin. */
+function can(string $need): bool
+{
+    $me = current_user();
+    return $me !== null && (ROLE_LEVEL[$me['role']] ?? 0) >= (ROLE_LEVEL[$need] ?? 99);
 }
 
 function csrf_ok(): bool
@@ -369,9 +404,12 @@ function try_login(string $login, string $pass, string $code = ''): ?string
     if ($wait > 0) {
         return 'Слишком много попыток. Повторите через ' . (int) ceil($wait / 60) . ' мин.';
     }
-    $c = cfg();
-    $okUser = hash_equals((string) ($c['login'] ?? ''), $login);
-    $okPass = password_verify($pass, (string) ($c['pass_hash'] ?? ''));
+    $all = users_all();
+    $u = $all[$login] ?? null;
+    $okUser = $u !== null;
+    // для неизвестного логина всё равно считаем хеш, чтобы по времени ответа нельзя было угадать логины
+    $okPass = password_verify($pass, $u['hash'] ?? '$2y$10$abcdefghijklmnopqrstuuJ3Yd0sVwyQyKQF3QfZ8l0yqg3d7XhK6');
+    $c = ['totp' => $u['totp'] ?? ''];
     if ($okUser && $okPass && !empty($c['totp']) && !totp_verify((string) $c['totp'], $code)) {
         throttle_fail();
         sleep(1);

@@ -13,7 +13,7 @@ curl -fsSL https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/ge
 
 ![Главная страница](docs/home.png)
 
-> **Версия 0.10.1, ранняя.** Панель работает на реальном сервере автора, но ещё не прошла широкую
+> **Версия 0.11.0, ранняя.** Панель работает на реальном сервере автора, но ещё не прошла широкую
 > проверку и независимый аудит безопасности. Она управляет сервером с правами администратора,
 > учитывайте это. Использование требует разрешения автора, см. раздел «Лицензия».
 
@@ -53,16 +53,19 @@ curl -fsSL https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/ge
 | **Аналитика** | Посещаемость по журналам nginx: запросы, посетители, трафик, ошибки, популярные страницы, источники. Без счётчиков и сторонних сервисов |
 | **Оповещения** | Telegram: истекающие сертификаты, нехватка места и памяти, перегрузка, упавшие службы, всплески ошибок и трафика, новые письма в выбранных ящиках |
 | **Новый сайт** | PHP (отдельный пользователь и пул PHP-FPM), статический сайт, прокси на приложение |
+| **Git** | Выкладка сайта из GitHub, GitLab и других Git-серверов кнопкой или автоматически при отправке изменений |
+| **Приложения** | Установка WordPress одной кнопкой: сайт, база и файлы |
+| **Доступность** | Проверка каждого сайта раз в 5 минут: код ответа, время, доля времени в работе |
 | **Конфигурация** | Редактор файлов nginx и Apache с проверкой перед применением и автоматическим откатом |
-| **Базы данных** | Список баз MySQL и MariaDB, дампы, скачивание, восстановление из дампа |
-| **Резервные копии** | Ежедневные копии файлов сайтов и баз по расписанию, срок хранения, скачивание |
+| **Базы данных** | Создание баз и пользователей MySQL и MariaDB, дампы, скачивание, восстановление из дампа |
+| **Резервные копии** | Ежедневные копии файлов сайтов и баз по расписанию, выгрузка на Яндекс Диск, Nextcloud и другие хранилища WebDAV |
 | **Мониторинг** | Процессор, оперативная память, диск, сеть, видеокарты NVIDIA, температура, список процессов, графики за час, сутки и неделю |
-| **Безопасность** | Проверка защиты с оценкой и списком действий, файрвол со страховкой от потери доступа, блокировка подбора паролей, автоустановка обновлений безопасности, сверка nginx, Apache и PHP с исправлениями уязвимостей |
-| **Службы** | Состояние, перезапуск, перечитывание конфигурации, перезагрузка сервера |
+| **Безопасность** | Поиск вредоносного кода в файлах сайтов с карантином, проверка защиты с оценкой и списком действий, файрвол со страховкой от потери доступа, блокировка подбора паролей, автоустановка обновлений безопасности, сверка nginx, Apache и PHP с исправлениями уязвимостей |
+| **Службы и Docker** | Состояние, перезапуск, перечитывание конфигурации, перезагрузка сервера; контейнеры Docker |
 | **Планировщик** | Задания cron: добавление и удаление, просмотр остальных заданий сервера |
 | **FTP** | Аккаунты ProFTPD, привязанные к каталогу одного сайта |
 | **Почта и DNS** | Разбор почтовой очереди с объяснением простыми словами, автоочистка, список ящиков; проверка записей доменов: адрес, MX, SPF, DMARC |
-| **Доступ и защита** | Свой домен для панели с HTTPS и автопродлением сертификата, двухфакторный вход, журнал действий |
+| **Доступ и защита** | Несколько пользователей с ролями, свой домен для панели с HTTPS, двухфакторный вход, журнал действий |
 | **Быстрый поиск** | Ctrl+K: разделы, домены, статьи справки |
 | **Обновление** | Кнопка в панели или одна команда в терминале |
 
@@ -74,8 +77,8 @@ curl -fsSL https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/ge
 
 ## Чего пока нет
 
-Создание и удаление почтовых ящиков, редактирование DNS-зон на сервере, выгрузка копий во внешнее
-хранилище, веб-почта, файловый менеджер, несколько пользователей с разными правами.
+Создание и удаление почтовых ящиков, редактирование DNS-зон на сервере, выгрузка копий на
+Google Диск, веб-почта, файловый менеджер.
 Эти службы на сервере продолжают работать как раньше. Недостающее в плане разработки.
 
 ## Как это устроено
@@ -135,7 +138,7 @@ curl -fsSL https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/ge
 
 A minute later the installer prints the address, login and password. Everything else happens in the browser.
 
-> **Version 0.10.1, early.** The panel runs on the author's production server, but it has not yet
+> **Version 0.11.0, early.** The panel runs on the author's production server, but it has not yet
 > been widely tested and has had no independent security audit. It manages the server with
 > administrator privileges, so treat it accordingly. Use requires the author's permission, see "License".
 
@@ -175,23 +178,26 @@ Step-by-step guide (in Russian): [Ustanovka.pdf](Ustanovka.pdf). The interface i
 | **Analytics** | Traffic from nginx logs: requests, visitors, bandwidth, errors, top pages, referrers. No tracking scripts, no third parties |
 | **Alerts** | Telegram: expiring certificates, low disk and memory, overload, stopped services, error and traffic spikes, new mail in selected mailboxes |
 | **New site** | PHP (own system user and PHP-FPM pool), static site, reverse proxy to an application |
+| **Git** | Deploy a site from GitHub, GitLab or any Git server with a button or automatically on push |
+| **Apps** | One-click WordPress: site, database and files |
+| **Availability** | Every site checked every 5 minutes: status code, response time, uptime |
 | **Configuration** | Editor for nginx and Apache files with a syntax check before applying and automatic rollback |
-| **Databases** | MySQL and MariaDB database list, dumps, download, restore from a dump |
-| **Backups** | Daily scheduled backups of site files and databases, retention, download |
+| **Databases** | Create MySQL and MariaDB databases and users, dumps, download, restore from a dump |
+| **Backups** | Daily scheduled backups of site files and databases, upload to Yandex Disk, Nextcloud and other WebDAV storage |
 | **Monitoring** | CPU, RAM, disk, network, NVIDIA GPUs, temperature, process list, charts for the last hour, day and week |
-| **Security** | Protection check with a score and to-do list, firewall with lock-out safety, brute-force blocking, automatic security updates, nginx, Apache and PHP checked against vulnerability fixes |
-| **Services** | Status, restart, configuration reload, server reboot |
+| **Security** | Malware scan of site files with quarantine, protection check with a score and to-do list, firewall with lock-out safety, brute-force blocking, automatic security updates, nginx, Apache and PHP checked against vulnerability fixes |
+| **Services and Docker** | Status, restart, configuration reload, server reboot; Docker containers |
 | **Scheduler** | Cron jobs: add and delete, read-only view of the server's other jobs |
 | **FTP** | ProFTPD accounts confined to a single site directory |
 | **Mail and DNS** | Mail queue and mailbox list; domain record checks: address, MX, SPF, DMARC |
-| **Access and protection** | Your own domain for the panel with HTTPS and auto-renewed certificate, two-factor sign-in, action log |
+| **Access and protection** | Multiple users with roles, your own domain for the panel with HTTPS, two-factor sign-in, action log |
 | **Quick search** | Ctrl+K: sections, domains, help articles |
 | **Updates** | A button in the panel or one command in the terminal |
 
 ## Not there yet
 
-Creating and deleting mailboxes, editing DNS zones on the server, uploading backups to external
-storage, webmail, file manager, multiple users with different roles.
+Creating and deleting mailboxes, editing DNS zones on the server, uploading backups to
+Google Drive, webmail, file manager.
 These services keep running on the server as before. The missing parts are on the roadmap.
 
 ## How it works

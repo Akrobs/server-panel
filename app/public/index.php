@@ -4,6 +4,7 @@ declare(strict_types=1);
 require __DIR__ . '/../lib/app.php';
 require __DIR__ . '/../lib/charts.php';
 require __DIR__ . '/../lib/icons.php';
+require __DIR__ . '/../lib/pages2.php';
 
 header('X-Frame-Options: DENY');
 header('X-Content-Type-Options: nosniff');
@@ -28,6 +29,13 @@ if ($page === 'login') {
     render_login($error);
     exit;
 }
+if ($page === 'hook') { // вызов из GitHub или GitLab после отправки изменений
+    [$rc, $out] = helper(['git-hook', (string) ($_GET['d'] ?? ''), (string) ($_GET['t'] ?? '')]);
+    http_response_code($rc === 0 ? 200 : 403);
+    header('Content-Type: text/plain; charset=utf-8');
+    echo $rc === 0 ? trim($out) : 'denied';
+    exit;
+}
 if (!logged_in()) {
     if ($page === 'api') {
         http_response_code(401);
@@ -45,6 +53,22 @@ if ($page === 'logout' && $method === 'POST' && csrf_ok()) {
     exit;
 }
 
+/* ---------- Права по ролям ---------- */
+
+const PAGE_ROLE = ['newsite' => 'manager', 'config' => 'manager', 'apps' => 'manager', 'git' => 'manager', 'ftp' => 'manager', 'download' => 'manager',
+    'bdownload' => 'manager', 'security' => 'admin', 'scan' => 'admin', 'alerts' => 'admin', 'cron' => 'admin', 'docker' => 'admin', 'users' => 'admin'];
+
+if ($page !== 'api' && !can(PAGE_ROLE[$page] ?? 'viewer')) {
+    http_response_code(403);
+    layout('Нет доступа', '', '<p class="alert">У вашей роли нет доступа к этому разделу. Обратитесь к администратору панели.</p>');
+    exit;
+}
+if ($method === 'POST' && !can('manager') && !in_array($page, ['logout', 'settings', 'api'], true)) {
+    http_response_code(403);
+    layout('Только просмотр', '', '<p class="alert">Ваша роль позволяет только просматривать. Изменения может вносить менеджер или администратор.</p>');
+    exit;
+}
+
 /* ---------- Действия ---------- */
 
 if ($page === 'api') {
@@ -57,6 +81,11 @@ if ($page === 'api') {
     @set_time_limit(600);
     $action = (string) ($_POST['action'] ?? '');
     $arg = (string) ($_POST['arg'] ?? '');
+    if (!can(preg_match('/^(service_|reboot|panel_|sec_|cron_|docker_|user_|alerts_|scan_|mail_autoclean)/', $action) ? 'admin' : 'manager')) {
+        http_response_code(403);
+        echo json_encode(['ok' => false, 'log' => 'У вашей роли нет прав на это действие.'], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
     session_write_close();
     $map = [
         'ssl_issue' => ['ssl-issue', $arg],
@@ -76,6 +105,19 @@ if ($page === 'api') {
         'ftp_delete' => ['ftp-delete', $arg],
         'mail_flush' => ['mail-flush'],
         'mail_clear_frozen' => ['mail-clear-frozen'],
+        'git_deploy' => ['git-deploy', $arg],
+        'git_deploy_force' => ['git-deploy', $arg, 'force'],
+        'git_remove' => ['git-remove', $arg],
+        'scan_start' => ['scan-start'],
+        'scan_quarantine' => ['scan-quarantine', $arg],
+        'scan_restore' => ['scan-restore', $arg],
+        'scan_purge' => ['scan-purge', $arg],
+        'sitecheck_run' => ['sitecheck-run'],
+        'docker_start' => ['docker-start', $arg],
+        'docker_stop' => ['docker-stop', $arg],
+        'docker_restart' => ['docker-restart', $arg],
+        'user_delete' => ['user-delete', $arg],
+        'backup_remote_off' => ['backup-remote-off'],
         'panel_update' => ['panel-update'],
         'panel_check' => ['panel-update-check'],
         'sec_autoupd_on' => ['sec-autoupd-on'],
@@ -135,6 +177,24 @@ switch ($page) {
     case 'settings':
         page_settings();
         break;
+    case 'apps':
+        page_apps();
+        break;
+    case 'git':
+        page_git();
+        break;
+    case 'checks':
+        page_checks();
+        break;
+    case 'scan':
+        page_scan();
+        break;
+    case 'docker':
+        page_docker();
+        break;
+    case 'users':
+        page_users();
+        break;
     case 'ping':
         header('Content-Type: application/json');
         echo json_encode(['version' => DSP_VERSION]);
@@ -191,23 +251,53 @@ function render_login(?string $error): void
   <input type="hidden" name="csrf" value="<?= e($_SESSION['csrf']) ?>">
   <label>Логин<input name="login" required autofocus></label>
   <label>Пароль<input name="password" type="password" required></label>
-  <?php if (!empty(cfg()['totp'])): ?><label>Код из приложения<input name="code" inputmode="numeric" pattern="[0-9 ]{6,7}" autocomplete="one-time-code" required placeholder="6 цифр"></label><?php endif; ?>
+  <?php $anyTotp = (bool) array_filter(array_column(users_all(), 'totp')); if ($anyTotp): ?><label>Код из приложения<input name="code" inputmode="numeric" pattern="[0-9 ]{6,7}" autocomplete="one-time-code" placeholder="6 цифр, если включён двухфакторный вход"></label><?php endif; ?>
   <button class="btn primary" type="submit">Войти</button>
 </form>
 </body>
 </html><?php
 }
 
+/** Разделы меню и вкладки внутри них. Показываются только доступные текущей роли. */
+function nav_groups(): array
+{
+    $g = [
+        'overview' => ['Главная', 'home', 'teal', ['overview' => 'Главная']],
+        'domains' => ['Сайты', 'sites', 'blue', ['domains' => 'Сайты и SSL', 'apps' => 'Приложения', 'git' => 'Git', 'analytics' => 'Аналитика', 'checks' => 'Доступность', 'dns' => 'DNS', 'ftp' => 'FTP']],
+        'databases' => ['Данные', 'db', 'violet', ['databases' => 'Базы данных', 'backups' => 'Резервные копии']],
+        'mail' => ['Почта', 'mail', 'sky', ['mail' => 'Почта']],
+        'services' => ['Сервер', 'server', 'orange', ['services' => 'Службы', 'processes' => 'Процессы', 'cron' => 'Планировщик', 'docker' => 'Docker']],
+        'security' => ['Безопасность', 'shield', 'rose', ['security' => 'Проверка защиты', 'security-vuln' => 'Уязвимости', 'security-fw' => 'Файрвол', 'security-bans' => 'Блокировки', 'scan' => 'Проверка файлов']],
+        'settings' => ['Настройки', 'settings', 'violet', ['settings' => 'Панель', 'alerts' => 'Оповещения', 'users' => 'Пользователи', 'help' => 'Справка']],
+    ];
+    foreach ($g as $k => $grp) {
+        $g[$k][3] = array_filter($grp[3], function ($id) {
+            return can(PAGE_ROLE[explode('-', $id)[0]] ?? 'viewer');
+        }, ARRAY_FILTER_USE_KEY);
+        if (!$g[$k][3]) {
+            unset($g[$k]);
+        }
+    }
+    return $g;
+}
+
+function tab_url(string $id): string
+{
+    $p = explode('-', $id, 2);
+    return '?p=' . $p[0] . (isset($p[1]) ? '&amp;t=' . $p[1] : '');
+}
+
 function layout(string $title, string $active, string $body, string $intro = ''): void
 {
-    $groups = [
-        '' => ['overview' => ['Главная', 'home', 'teal']],
-        'Сайты' => ['domains' => ['Сайты и SSL', 'sites', 'blue'], 'analytics' => ['Аналитика', 'stats', 'teal'], 'dns' => ['DNS', 'dns', 'sky'], 'ftp' => ['FTP', 'ftp', 'amber']],
-        'Данные' => ['databases' => ['Базы данных', 'db', 'violet'], 'backups' => ['Резервные копии', 'backup', 'green']],
-        'Сервер' => ['services' => ['Службы', 'services', 'orange'], 'cron' => ['Планировщик', 'cron', 'blue'], 'mail' => ['Почта', 'mail', 'violet'],
-            'processes' => ['Процессы', 'cpu', 'sky'], 'alerts' => ['Оповещения', 'bell', 'amber'], 'security' => ['Безопасность', 'shield', 'rose']],
-        'Панель' => ['settings' => ['Настройки', 'settings', 'violet'], 'help' => ['Справка', 'help', 'sky']],
-    ];
+    $groups = nav_groups();
+    $tabs = [];
+    $activeGroup = '';
+    foreach ($groups as $k => $grp) {
+        if (isset($grp[3][$active])) {
+            $activeGroup = $k;
+            $tabs = $grp[3];
+        }
+    }
     ?><!doctype html>
 <html lang="ru">
 <head>
@@ -221,34 +311,34 @@ function layout(string $title, string $active, string $body, string $intro = '')
 <body data-version="<?= e(DSP_VERSION) ?>">
 <?= icon_defs() ?>
 <aside class="side">
-  <div class="brand"><span class="brand-mark">D</span> Dewiar Panel</div>
+  <div class="brand"><span class="brand-mark">D</span><span>Dewiar Panel<small><a href="?p=settings#update" title="Обновление панели">версия <?= DSP_VERSION ?></a></small></span></div>
   <button class="search-open" type="button" id="search-open"><?= icon('search', 'teal', 18) ?><span>Поиск</span><kbd>Ctrl K</kbd></button>
   <nav>
-    <?php foreach ($groups as $g => $items): ?>
-      <?php if ($g !== ''): ?><div class="nav-group"><?= e($g) ?></div><?php endif; ?>
-      <?php foreach ($items as $k => $n): ?>
-        <a href="?p=<?= $k ?>"<?= $k === $active ? ' class="on" aria-current="page"' : '' ?>><?= icon($n[1], $n[2], 22) ?><?= e($n[0]) ?></a>
-      <?php endforeach; ?>
+    <?php foreach ($groups as $k => $grp): ?>
+      <a href="<?= tab_url((string) array_key_first($grp[3])) ?>"<?= $k === $activeGroup ? ' class="on" aria-current="page"' : '' ?>><?= icon($grp[1], $grp[2], 22) ?><?= e($grp[0]) ?></a>
     <?php endforeach; ?>
   </nav>
   <form method="post" action="?p=logout" class="user">
     <input type="hidden" name="csrf" value="<?= e($_SESSION['csrf']) ?>">
     <span class="avatar" aria-hidden="true"><?= e(mb_strtoupper(mb_substr((string) $_SESSION['user'], 0, 1))) ?></span>
-    <span class="user-name"><?= e($_SESSION['user']) ?><small><a href="?p=settings#update" title="Проверить обновления панели">версия <?= DSP_VERSION ?></a></small></span>
+    <span class="user-name"><?= e($_SESSION['user']) ?><small><?= e(ROLE_NAMES[current_user()['role']] ?? '') ?></small></span>
     <button class="btn icon-btn" type="submit" title="Выйти" aria-label="Выйти"><?= icon('exit', 'rose', 20) ?></button>
   </form>
 </aside>
 <main>
   <h1><?= e($title) ?></h1>
+  <?php if (count($tabs) > 1): ?><div class="tabs" role="tablist">
+    <?php foreach ($tabs as $id => $label): ?><a role="tab" href="<?= tab_url((string) $id) ?>"<?= $id === $active ? ' class="on" aria-selected="true"' : '' ?>><?= e($label) ?></a><?php endforeach; ?>
+  </div><?php endif; ?>
   <?php if ($intro !== ''): ?><p class="intro"><?= $intro ?></p><?php endif; ?>
   <?= $body ?>
 </main>
 <dialog id="search" aria-label="Быстрый поиск">
-  <input id="search-input" type="search" placeholder="Раздел, домен или вопрос…" aria-label="Что найти" autocomplete="off">
+  <input id="search-input" type="search" placeholder="Раздел, настройка, домен или вопрос…" aria-label="Что найти" autocomplete="off">
   <ul id="search-list"></ul>
   <p class="muted search-hint">↑ ↓ выбрать · Enter перейти · Esc закрыть</p>
 </dialog>
-<script type="application/json" id="search-index"><?= json_encode(search_index($groups), JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP) ?></script>
+<script type="application/json" id="search-index"><?= json_encode(search_index(), JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP) ?></script>
 <dialog id="dlg">
   <h2 id="dlg-title"></h2>
   <p id="dlg-text"></p>
@@ -306,40 +396,38 @@ function page_overview(): void
     $h = (int) date('G');
     $hello = $h < 5 ? 'Доброй ночи' : ($h < 12 ? 'Доброе утро' : ($h < 18 ? 'Добрый день' : 'Добрый вечер'));
     $tiles = [
-        ['?p=domains', 'sites', 'blue', 'Сайты', 'домены и настройки', count($sites['data'] ?? []), ''],
+        ['?p=domains', 'sites', 'blue', 'Сайты', 'всего: ' . count($sites['data'] ?? []), 0, ''],
         ['?p=domains', 'lock', 'green', 'Сертификаты', 'SSL и продление', $certUrgent, 'требуют внимания'],
-        ['?p=newsite', 'newsite', 'teal', 'Новый сайт', 'PHP, статика, прокси', 0, ''],
-        ['?p=databases', 'db', 'violet', 'Базы данных', 'список и размеры', 0, ''],
-        ['?p=databases', 'dump', 'sky', 'Дампы', 'копии баз', 0, ''],
-        ['?p=backups', 'backup', 'green', 'Резервные копии', 'по расписанию', 0, ''],
-        ['?p=dns', 'dns', 'sky', 'DNS', 'записи доменов', 0, ''],
-        ['?p=ftp', 'ftp', 'amber', 'FTP', 'доступ к файлам', 0, ''],
-        ['?p=mail', 'mail', 'violet', 'Почта', 'очередь и ящики', 0, ''],
-        ['?p=cron', 'cron', 'blue', 'Планировщик', 'задания cron', 0, ''],
         ['?p=analytics', 'stats', 'teal', 'Аналитика', 'посещения сайтов', 0, ''],
-        ['?p=processes', 'cpu', 'sky', 'Процессы', 'кто нагружает сервер', 0, ''],
-        ['?p=alerts', 'bell', 'amber', 'Оповещения', 'Telegram', 0, ''],
-        ['?p=services', 'services', 'orange', 'Службы', 'перезапуск и статус', $down, 'остановлено'],
-        ['?p=services', 'server', 'amber', 'Сервер', 'перезагрузка', 0, ''],
-        ['?p=security', 'shield', 'rose', 'Безопасность', 'уязвимости', $secBad + $secWarn, 'требуют внимания'],
-        ['?p=security', 'update', 'blue', 'Обновления', 'nginx, Apache, PHP', $upd, 'доступно'],
-        ['#charts', 'chart', 'green', 'Графики', 'нагрузка сервера', 0, ''],
-        ['?p=help', 'help', 'sky', 'Справка', 'как всё работает', 0, ''],
+        ['?p=databases', 'db', 'violet', 'Данные', 'базы и копии', 0, ''],
+        ['?p=mail', 'mail', 'sky', 'Почта', 'очередь и ящики', 0, ''],
+        ['?p=services', 'server', 'orange', 'Сервер', 'службы и процессы', $down, 'остановлено'],
+        ['?p=security', 'shield', 'rose', 'Безопасность', 'защита сервера', $secBad + $secWarn, 'требуют внимания'],
+        ['?p=settings', 'settings', 'violet', 'Настройки', 'панель и оповещения', 0, ''],
     ];
+    $allowed = [];
+    foreach (nav_groups() as $grp) {
+        foreach (array_keys($grp[3]) as $id) {
+            $allowed[explode('-', (string) $id)[0]] = true;
+        }
+    }
+    $tiles = array_values(array_filter($tiles, function ($t) use ($allowed) {
+        return isset($allowed[substr($t[0], 3)]);
+    }));
 
     ob_start();
     $pu = helper_json_cached(['panel-update-check'], 21600);
     if (!empty($pu['data']['latest']) && version_compare($pu['data']['latest'], DSP_VERSION, '>')) {
         echo '<p class="banner">Доступна новая версия панели: <b>' . e($pu['data']['latest']) . '</b>. <a href="?p=settings#update">Обновить в один клик</a></p>';
     }
+    echo '<button type="button" class="home-search" id="home-search">' . icon('search', 'teal', 22) . '<span>Найти раздел, настройку или домен…</span><kbd>Ctrl K</kbd></button>';
     echo '<p class="today">' . e($s['host']) . ' · работает ' . e(fmt_uptime($s['uptime'])) . '</p>';
     echo '<div class="tiles">';
     foreach ($tiles as $i => $t) {
         $alert = $t[6] !== '' && $t[5] > 0;
         echo '<a class="tile" href="' . $t[0] . '"><span class="tile-ico">' . icon($t[1], $t[2], 52)
             . ($alert ? '<b class="tile-badge" title="' . e($t[6]) . '">' . (int) $t[5] . '</b>' : '') . '</span>'
-            . '<span class="tile-name">' . e($t[3]) . '</span><span class="tile-sub">'
-            . e($alert ? $t[5] . ' ' . $t[6] : ($i === 0 ? 'всего: ' . $t[5] : $t[4])) . '</span></a>';
+            . '<span class="tile-name">' . e($t[3]) . '</span><span class="tile-sub">' . e($alert ? $t[5] . ' ' . $t[6] : $t[4]) . '</span></a>';
     }
     echo '</div>';
 
@@ -613,9 +701,18 @@ function page_site(string $domain): void
 
 function page_databases(): void
 {
+    $result = null;
+    $op = form_post();
+    if ($op === '!csrf') {
+        $result = [1, 'Сессия устарела, обновите страницу'];
+    } elseif ($op === 'create') {
+        $name = trim((string) ($_POST['name'] ?? ''));
+        $result = helper(['db-create'], (string) json_encode(['name' => $name, 'user' => trim((string) ($_POST['user'] ?? '')) ?: $name, 'pass' => (string) ($_POST['pass'] ?? '')]));
+    }
     $dbs = helper_json(['databases']);
     $dumps = helper_json(['dumps']);
     ob_start();
+    echo form_result($result);
     echo '<section class="panel"><h2>Базы данных</h2>';
     if (isset($dbs['error'])) {
         echo '<p class="alert">' . nl2br(e($dbs['error'])) . '</p>';
@@ -631,7 +728,16 @@ function page_databases(): void
         }
         echo '</tbody></table>';
     }
-    echo '</section><section class="panel"><h2>Сохранённые дампы</h2>';
+    echo '</section>';
+    if (can('manager')) {
+        echo '<details class="panel" id="create"><summary><b>Создать базу данных</b> <span class="muted">с отдельным пользователем</span></summary>'
+            . '<form method="post" action="?p=databases" class="form" autocomplete="off">' . csrf_field() . '<input type="hidden" name="op" value="create">'
+            . '<label>Имя базы<input name="name" required pattern="[a-z][a-z0-9_]{0,47}" placeholder="shop"><span class="muted">Латинские буквы в нижнем регистре, цифры и подчёркивание.</span></label>'
+            . '<label>Пользователь базы<input name="user" pattern="[a-z][a-z0-9_]{0,31}" placeholder="как имя базы"></label>'
+            . '<label>Пароль<input name="pass" type="text" class="masked" autocomplete="off" placeholder="оставьте пустым — панель создаст надёжный"></label>'
+            . '<div class="form-foot"><span class="muted">Пароль будет показан один раз после создания.</span><button class="btn primary" type="submit">Создать базу</button></div></form></details>';
+    }
+    echo '<section class="panel"><h2>Сохранённые дампы</h2>';
     if (isset($dumps['error'])) {
         echo '<p class="alert">' . nl2br(e($dumps['error'])) . '</p>';
     } elseif (!$dumps['data']) {
@@ -706,7 +812,7 @@ function page_help(): void
     ?>
 <nav class="toc">
   <a href="#update">Обновление панели</a><a href="#access">Доступ по домену и 2FA</a><a href="#overview">Обзор и графики</a><a href="#analytics">Аналитика</a><a href="#alerts">Оповещения</a><a href="#ssl">Сайты и SSL</a><a href="#wildcard">Wildcard-сертификаты</a><a href="#newsite">Новый сайт</a>
-  <a href="#editor">Редактор настроек</a><a href="#protect">Защита сервера</a><a href="#db">Базы данных</a><a href="#backups">Резервные копии</a><a href="#cron">Планировщик</a><a href="#ftp">FTP</a><a href="#mail">Почта</a><a href="#dnshelp">DNS</a><a href="#services">Службы и сервер</a><a href="#vuln">Уязвимости и обновления</a><a href="#security">Доступ к панели</a><a href="#trouble">Если что-то не работает</a>
+  <a href="#editor">Редактор настроек</a><a href="#git">Git</a><a href="#scan">Проверка файлов</a><a href="#protect">Защита сервера</a><a href="#db">Базы данных</a><a href="#backups">Резервные копии</a><a href="#cron">Планировщик</a><a href="#ftp">FTP</a><a href="#mail">Почта</a><a href="#dnshelp">DNS</a><a href="#services">Службы и сервер</a><a href="#vuln">Уязвимости и обновления</a><a href="#security">Доступ к панели</a><a href="#trouble">Если что-то не работает</a>
 </nav>
 
 <section class="panel help" id="update"><h2>Обновление панели</h2>
@@ -889,6 +995,30 @@ function page_help(): void
 </ul>
 <p>Перед действиями с nginx и Apache панель проверяет их настройки. Если в них ошибка, действие отменяется.</p></section>
 
+<section class="panel help" id="git"><h2>Git: выкладка сайта из репозитория</h2>
+<ol>
+  <li>Раздел «Сайты» → вкладка «Git» → выберите сайт и укажите адрес репозитория и ветку.</li>
+  <li>Для закрытого репозитория добавьте показанный ключ в его настройки (Deploy keys). Ключ даёт доступ только на чтение и только к этому репозиторию.</li>
+  <li>Нажмите «Развернуть». Файлы из репозитория появятся в каталоге сайта.</li>
+</ol>
+<ul>
+  <li>Подходит GitHub, GitLab, Bitbucket, Gitea и любой другой Git-сервер: и по SSH, и по HTTPS.</li>
+  <li>Файлы, которых нет в репозитории (загруженные картинки, настройки с паролями), при развёртывании не трогаются.</li>
+  <li>Служебная папка Git хранится вне каталога сайта, поэтому историю и исходники нельзя скачать через браузер.</li>
+  <li>Если в каталоге уже есть файлы, первое развёртывание делается кнопкой «Развернуть с заменой»: перед этим панель сохраняет их архив.</li>
+  <li><b>Автоматически:</b> укажите в репозитории адрес веб-хука со страницы сайта, и сайт будет обновляться при каждой отправке изменений. Для этого панель должна быть доступна из интернета.</li>
+  <li>Развёртывание выполняется от имени владельца сайта, а не root.</li>
+</ul></section>
+
+<section class="panel help" id="scan"><h2>Проверка файлов сайтов</h2>
+<ul>
+  <li>Раздел «Безопасность» → «Проверка файлов». Панель ищет в PHP-файлах и картинках признаки взлома.</li>
+  <li><b>Опасно</b> — явные признаки вредоносного кода. <b>Подозрительно</b> — файл выглядит необычно, посмотрите сами.</li>
+  <li><b>В карантин</b> убирает файл из каталога сайта в закрытое хранилище. Действие обратимо: файл можно вернуть на место.</li>
+  <li>Проверка может ошибаться. Плагины кеширования и защиты иногда содержат похожий код, а новый вид заражения может пройти незамеченным.</li>
+  <li>Найденный вредоносный файл — следствие. Причина обычно в устаревшей CMS, плагине или украденном пароле: обновите их и смените пароли.</li>
+</ul></section>
+
 <section class="panel help" id="protect"><h2>Защита сервера</h2>
 <p>Раздел «Безопасность» открывается проверкой защиты: панель осматривает сервер и показывает оценку и список пунктов с пояснениями.</p>
 <ul>
@@ -957,11 +1087,7 @@ function origin_line(array $c): string
 
 function sec_tabs(string $on): string
 {
-    $h = '<div class="tabs" role="tablist">';
-    foreach (['' => 'Проверка защиты', 'vuln' => 'Уязвимости и обновления', 'fw' => 'Файрвол и порты', 'bans' => 'Блокировки'] as $k => $label) {
-        $h .= '<a role="tab" href="?p=security' . ($k !== '' ? '&amp;t=' . $k : '') . '"' . ($k === $on ? ' class="on" aria-selected="true"' : '') . '>' . $label . '</a>';
-    }
-    return $h . '</div>';
+    return ''; // вкладки раздела выводит общий макет
 }
 
 function page_security(): void
@@ -985,7 +1111,7 @@ function page_security_vuln(): void
     echo sec_tabs('vuln');
     if (isset($res['error'])) {
         echo '<p class="alert">' . nl2br(e($res['error'])) . '</p>';
-        layout('Безопасность', 'security', (string) ob_get_clean());
+        layout('Безопасность', 'security-vuln', (string) ob_get_clean());
         return;
     }
     $d = $res['data'];
@@ -1070,7 +1196,7 @@ function page_security_vuln(): void
         echo '</p>';
     }
     echo '</section><p class="muted">Сведения об уязвимостях актуальны на 24.11.2026 и обновляются вместе с панелью.</p>';
-    layout('Безопасность', 'security', (string) ob_get_clean(), 'Версии nginx, Apache и PHP, сверка с ноябрьскими исправлениями 2026 года и доступные обновления. <a href="?p=help#vuln">Что означают состояния и кнопки</a>');
+    layout('Безопасность', 'security-vuln', (string) ob_get_clean(), 'Версии nginx, Apache и PHP, сверка с ноябрьскими исправлениями 2026 года и доступные обновления. <a href="?p=help#vuln">Что означают состояния и кнопки</a>');
 }
 
 /* ---------- Общая обработка форм ---------- */
@@ -1109,6 +1235,9 @@ function page_backups(): void
     $op = form_post();
     if ($op === '!csrf') {
         $result = [1, 'Сессия устарела, обновите страницу'];
+    } elseif ($op === 'remote') {
+        @set_time_limit(120);
+        $result = helper(['backup-remote-save'], (string) json_encode(['on' => !empty($_POST['on']), 'url' => trim((string) ($_POST['url'] ?? '')), 'user' => trim((string) ($_POST['user'] ?? '')), 'pass' => (string) ($_POST['pass'] ?? '')]));
     } elseif ($op === 'config') {
         $result = helper(['backup-config'], (string) json_encode(['enabled' => !empty($_POST['enabled']), 'hour' => (int) ($_POST['hour'] ?? 3),
             'keep_days' => (int) ($_POST['keep_days'] ?? 7), 'files' => !empty($_POST['files']), 'db' => !empty($_POST['db'])]));
@@ -1132,6 +1261,21 @@ function page_backups(): void
     echo '<label class="check"><input type="checkbox" name="files" value="1"' . ($c['files'] ? ' checked' : '') . '> Файлы сайтов</label>';
     echo '<label class="check"><input type="checkbox" name="db" value="1"' . ($c['db'] ? ' checked' : '') . '> Базы данных</label>';
     echo '<div class="form-foot"><span class="muted">Свободно на диске: ' . e(fmt_bytes((float) $res['data']['free'])) . '</span><button class="btn primary" type="submit">Сохранить расписание</button></div></form>';
+
+    $rem = helper_json(['backup-remote']);
+    $r = $rem['data'] ?? ['on' => false, 'url' => '', 'user' => '', 'has_pass' => false];
+    echo '<details class="panel" id="remote"' . ($r['url'] === '' ? '' : ' open') . '><summary><b>Копии во внешнее хранилище</b> ' . ($r['on'] ? '<span class="badge ok">Выгрузка включена</span>' : '<span class="muted">Яндекс Диск, Nextcloud, Облако Mail.ru</span>') . '</summary>'
+        . '<form method="post" action="?p=backups#remote" class="form wide" autocomplete="off">' . csrf_field() . '<input type="hidden" name="op" value="remote">'
+        . '<div class="inline"><label style="flex:2">Адрес хранилища (WebDAV)<input name="url" id="dav-url" required placeholder="https://webdav.yandex.ru" value="' . e($r['url']) . '"></label>'
+        . '<label>Готовые адреса<select data-fill="dav-url"><option value="">выбрать…</option><option value="https://webdav.yandex.ru">Яндекс Диск</option><option value="https://webdav.cloud.mail.ru">Облако Mail.ru</option>'
+        . '<option value="https://ВАШ-NEXTCLOUD/remote.php/dav/files/ЛОГИН">Nextcloud</option></select></label></div>'
+        . '<div class="inline"><label>Логин<input name="user" required value="' . e($r['user']) . '" placeholder="имя@yandex.ru"></label>'
+        . '<label>Пароль приложения<input name="pass" type="text" class="masked" autocomplete="off" placeholder="' . ($r['has_pass'] ? 'сохранён, оставьте пустым' : 'не основной пароль от почты') . '"></label></div>'
+        . '<label class="check"><input type="checkbox" name="on" value="1"' . ($r['on'] || $r['url'] === '' ? ' checked' : '') . '> Выгружать туда каждую новую копию</label>'
+        . '<div class="form-foot"><span class="muted">Копии складываются в папку dewiar-backups. Старые удаляются по тому же сроку хранения.</span><button class="btn primary" type="submit">Проверить и сохранить</button></div></form>'
+        . '<p class="muted"><b>Яндекс Диск:</b> пароль приложения создаётся в Яндекс ID → Безопасность → Пароли приложений → «Файлы (WebDAV)». Большие архивы Яндекс принимает медленно. '
+        . '<b>Google Диск</b> не поддерживает этот способ подключения, для него нужна отдельная авторизация: появится позже.</p>'
+        . ($r['url'] !== '' ? '<p>' . action_btn('danger', 'backup_remote_off', '', 'Отключить хранилище', 'Отключить внешнее хранилище', 'Выгрузка прекратится, сохранённый пароль будет удалён. Уже выгруженные копии останутся в хранилище.') . '</p>' : '') . '</details>';
 
     echo '<div class="toolbar"><h2 class="grow">Готовые копии</h2>'
         . ($res['data']['running'] ? '<span class="badge warn">Копия создаётся</span>' : action_btn('primary', 'backup_start', '', 'Создать копию сейчас', 'Создать резервную копию',
@@ -1544,6 +1688,7 @@ function page_alerts(): void
         'disk' => ['Заканчивается место на диске', 'порог заполнения', '%'],
         'mem' => ['Заканчивается оперативная память', 'порог заполнения, два замера подряд', '%'],
         'load' => ['Сервер перегружен', 'нагрузка выше числа ядер во столько раз', '×'],
+        'site' => ['Сайт не работает', 'две неудачные проверки подряд; сообщение и о восстановлении', ''],
         'service' => ['Упала служба', 'nginx, Apache, PHP, база данных, почта и другие включённые службы', ''],
         'queue' => ['Растёт почтовая очередь', 'писем в очереди', 'шт.'],
         'errors' => ['Сайты отдают ошибки', 'ответов 5xx за 5 минут', 'шт.'],
@@ -1656,25 +1801,59 @@ function page_processes(): void
 
 /* ---------- Быстрый поиск ---------- */
 
-function search_index(array $groups): array
+function search_index(): array
 {
+    // [название, где находится, адрес, страница для проверки прав, слова для поиска]
+    $entries = [
+        ['Сайты и SSL', 'Сайты', '?p=domains', 'domains', 'домены сертификаты продлить выпустить https'],
+        ['Новый сайт', 'Сайты', '?p=newsite', 'newsite', 'создать добавить домен php статический прокси'],
+        ['Wildcard-сертификат', 'Сайты', '?p=help#wildcard', 'help', 'маска поддомены txt dns звёздочка'],
+        ['Версия PHP сайта', 'Сайты', '?p=domains', 'config', 'сменить php настройки сайта конфигурация nginx apache редактор'],
+        ['Приложения: WordPress', 'Сайты', '?p=apps', 'apps', 'установить вордпресс cms одной кнопкой блог'],
+        ['Git: развёртывание из репозитория', 'Сайты', '?p=git', 'git', 'github gitlab deploy деплой синхронизация выкладка ключ веб-хук webhook'],
+        ['Аналитика посещений', 'Сайты', '?p=analytics', 'analytics', 'статистика трафик посетители запросы боты ошибки 404'],
+        ['Доступность сайтов', 'Сайты', '?p=checks', 'checks', 'диагностика мониторинг работает ли сайт время ответа uptime упал'],
+        ['DNS: записи доменов', 'Сайты', '?p=dns', 'dns', 'a mx spf dmarc ns адрес'],
+        ['FTP-аккаунты', 'Сайты', '?p=ftp', 'ftp', 'доступ к файлам загрузка proftpd пароль'],
+        ['Базы данных', 'Данные', '?p=databases', 'databases', 'mysql mariadb создать базу пользователь дамп'],
+        ['Создать базу данных', 'Данные', '?p=databases#create', 'databases', 'новая база mysql пользователь пароль'],
+        ['Восстановить базу из дампа', 'Данные', '?p=databases', 'databases', 'вернуть откат restore'],
+        ['Резервные копии', 'Данные', '?p=backups', 'backups', 'бэкап backup расписание архив восстановить'],
+        ['Копии на Яндекс Диск и в облако', 'Данные', '?p=backups#remote', 'backups', 'webdav nextcloud облако внешнее хранилище выгрузка yandex disk google drive mail.ru'],
+        ['Почта: очередь и ящики', 'Почта', '?p=mail', 'mail', 'exim dovecot письма замороженные frozen спам автоочистка'],
+        ['Службы', 'Сервер', '?p=services', 'services', 'перезапуск nginx apache php mysql restart reload'],
+        ['Перезагрузка сервера', 'Сервер', '?p=services', 'services', 'reboot перезагрузить'],
+        ['Процессы и видеокарты', 'Сервер', '?p=processes', 'processes', 'нагрузка память cpu gpu nvidia top кто грузит'],
+        ['Планировщик заданий', 'Сервер', '?p=cron', 'cron', 'cron расписание задания по времени'],
+        ['Docker-контейнеры', 'Сервер', '?p=docker', 'docker', 'контейнер докер запуск остановка журнал'],
+        ['Проверка защиты сервера', 'Безопасность', '?p=security', 'security', 'оценка аудит безопасность ssh root'],
+        ['Уязвимости и обновления', 'Безопасность', '?p=security&t=vuln', 'security', 'cve обновить nginx apache php пакеты apt автообновление http2'],
+        ['Файрвол и открытые порты', 'Безопасность', '?p=security&t=fw', 'security', 'firewall ufw порт закрыть открыть mysql 3306'],
+        ['Блокировки адресов', 'Безопасность', '?p=security&t=bans', 'security', 'fail2ban бан разблокировать подбор пароля ssh'],
+        ['Проверка сайтов на вирусы', 'Безопасность', '?p=scan', 'scan', 'антивирус вредоносный код malware шелл взлом карантин заражён'],
+        ['Обновление панели', 'Настройки', '?p=settings#update', 'users', 'версия обновить update'],
+        ['Адрес панели: домен и HTTPS', 'Настройки', '?p=settings#domain', 'users', 'свой домен ssl сертификат панели порт'],
+        ['Двухфакторный вход', 'Настройки', '?p=settings#totp', 'settings', '2fa totp код приложение google authenticator защита входа'],
+        ['Журнал действий', 'Настройки', '?p=settings#audit', 'users', 'кто входил история лог аудит'],
+        ['Оповещения в Telegram', 'Настройки', '?p=alerts', 'alerts', 'телеграм бот уведомления сообщения токен чат письма'],
+        ['Пользователи и роли', 'Настройки', '?p=users', 'users', 'добавить пользователя менеджер наблюдатель доступ права сотрудник'],
+        ['Сменить пароль', 'Настройки', '?p=users', 'users', 'пароль администратора password'],
+        ['Справка', 'Настройки', '?p=help', 'help', 'помощь инструкция как'],
+        ['Как подключить Telegram', 'Справка', '?p=help#alerts', 'help', 'botfather'],
+        ['Если что-то не работает', 'Справка', '?p=help#trouble', 'help', 'ошибка проблема не открывается'],
+    ];
     $idx = [];
-    foreach ($groups as $g => $items) {
-        foreach ($items as $k => $n) {
-            $idx[] = ['t' => $n[0], 's' => $g !== '' ? $g : 'Раздел', 'u' => '?p=' . $k];
+    foreach ($entries as $e) {
+        if (can(PAGE_ROLE[$e[3]] ?? 'viewer')) {
+            $idx[] = ['t' => $e[0], 's' => $e[1], 'u' => $e[2], 'k' => $e[4]];
         }
     }
-    foreach ([['Новый сайт', 'Сайты', '?p=newsite'], ['Обновление панели', 'Настройки', '?p=settings#update'], ['Файрвол и порты', 'Безопасность', '?p=security&t=fw'], ['Блокировки адресов', 'Безопасность', '?p=security&t=bans'], ['Перезагрузка сервера', 'Службы', '?p=services'],
-        ['Дампы баз данных', 'Данные', '?p=databases'], ['Доступ по домену и HTTPS', 'Настройки', '?p=settings'], ['Двухфакторный вход', 'Настройки', '?p=settings#totp'],
-        ['Журнал действий', 'Настройки', '?p=settings#audit'], ['Видеокарты', 'Сервер', '?p=processes'], ['Графики нагрузки', 'Главная', '?p=overview#charts'],
-        ['Как продлить сертификат', 'Справка', '?p=help#ssl'], ['Wildcard-сертификаты', 'Справка', '?p=help#wildcard'], ['Как подключить Telegram', 'Справка', '?p=help#alerts'],
-        ['Как восстановить базу', 'Справка', '?p=help#db'], ['Расписание cron: примеры', 'Справка', '?p=help#cron'], ['Если что-то не работает', 'Справка', '?p=help#trouble']] as $e) {
-        $idx[] = ['t' => $e[0], 's' => $e[1], 'u' => $e[2]];
-    }
     $sites = helper_json_cached(['sites'], 300);
-    foreach ($sites['data'] ?? [] as $s) {
-        $idx[] = ['t' => $s['domain'], 's' => 'Сайт: настройки', 'u' => '?p=config&d=' . rawurlencode($s['domain'])];
-        $idx[] = ['t' => $s['domain'], 's' => 'Сайт: аналитика', 'u' => '?p=analytics&d=' . rawurlencode($s['domain'])];
+    foreach ($sites['data'] ?? [] as $site) {
+        if (can('manager')) {
+            $idx[] = ['t' => $site['domain'], 's' => 'Сайт: настройки', 'u' => '?p=config&d=' . rawurlencode($site['domain']), 'k' => '', 'd' => 1];
+        }
+        $idx[] = ['t' => $site['domain'], 's' => 'Сайт: аналитика', 'u' => '?p=analytics&d=' . rawurlencode($site['domain']), 'k' => '', 'd' => 1];
     }
     return $idx;
 }
@@ -1685,7 +1864,12 @@ function page_settings(): void
 {
     $result = null;
     $op = form_post();
-    $base = cfg();
+    $me = current_user();
+    $base = ['totp' => $me['totp']];
+    $admin = can('admin');
+    if (in_array($op, ['domain_set', 'domain_off'], true) && !$admin) {
+        $op = null;
+    }
     if ($op === '!csrf') {
         $result = [1, 'Сессия устарела, обновите страницу'];
     } elseif ($op === 'domain_set') {
@@ -1700,7 +1884,7 @@ function page_settings(): void
         if ($secret === '' || !totp_verify($secret, (string) ($_POST['code'] ?? ''))) {
             $result = [1, 'Код не подошёл. Проверьте, что ключ введён в приложение без ошибок и время на телефоне установлено автоматически.'];
         } else {
-            $result = helper(['totp-set'], $secret);
+            $result = helper(['user-totp', $me['login']], $secret);
             if ($result[0] === 0) {
                 unset($_SESSION['totp_new']);
                 $base['totp'] = $secret;
@@ -1710,7 +1894,7 @@ function page_settings(): void
         if (empty($base['totp']) || !totp_verify((string) $base['totp'], (string) ($_POST['code'] ?? ''))) {
             $result = [1, 'Для отключения введите действующий код из приложения.'];
         } else {
-            $result = helper(['totp-off']);
+            $result = helper(['user-totp', $me['login']], '');
             if ($result[0] === 0) {
                 unset($base['totp']);
             }
@@ -1722,6 +1906,7 @@ function page_settings(): void
     ob_start();
     echo form_result($result);
 
+    if ($admin) {
     $pu = helper_json_cached(['panel-update-check'], 21600);
     $latest = $pu['data']['latest'] ?? null;
     echo '<section class="panel" id="update"><h2>Обновление панели</h2>';
@@ -1751,7 +1936,9 @@ function page_settings(): void
     }
     echo '</section>';
 
-    echo '<section class="panel" id="totp"><h2>Двухфакторный вход</h2>';
+    } // конец блоков администратора
+
+    echo '<section class="panel" id="totp"><h2>Двухфакторный вход для ' . e($me['login']) . '</h2>';
     if (!empty($base['totp'])) {
         echo '<p>При входе запрашивается код из приложения. <span class="badge ok">Включён</span></p>'
             . '<form method="post" action="?p=settings#totp" class="inline" autocomplete="off">' . csrf_field() . '<input type="hidden" name="op" value="totp_off">'
@@ -1773,6 +1960,10 @@ function page_settings(): void
     }
     echo '</section>';
 
+    if (!$admin) {
+        layout('Настройки', 'settings', (string) ob_get_clean(), 'Защита вашего входа в панель.');
+        return;
+    }
     echo '<section class="panel" id="audit"><h2>Журнал действий</h2>';
     $log = audit_read(100);
     if (!$log) {
@@ -1916,7 +2107,7 @@ function page_security_fw(): void
     echo sec_tabs('fw') . form_result($result);
     if (isset($aud['error'])) {
         echo '<p class="alert">' . nl2br(e($aud['error'])) . '</p>';
-        layout('Безопасность', 'security', (string) ob_get_clean());
+        layout('Безопасность', 'security-fw', (string) ob_get_clean());
         return;
     }
     $a = $aud['data'];
@@ -1963,7 +2154,7 @@ function page_security_fw(): void
             . ($risk ? ($fw['active'] ? '<span class="badge ok">Закрыт файрволом</span>' : '<span class="badge bad">Не должен быть открыт</span>') : '<span class="muted">обычный</span>') . '</td></tr>';
     }
     echo '</tbody></table><p class="muted" style="margin-top:12px">Показаны порты, доступные не только самому серверу. Если сервер стоит за роутером, снаружи видны лишь те из них, что проброшены на роутере.</p></section>';
-    layout('Безопасность', 'security', (string) ob_get_clean(), 'Файрвол закрывает снаружи всё, кроме нужных портов. <a href="?p=help#protect">Как это работает и чем страхуется</a>');
+    layout('Безопасность', 'security-fw', (string) ob_get_clean(), 'Файрвол закрывает снаружи всё, кроме нужных портов. <a href="?p=help#protect">Как это работает и чем страхуется</a>');
 }
 
 function page_security_bans(): void
@@ -1973,7 +2164,7 @@ function page_security_bans(): void
     echo sec_tabs('bans');
     if (isset($aud['error'])) {
         echo '<p class="alert">' . nl2br(e($aud['error'])) . '</p>';
-        layout('Безопасность', 'security', (string) ob_get_clean());
+        layout('Безопасность', 'security-bans', (string) ob_get_clean());
         return;
     }
     $f = $aud['data']['f2b'];
@@ -1997,5 +2188,5 @@ function page_security_bans(): void
         }
         echo '<p class="muted">Если вы сами несколько раз ошиблись паролем и не можете подключиться по SSH, найдите здесь свой адрес и разблокируйте его.</p>';
     }
-    layout('Безопасность', 'security', (string) ob_get_clean(), 'Адреса, заблокированные за подбор пароля. <a href="?p=help#protect">Подробнее</a>');
+    layout('Безопасность', 'security-bans', (string) ob_get_clean(), 'Адреса, заблокированные за подбор пароля. <a href="?p=help#protect">Подробнее</a>');
 }

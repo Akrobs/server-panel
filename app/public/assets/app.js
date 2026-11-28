@@ -85,7 +85,17 @@
     var sSel = 0;
     var render = function () {
       var q = sIn.value.trim().toLowerCase();
-      var hits = sIdx.filter(function (it) { return q === '' ? it.s !== 'Сайт: настройки' && it.s !== 'Сайт: аналитика' : (it.t + ' ' + it.s).toLowerCase().indexOf(q) !== -1; }).slice(0, 12);
+      var words = q.split(/\s+/).filter(Boolean);
+      var hits = sIdx.filter(function (it) {
+        if (!words.length) return !it.d;
+        var hay = (it.t + ' ' + it.s + ' ' + (it.k || '')).toLowerCase();
+        return words.every(function (w) { return hay.indexOf(w) !== -1; });
+      });
+      hits.sort(function (a, b) { // совпадение в названии важнее совпадения в ключевых словах
+        var at = a.t.toLowerCase().indexOf(q) !== -1 ? 0 : 1, bt = b.t.toLowerCase().indexOf(q) !== -1 ? 0 : 1;
+        return at - bt;
+      });
+      hits = hits.slice(0, 12);
       sList.textContent = '';
       if (sSel >= hits.length) sSel = 0;
       hits.forEach(function (it, i) {
@@ -111,8 +121,11 @@
     };
     var openSearch = function () { sIn.value = ''; sSel = 0; render(); sd.showModal(); sIn.focus(); };
     document.getElementById('search-open').addEventListener('click', openSearch);
+    var hs = document.getElementById('home-search');
+    if (hs) hs.addEventListener('click', openSearch);
     document.addEventListener('keydown', function (ev) {
       if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'k') { ev.preventDefault(); if (!sd.open) openSearch(); }
+      else if (ev.key === '/' && !sd.open && !/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName)) { ev.preventDefault(); openSearch(); }
     });
     sIn.addEventListener('input', function () { sSel = 0; render(); });
     sIn.addEventListener('keydown', function (ev) {

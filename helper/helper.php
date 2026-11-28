@@ -14,7 +14,8 @@ if (function_exists('posix_geteuid') && posix_geteuid() !== 0) {
     exit(1);
 }
 putenv('PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin');
-putenv('HOME=/root'); // чтобы клиент MySQL нашёл /root/.my.cnf
+putenv('HOME=/root');
+require __DIR__ . '/helper_ext.php'; // чтобы клиент MySQL нашёл /root/.my.cnf
 
 const NGINX_BIN  = 'nginx';
 const ACME       = '/root/.acme.sh/acme.sh';
@@ -31,7 +32,7 @@ const SERVICE_RE = '/^(nginx|apache2|httpd|mariadb|mysql|mysqld|exim4|postfix|do
 
 function run(array $cmd, ?string &$out = null): int
 {
-    $p = proc_open($cmd, [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['redirect', 1]], $pipes);
+    $p = @proc_open($cmd, [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['redirect', 1]], $pipes);
     if (!is_resource($p)) {
         $out = 'Не удалось запустить: ' . $cmd[0];
         return 127;
@@ -776,7 +777,14 @@ function find_php(string $ver): array
 
 function site_create(): void
 {
-    $in = json_decode((string) stream_get_contents(STDIN), true);
+    site_create_core((array) json_decode((string) stream_get_contents(STDIN), true));
+    echo "Сайт создан и работает по HTTP. Направьте домен на сервер и нажмите «Выпустить / продлить SSL» в его карточке.\n";
+    exit(0);
+}
+
+/** Создаёт сайт и возвращает его описание. Используется и установщиком приложений. */
+function site_create_core(array $in): array
+{
     $domain = strtolower(trim((string) ($in['domain'] ?? '')));
     $type = (string) ($in['type'] ?? '');
     if (!preg_match(DOMAIN_RE, $domain) || $domain[0] === '*') {
@@ -830,8 +838,7 @@ function site_create(): void
     }
     write_site($m);
     echo "Конфигурация nginx: {$m['conf']}\n";
-    echo "Сайт создан и работает по HTTP. Направьте домен на сервер и нажмите «Выпустить / продлить SSL» в его карточке.\n";
-    exit(0);
+    return $m;
 }
 
 function site_php(string $domain, string $ver): void
@@ -1382,6 +1389,7 @@ function backup_run(): void
             $log[] = "удалена старая копия $d";
         }
     }
+    $log = array_merge($log, remote_upload_set($dir, (int) $c['keep_days']));
     $log[] = 'Конец: ' . date('d.m.Y H:i:s');
     file_put_contents("$dir/run.log", implode("\n", $log) . "\n");
     echo implode("\n", $log), "\n";
@@ -1991,6 +1999,7 @@ const ALERT_RULES = [
     'mem' => ['on' => true, 'value' => 92, 'min' => 50, 'max' => 99],
     'load' => ['on' => true, 'value' => 2, 'min' => 1, 'max' => 20],
     'service' => ['on' => true],
+    'site' => ['on' => true],
     'queue' => ['on' => true, 'value' => 200, 'min' => 10, 'max' => 100000],
     'errors' => ['on' => true, 'value' => 50, 'min' => 5, 'max' => 100000],
     'traffic' => ['on' => true, 'value' => 5, 'min' => 2, 'max' => 100],
@@ -2188,6 +2197,14 @@ function alerts_run(): void
         foreach (list_services() as $sv) {
             if ($sv['enabled'] === 'enabled' && !in_array($sv['active'], ['active', 'activating', 'reloading'], true)) {
                 $active['service:' . $sv['unit']] = ['Служба ' . preg_replace('/\.service$/', '', $sv['unit']) . ' не работает', 6 * 3600, true];
+            }
+        }
+    }
+    if ($r['site']['on']) { // сайт считается упавшим после двух неудачных проверок подряд
+        foreach (checks_read() as $dom => $rows) {
+            $n = count($rows);
+            if ($n >= 2 && $now - $rows[$n - 1][0] < 900 && check_state($rows[$n - 1])[0] === 'bad' && check_state($rows[$n - 2])[0] === 'bad') {
+                $active["site:$dom"] = ["Сайт $dom не работает: " . mb_strtolower(check_state($rows[$n - 1])[1]), 6 * 3600, true];
             }
         }
     }
@@ -2813,6 +2830,7 @@ switch ($cmd) {
         echo $ok ? "Сообщение отправлено. Проверьте Telegram.\n" : 'Не удалось отправить: ' . (is_string($res) ? $res : 'ошибка') . "\n";
         exit($ok ? 0 : 1);
     case 'alerts-run':
+        sitecheck_run(); // доступность сайтов проверяется всегда, даже если оповещения выключены
         alerts_run();
         break;
     case 'panel-info':
@@ -2909,5 +2927,7 @@ switch ($cmd) {
         echo json_encode(site_config((string) ($argv[2] ?? '')), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
         break;
     default:
-        fail('Неизвестная команда');
+        if (!ext_dispatch($cmd, $argv)) {
+            fail('Неизвестная команда');
+        }
 }
