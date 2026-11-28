@@ -19,7 +19,7 @@ $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
 if ($page === 'login') {
     $error = null;
     if ($method === 'POST') {
-        $error = csrf_ok() ? try_login((string) ($_POST['login'] ?? ''), (string) ($_POST['password'] ?? '')) : 'Сессия устарела, обновите страницу';
+        $error = csrf_ok() ? try_login((string) ($_POST['login'] ?? ''), (string) ($_POST['password'] ?? ''), (string) ($_POST['code'] ?? '')) : 'Сессия устарела, обновите страницу';
         if ($error === null) {
             header('Location: ?p=overview');
             exit;
@@ -89,6 +89,7 @@ if ($page === 'api') {
     if (isset($map[$action])) {
         [$rc, $out] = helper($map[$action]);
         cache_clear();
+        audit($action, $arg, $rc === 0);
     } else {
         $rc = 1;
         $out = 'Неизвестное действие';
@@ -120,6 +121,9 @@ switch ($page) {
         break;
     case 'security':
         page_security();
+        break;
+    case 'settings':
+        page_settings();
         break;
     case 'analytics':
         page_analytics();
@@ -173,6 +177,7 @@ function render_login(?string $error): void
   <input type="hidden" name="csrf" value="<?= e($_SESSION['csrf']) ?>">
   <label>Логин<input name="login" required autofocus></label>
   <label>Пароль<input name="password" type="password" required></label>
+  <?php if (!empty(cfg()['totp'])): ?><label>Код из приложения<input name="code" inputmode="numeric" pattern="[0-9 ]{6,7}" autocomplete="one-time-code" required placeholder="6 цифр"></label><?php endif; ?>
   <button class="btn primary" type="submit">Войти</button>
 </form>
 </body>
@@ -187,7 +192,7 @@ function layout(string $title, string $active, string $body, string $intro = '')
         'Данные' => ['databases' => ['Базы данных', 'db', 'violet'], 'backups' => ['Резервные копии', 'backup', 'green']],
         'Сервер' => ['services' => ['Службы', 'services', 'orange'], 'cron' => ['Планировщик', 'cron', 'blue'], 'mail' => ['Почта', 'mail', 'violet'],
             'processes' => ['Процессы', 'cpu', 'sky'], 'alerts' => ['Оповещения', 'bell', 'amber'], 'security' => ['Безопасность', 'shield', 'rose']],
-        'Помощь' => ['help' => ['Справка', 'help', 'sky']],
+        'Панель' => ['settings' => ['Настройки', 'settings', 'violet'], 'help' => ['Справка', 'help', 'sky']],
     ];
     ?><!doctype html>
 <html lang="ru">
@@ -203,6 +208,7 @@ function layout(string $title, string $active, string $body, string $intro = '')
 <?= icon_defs() ?>
 <aside class="side">
   <div class="brand"><span class="brand-mark">D</span> Dewiar Panel</div>
+  <button class="search-open" type="button" id="search-open"><?= icon('search', 'teal', 18) ?><span>Поиск</span><kbd>Ctrl K</kbd></button>
   <nav>
     <?php foreach ($groups as $g => $items): ?>
       <?php if ($g !== ''): ?><div class="nav-group"><?= e($g) ?></div><?php endif; ?>
@@ -223,6 +229,12 @@ function layout(string $title, string $active, string $body, string $intro = '')
   <?php if ($intro !== ''): ?><p class="intro"><?= $intro ?></p><?php endif; ?>
   <?= $body ?>
 </main>
+<dialog id="search" aria-label="Быстрый поиск">
+  <input id="search-input" type="search" placeholder="Раздел, домен или вопрос…" aria-label="Что найти" autocomplete="off">
+  <ul id="search-list"></ul>
+  <p class="muted search-hint">↑ ↓ выбрать · Enter перейти · Esc закрыть</p>
+</dialog>
+<script type="application/json" id="search-index"><?= json_encode(search_index($groups), JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP) ?></script>
 <dialog id="dlg">
   <h2 id="dlg-title"></h2>
   <p id="dlg-text"></p>
@@ -670,7 +682,7 @@ function page_help(): void
     ob_start();
     ?>
 <nav class="toc">
-  <a href="#update">Обновление панели</a><a href="#overview">Обзор и графики</a><a href="#analytics">Аналитика</a><a href="#alerts">Оповещения</a><a href="#ssl">Сайты и SSL</a><a href="#wildcard">Wildcard-сертификаты</a><a href="#newsite">Новый сайт</a>
+  <a href="#update">Обновление панели</a><a href="#access">Доступ по домену и 2FA</a><a href="#overview">Обзор и графики</a><a href="#analytics">Аналитика</a><a href="#alerts">Оповещения</a><a href="#ssl">Сайты и SSL</a><a href="#wildcard">Wildcard-сертификаты</a><a href="#newsite">Новый сайт</a>
   <a href="#editor">Редактор настроек</a><a href="#db">Базы данных</a><a href="#backups">Резервные копии</a><a href="#cron">Планировщик</a><a href="#ftp">FTP</a><a href="#mail">Почта</a><a href="#dnshelp">DNS</a><a href="#services">Службы и сервер</a><a href="#vuln">Уязвимости и обновления</a><a href="#security">Доступ к панели</a><a href="#trouble">Если что-то не работает</a>
 </nav>
 
@@ -682,6 +694,28 @@ function page_help(): void
   <li>Обновление занимает около минуты. Сайты, логин, пароль и все настройки сохраняются.</li>
   <li>Номер установленной версии показан внизу слева под именем пользователя.</li>
 </ul></section>
+
+<section class="panel help" id="access"><h2>Доступ по домену, HTTPS и двухфакторный вход</h2>
+<p>Настраивается в разделе «Настройки».</p>
+<h3>Свой адрес с HTTPS</h3>
+<ol>
+  <li>У регистратора домена создайте A-запись, например <span class="mono">panel.example.com</span>, на внешний адрес сервера. Нужна именно A-запись, а не NS.</li>
+  <li>Подождите 5–30 минут и введите это имя в «Настройках». Панель сама получит сертификат и включит HTTPS.</li>
+  <li>После этого панель открывается как <span class="mono">https://panel.example.com</span>, без номера порта. Сертификат продлевается сам.</li>
+</ol>
+<ul>
+  <li>Прежний адрес с номером порта продолжает работать внутри вашей сети.</li>
+  <li>Если сервер стоит за роутером, пробросьте на него порты 80 и 443.</li>
+  <li>Никакой привязки к IP-адресу и активации у панели нет: при смене адреса достаточно поправить A-запись.</li>
+</ul>
+<h3>Двухфакторный вход</h3>
+<ul>
+  <li>При входе, кроме пароля, нужен шестизначный код из приложения на телефоне: Google Authenticator, Яндекс Ключ, Aegis и подобные.</li>
+  <li><b>Включите его обязательно, если панель доступна из интернета.</b></li>
+  <li>Если телефон потерян, выключите двухфакторный вход из терминала сервера: <span class="mono">dewiar-panel 2fa-off</span></li>
+</ul>
+<h3>Журнал действий</h3>
+<p>В «Настройках» видно, кто, когда и с какого адреса входил в панель и что в ней делал.</p></section>
 
 <section class="panel help" id="analytics"><h2>Аналитика</h2>
 <ul>
@@ -1008,7 +1042,11 @@ function form_post(): ?string
     if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
         return null;
     }
-    return csrf_ok() ? (string) ($_POST['op'] ?? '') : '!csrf';
+    if (!csrf_ok()) {
+        return '!csrf';
+    }
+    audit((string) ($_GET['p'] ?? '') . ': ' . (string) ($_POST['op'] ?? ''), (string) ($_POST['domain'] ?? ($_POST['login'] ?? ($_POST['schedule'] ?? ''))));
+    return (string) ($_POST['op'] ?? '');
 }
 
 function csrf_field(): string
@@ -1534,4 +1572,124 @@ function page_processes(): void
     }
     echo '</section>';
     layout('Процессы', 'processes', (string) ob_get_clean(), 'Какие программы сейчас нагружают процессор и занимают память.');
+}
+
+/* ---------- Быстрый поиск ---------- */
+
+function search_index(array $groups): array
+{
+    $idx = [];
+    foreach ($groups as $g => $items) {
+        foreach ($items as $k => $n) {
+            $idx[] = ['t' => $n[0], 's' => $g !== '' ? $g : 'Раздел', 'u' => '?p=' . $k];
+        }
+    }
+    foreach ([['Новый сайт', 'Сайты', '?p=newsite'], ['Обновление панели', 'Безопасность', '?p=security#panel-update'], ['Перезагрузка сервера', 'Службы', '?p=services'],
+        ['Дампы баз данных', 'Данные', '?p=databases'], ['Доступ по домену и HTTPS', 'Настройки', '?p=settings'], ['Двухфакторный вход', 'Настройки', '?p=settings#totp'],
+        ['Журнал действий', 'Настройки', '?p=settings#audit'], ['Видеокарты', 'Сервер', '?p=processes'], ['Графики нагрузки', 'Главная', '?p=overview#charts'],
+        ['Как продлить сертификат', 'Справка', '?p=help#ssl'], ['Wildcard-сертификаты', 'Справка', '?p=help#wildcard'], ['Как подключить Telegram', 'Справка', '?p=help#alerts'],
+        ['Как восстановить базу', 'Справка', '?p=help#db'], ['Расписание cron: примеры', 'Справка', '?p=help#cron'], ['Если что-то не работает', 'Справка', '?p=help#trouble']] as $e) {
+        $idx[] = ['t' => $e[0], 's' => $e[1], 'u' => $e[2]];
+    }
+    $sites = helper_json_cached(['sites'], 300);
+    foreach ($sites['data'] ?? [] as $s) {
+        $idx[] = ['t' => $s['domain'], 's' => 'Сайт: настройки', 'u' => '?p=config&d=' . rawurlencode($s['domain'])];
+        $idx[] = ['t' => $s['domain'], 's' => 'Сайт: аналитика', 'u' => '?p=analytics&d=' . rawurlencode($s['domain'])];
+    }
+    return $idx;
+}
+
+/* ---------- Настройки панели ---------- */
+
+function page_settings(): void
+{
+    $result = null;
+    $op = form_post();
+    $base = cfg();
+    if ($op === '!csrf') {
+        $result = [1, 'Сессия устарела, обновите страницу'];
+    } elseif ($op === 'domain_set') {
+        @set_time_limit(600);
+        $result = helper(['panel-domain-set', trim((string) ($_POST['domain'] ?? ''))]);
+    } elseif ($op === 'domain_off') {
+        $result = helper(['panel-domain-off']);
+    } elseif ($op === 'totp_start') {
+        $_SESSION['totp_new'] = base32_secret();
+    } elseif ($op === 'totp_enable') {
+        $secret = (string) ($_SESSION['totp_new'] ?? '');
+        if ($secret === '' || !totp_verify($secret, (string) ($_POST['code'] ?? ''))) {
+            $result = [1, 'Код не подошёл. Проверьте, что ключ введён в приложение без ошибок и время на телефоне установлено автоматически.'];
+        } else {
+            $result = helper(['totp-set'], $secret);
+            if ($result[0] === 0) {
+                unset($_SESSION['totp_new']);
+                $base['totp'] = $secret;
+            }
+        }
+    } elseif ($op === 'totp_off') {
+        if (empty($base['totp']) || !totp_verify((string) $base['totp'], (string) ($_POST['code'] ?? ''))) {
+            $result = [1, 'Для отключения введите действующий код из приложения.'];
+        } else {
+            $result = helper(['totp-off']);
+            if ($result[0] === 0) {
+                unset($base['totp']);
+            }
+        }
+    }
+    $info = helper_json(['panel-info']);
+    $domain = (string) ($info['data']['domain'] ?? '');
+    $listen = (string) ($info['data']['listen'] ?? '');
+    ob_start();
+    echo form_result($result);
+
+    echo '<section class="panel" id="domain"><h2>Адрес панели</h2>';
+    if ($domain !== '') {
+        echo '<p>Панель открывается по адресу <a href="https://' . e($domain) . '"><b>https://' . e($domain) . '</b></a> <span class="badge ok">HTTPS включён</span></p>'
+            . '<p class="muted">Внутри вашей сети продолжает работать и прежний адрес: http://' . e($listen) . '. Сертификат продлевается автоматически.</p>'
+            . '<form method="post" action="?p=settings">' . csrf_field() . '<input type="hidden" name="op" value="domain_off"><button class="btn danger" type="submit">Отключить доступ по домену</button></form>';
+    } else {
+        echo '<p>Сейчас панель открывается по адресу <b>http://' . e($listen) . '</b> <span class="badge warn">Без шифрования</span></p>'
+            . '<p class="muted">Чтобы открывать её по своему имени с HTTPS: создайте у регистратора A-запись на внешний адрес сервера, подождите 5–30 минут и введите имя ниже. Панель сама получит сертификат.</p>'
+            . '<form method="post" action="?p=settings" class="inline">' . csrf_field() . '<input type="hidden" name="op" value="domain_set">'
+            . '<label>Домен для панели <input name="domain" required placeholder="panel.example.com" style="width:300px"></label><button class="btn primary" type="submit">Подключить и включить HTTPS</button></form>'
+            . '<p class="muted">Займёт до минуты. Если что-то не получится, настройки вернутся к прежним.</p>';
+    }
+    echo '</section>';
+
+    echo '<section class="panel" id="totp"><h2>Двухфакторный вход</h2>';
+    if (!empty($base['totp'])) {
+        echo '<p>При входе запрашивается код из приложения. <span class="badge ok">Включён</span></p>'
+            . '<form method="post" action="?p=settings#totp" class="inline" autocomplete="off">' . csrf_field() . '<input type="hidden" name="op" value="totp_off">'
+            . '<label>Код из приложения <input name="code" inputmode="numeric" required placeholder="6 цифр" style="width:140px"></label><button class="btn danger" type="submit">Выключить</button></form>'
+            . '<p class="muted">Если телефон потерян: в терминале сервера выполните <span class="mono">dewiar-panel 2fa-off</span></p>';
+    } elseif (!empty($_SESSION['totp_new'])) {
+        $sec = (string) $_SESSION['totp_new'];
+        echo '<ol class="steps"><li>Откройте на телефоне приложение для кодов: Google Authenticator, Яндекс Ключ, Aegis или похожее.</li>'
+            . '<li>Выберите «Добавить аккаунт», затем «Ввести ключ вручную». Название — любое, например Dewiar Panel. Тип — по времени.</li>'
+            . '<li>Введите ключ:<div class="secret">' . e(implode(' ', str_split($sec, 4))) . '</div></li>'
+            . '<li>Введите сюда шесть цифр, которые покажет приложение:</li></ol>'
+            . '<form method="post" action="?p=settings#totp" class="inline" autocomplete="off">' . csrf_field() . '<input type="hidden" name="op" value="totp_enable">'
+            . '<label>Код из приложения <input name="code" inputmode="numeric" required autofocus placeholder="6 цифр" style="width:140px"></label><button class="btn primary" type="submit">Подтвердить и включить</button></form>';
+    } else {
+        echo '<p>Сейчас для входа достаточно пароля. <span class="badge ' . ($domain !== '' ? 'bad' : 'warn') . '">Выключен</span></p>'
+            . '<p class="muted">С двухфакторным входом, кроме пароля, нужен код из приложения на телефоне. Украденного пароля для входа будет недостаточно.'
+            . ($domain !== '' ? ' <b>Панель доступна из интернета, включите его.</b>' : '') . '</p>'
+            . '<form method="post" action="?p=settings#totp">' . csrf_field() . '<input type="hidden" name="op" value="totp_start"><button class="btn primary" type="submit">Настроить двухфакторный вход</button></form>';
+    }
+    echo '</section>';
+
+    echo '<section class="panel" id="audit"><h2>Журнал действий</h2>';
+    $log = audit_read(100);
+    if (!$log) {
+        echo '<p class="muted">Записей пока нет.</p>';
+    } else {
+        echo '<table><thead><tr><th>Когда</th><th>Кто</th><th>Откуда</th><th>Действие</th><th>Итог</th></tr></thead><tbody>';
+        foreach ($log as $r) {
+            echo '<tr><td>' . date('d.m.Y H:i', (int) $r[0]) . '</td><td>' . e($r[1]) . '</td><td class="mono">' . e($r[2]) . '</td><td>' . e($r[3]) . ($r[4] !== '' ? ' <span class="muted">' . e($r[4]) . '</span>' : '') . '</td><td>'
+                . ($r[5] === null ? '<span class="muted">—</span>' : ($r[5] ? '<span class="badge ok">Выполнено</span>' : '<span class="badge bad">Ошибка</span>')) . '</td></tr>';
+        }
+        echo '</tbody></table><p class="muted" style="margin-top:12px">Показаны последние 100 записей.</p>';
+    }
+    echo '</section>';
+    layout('Настройки', 'settings', (string) ob_get_clean(), 'Адрес панели, защита входа и журнал действий. <a href="?p=help#access">Подробнее</a>');
 }

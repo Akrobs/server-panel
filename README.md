@@ -13,7 +13,7 @@ curl -fsSL https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/ge
 
 ![Главная страница](docs/home.png)
 
-> **Версия 0.8.0, ранняя.** Панель работает на реальном сервере автора, но ещё не прошла широкую
+> **Версия 0.9.0, ранняя.** Панель работает на реальном сервере автора, но ещё не прошла широкую
 > проверку и независимый аудит безопасности. Она управляет сервером с правами администратора,
 > учитывайте это. Использование требует разрешения автора, см. раздел «Лицензия».
 
@@ -62,6 +62,8 @@ curl -fsSL https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/ge
 | **Планировщик** | Задания cron: добавление и удаление, просмотр остальных заданий сервера |
 | **FTP** | Аккаунты ProFTPD, привязанные к каталогу одного сайта |
 | **Почта и DNS** | Очередь писем и список ящиков; проверка записей доменов: адрес, MX, SPF, DMARC |
+| **Доступ и защита** | Свой домен для панели с HTTPS и автопродлением сертификата, двухфакторный вход, журнал действий |
+| **Быстрый поиск** | Ctrl+K: разделы, домены, статьи справки |
 | **Обновление** | Кнопка в панели или одна команда в терминале |
 
 ![Аналитика сайта](docs/analytics.png)
@@ -71,7 +73,7 @@ curl -fsSL https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/ge
 ## Чего пока нет
 
 Создание и удаление почтовых ящиков, редактирование DNS-зон на сервере, выгрузка копий во внешнее
-хранилище, файловый менеджер, файрвол, HTTPS и двухфакторный вход для самой панели.
+хранилище, файловый менеджер, файрвол, несколько пользователей с разными правами.
 Эти службы на сервере продолжают работать как раньше. Недостающее в плане разработки.
 
 ## Как это устроено
@@ -86,7 +88,8 @@ curl -fsSL https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/ge
 ## Требования
 
 Linux с systemd, работающий nginx, PHP 7.4 или новее, доступ root по SSH, программы curl и tar.
-Панель рассчитана на доступ из локальной сети или через файрвол: она работает по HTTP.
+Сразу после установки панель работает по HTTP и рассчитана на локальную сеть. Для доступа из интернета
+подключите в «Настройках» свой домен с HTTPS и включите двухфакторный вход.
 
 ## Команды в терминале
 
@@ -130,7 +133,7 @@ curl -fsSL https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/ge
 
 A minute later the installer prints the address, login and password. Everything else happens in the browser.
 
-> **Version 0.8.0, early.** The panel runs on the author's production server, but it has not yet
+> **Version 0.9.0, early.** The panel runs on the author's production server, but it has not yet
 > been widely tested and has had no independent security audit. It manages the server with
 > administrator privileges, so treat it accordingly. Use requires the author's permission, see "License".
 
@@ -179,12 +182,14 @@ Step-by-step guide (in Russian): [Ustanovka.pdf](Ustanovka.pdf). The interface i
 | **Scheduler** | Cron jobs: add and delete, read-only view of the server's other jobs |
 | **FTP** | ProFTPD accounts confined to a single site directory |
 | **Mail and DNS** | Mail queue and mailbox list; domain record checks: address, MX, SPF, DMARC |
+| **Access and protection** | Your own domain for the panel with HTTPS and auto-renewed certificate, two-factor sign-in, action log |
+| **Quick search** | Ctrl+K: sections, domains, help articles |
 | **Updates** | A button in the panel or one command in the terminal |
 
 ## Not there yet
 
 Creating and deleting mailboxes, editing DNS zones on the server, uploading backups to external
-storage, file manager, firewall, HTTPS and two-factor sign-in for the panel itself.
+storage, file manager, firewall, multiple users with different roles.
 These services keep running on the server as before. The missing parts are on the roadmap.
 
 ## How it works
@@ -199,7 +204,8 @@ These services keep running on the server as before. The missing parts are on th
 ## Requirements
 
 Linux with systemd, a running nginx, PHP 7.4 or newer, root access over SSH, curl and tar.
-The panel is meant to be reached from a local network or behind a firewall: it serves plain HTTP.
+Right after installation the panel serves plain HTTP and is meant for a local network. For access from the
+internet, connect your own domain with HTTPS in Settings and turn on two-factor sign-in.
 
 ## Terminal commands
 

@@ -60,6 +60,55 @@
     });
   }
 
+  /* Быстрый поиск: Ctrl+K или кнопка в меню */
+  var sd = document.getElementById('search');
+  if (sd) {
+    var sIn = document.getElementById('search-input');
+    var sList = document.getElementById('search-list');
+    var sIdx = [];
+    try { sIdx = JSON.parse(document.getElementById('search-index').textContent); } catch (e) {}
+    var sSel = 0;
+    var render = function () {
+      var q = sIn.value.trim().toLowerCase();
+      var hits = sIdx.filter(function (it) { return q === '' ? it.s !== 'Сайт: настройки' && it.s !== 'Сайт: аналитика' : (it.t + ' ' + it.s).toLowerCase().indexOf(q) !== -1; }).slice(0, 12);
+      sList.textContent = '';
+      if (sSel >= hits.length) sSel = 0;
+      hits.forEach(function (it, i) {
+        var li = document.createElement('li');
+        var a = document.createElement('a');
+        a.href = it.u;
+        var b = document.createElement('b');
+        b.textContent = it.t;
+        var sp = document.createElement('span');
+        sp.textContent = it.s;
+        a.appendChild(b);
+        a.appendChild(sp);
+        if (i === sSel) a.className = 'on';
+        li.appendChild(a);
+        sList.appendChild(li);
+      });
+      if (!hits.length) {
+        var li = document.createElement('li');
+        li.className = 'none';
+        li.textContent = 'Ничего не найдено. Попробуйте другое слово.';
+        sList.appendChild(li);
+      }
+    };
+    var openSearch = function () { sIn.value = ''; sSel = 0; render(); sd.showModal(); sIn.focus(); };
+    document.getElementById('search-open').addEventListener('click', openSearch);
+    document.addEventListener('keydown', function (ev) {
+      if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'k') { ev.preventDefault(); if (!sd.open) openSearch(); }
+    });
+    sIn.addEventListener('input', function () { sSel = 0; render(); });
+    sIn.addEventListener('keydown', function (ev) {
+      var n = sList.querySelectorAll('a').length;
+      if (ev.key === 'ArrowDown') { ev.preventDefault(); sSel = n ? (sSel + 1) % n : 0; render(); }
+      else if (ev.key === 'ArrowUp') { ev.preventDefault(); sSel = n ? (sSel - 1 + n) % n : 0; render(); }
+      else if (ev.key === 'Enter') { var a = sList.querySelectorAll('a')[sSel]; if (a) location.href = a.href; }
+    });
+    sd.addEventListener('click', function (ev) { if (ev.target === sd) sd.close(); });
+  }
+
   /* Готовые варианты, подставляемые в поле ввода */
   document.querySelectorAll('select[data-fill]').forEach(function (sel) {
     sel.addEventListener('change', function () {

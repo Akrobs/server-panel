@@ -127,12 +127,16 @@ case "${1:-}" in
   address)  echo "http://$(cat /etc/dewiar-panel/listen)" ;;
   password) bash "$SRC/install.sh" --password ;;
   setup)    bash "$SRC/install.sh" --ask ;;
+  2fa-off)  /usr/local/sbin/dewiar-helper totp-off ;;
+  domain-off) /usr/local/sbin/dewiar-helper panel-domain-off ;;
   *) echo "Dewiar Server Panel $(cat /opt/dewiar-panel/VERSION 2>/dev/null)"
      echo "  dewiar-panel update     обновить до последней версии"
      echo "  dewiar-panel version    показать установленную версию"
      echo "  dewiar-panel address    показать адрес панели"
      echo "  dewiar-panel password   сменить пароль администратора"
      echo "  dewiar-panel setup      задать адрес, порт, логин и пароль заново"
+     echo "  dewiar-panel 2fa-off    выключить двухфакторный вход (если потерян телефон)"
+     echo "  dewiar-panel domain-off отключить доступ к панели по домену"
      echo "  dewiar-panel status     состояние службы панели"
      echo "  dewiar-panel restart    перезапустить панель" ;;
 esac

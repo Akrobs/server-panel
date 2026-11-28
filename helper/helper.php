@@ -2155,6 +2155,126 @@ function alerts_run(): void
     exit(0);
 }
 
+/* ---------- Доступ к панели по домену с HTTPS, двухфакторный вход ---------- */
+
+const PANEL_CFG    = '/etc/dewiar-panel/config.php';
+const PANEL_LISTEN = '/etc/dewiar-panel/listen';
+const PANEL_DOMAIN = '/etc/dewiar-panel/domain';
+const PANEL_ACME   = '/var/www/dewiar-panel-acme';
+const PANEL_UI     = 'dewiar-panel-ui.conf';
+
+function panel_ui_conf(string $domain, array $opt, string $listen, bool $ssl): string
+{
+    $proxy = "        proxy_pass http://$listen;\n        proxy_set_header Host \$host;\n        proxy_set_header X-Real-IP \$remote_addr;\n"
+        . "        proxy_set_header X-Forwarded-Proto \$scheme;\n        proxy_read_timeout 600s;\n        proxy_buffering off;\n";
+    $acme = "    location ^~ /.well-known/acme-challenge/ { root " . PANEL_ACME . "; default_type text/plain; }\n";
+    $head = "# Dewiar Server Panel: доступ к панели по домену. Файл создаётся панелью.\n";
+    if (!$ssl) {
+        return $head . "server {\n    listen {$opt['listen80']};\n    server_name $domain;\n$acme    location / {\n$proxy    }\n}\n";
+    }
+    return $head . "server {\n    listen {$opt['listen80']};\n    server_name $domain;\n$acme    location / { return 301 https://\$host\$request_uri; }\n}\n"
+        . "server {\n    listen {$opt['listen443']} ssl;\n    server_name $domain;\n    ssl_certificate " . SSL_DIR . "/panel.crt;\n    ssl_certificate_key " . SSL_DIR . "/panel.key;\n"
+        . "    client_max_body_size 64m;\n    add_header Strict-Transport-Security \"max-age=15552000\" always;\n    location / {\n$proxy    }\n}\n";
+}
+
+function panel_domain_set(string $domain): void
+{
+    $domain = strtolower(trim($domain));
+    if (!preg_match(DOMAIN_RE, $domain) || $domain[0] === '*') {
+        fail('Укажите домен без маски, например: panel.example.com');
+    }
+    if (!is_executable(ACME)) {
+        fail('acme.sh не установлен. Выполните dewiar-panel update и повторите.');
+    }
+    $opt = site_options();
+    if (!$opt['conf_dir']) {
+        fail("В nginx.conf не найден каталог для дополнительных сайтов.\nДобавьте в блок http строку: include /etc/nginx/conf.d/*.conf; и создайте этот каталог.");
+    }
+    $current = trim((string) @file_get_contents(PANEL_DOMAIN));
+    if ($domain !== $current && in_array($domain, $opt['domains'], true)) {
+        fail('Этот домен уже занят одним из сайтов на сервере. Выберите отдельное имя, например panel.' . $domain);
+    }
+    if (!@dns_get_record($domain, DNS_A) && !@dns_get_record($domain, DNS_AAAA) && gethostbyname($domain) === $domain) {
+        fail("Домен $domain пока не найден в DNS.\nСоздайте у регистратора A-запись на внешний адрес сервера, подождите 5–30 минут и повторите.");
+    }
+    $listen = trim((string) @file_get_contents(PANEL_LISTEN));
+    if (!preg_match('/^[0-9a-f.:\[\]]+:\d+$/i', $listen)) {
+        fail('Не удалось определить адрес, на котором работает панель.');
+    }
+    if (!is_dir(PANEL_ACME)) {
+        mkdir(PANEL_ACME, 0755, true);
+    }
+    if (!is_dir(SSL_DIR)) {
+        mkdir(SSL_DIR, 0700, true);
+    }
+    $conf = $opt['conf_dir'] . '/' . PANEL_UI;
+    $old = is_file($conf) ? file_get_contents($conf) : null;
+    $restore = function () use ($conf, $old) {
+        if ($old === null) {
+            @unlink($conf);
+        } else {
+            file_put_contents($conf, $old);
+        }
+        nginx_test_reload();
+    };
+    file_put_contents($conf, panel_ui_conf($domain, $opt, $listen, false));
+    if (($err = nginx_test_reload()) !== null) {
+        $restore();
+        fail("nginx не принял настройки, изменения отменены:\n$err");
+    }
+    echo "Шаг 1 из 3: домен $domain подключён к панели.\n";
+    $rc = run([ACME, '--home', ACME_HOME, '--issue', '--server', 'letsencrypt', '-w', PANEL_ACME, '-d', $domain], $out);
+    if ($rc !== 0 && $rc !== 2) {
+        $restore();
+        fail("Let's Encrypt не выдал сертификат, изменения отменены.\nЧаще всего домен указывает не на этот сервер или порт 80 закрыт снаружи.\n\n$out");
+    }
+    echo "Шаг 2 из 3: сертификат получен.\n";
+    install_cert($domain, SSL_DIR . '/panel.crt', SSL_DIR . '/panel.key');
+    file_put_contents($conf, panel_ui_conf($domain, $opt, $listen, true));
+    if (($err = nginx_test_reload()) !== null) {
+        file_put_contents($conf, panel_ui_conf($domain, $opt, $listen, false));
+        nginx_test_reload();
+        fail("nginx не принял настройки HTTPS, панель оставлена на HTTP по домену:\n$err");
+    }
+    file_put_contents(PANEL_DOMAIN, $domain);
+    echo "Шаг 3 из 3: HTTPS включён.\n\nПанель доступна по адресу https://$domain\nСертификат будет продлеваться автоматически.\nПрежний адрес http://$listen продолжает работать внутри вашей сети.\n";
+    exit(0);
+}
+
+function panel_domain_off(): void
+{
+    $opt = site_options();
+    $conf = ($opt['conf_dir'] ?? '') . '/' . PANEL_UI;
+    if (!$opt['conf_dir'] || !is_file($conf)) {
+        @unlink(PANEL_DOMAIN);
+        fail('Доступ по домену не был настроен.');
+    }
+    $old = file_get_contents($conf);
+    unlink($conf);
+    if (($err = nginx_test_reload()) !== null) {
+        file_put_contents($conf, $old);
+        fail("nginx не принял настройки, изменения отменены:\n$err");
+    }
+    @unlink(PANEL_DOMAIN);
+    echo 'Доступ по домену отключён. Панель открывается по адресу http://', trim((string) @file_get_contents(PANEL_LISTEN)), "\n";
+    exit(0);
+}
+
+function panel_cfg_update(callable $fn): void
+{
+    $c = require PANEL_CFG;
+    if (!is_array($c)) {
+        fail('Файл настроек панели повреждён.');
+    }
+    $c = $fn($c);
+    file_put_contents(PANEL_CFG, "<?php\nreturn " . var_export($c, true) . ";\n");
+    @chgrp(PANEL_CFG, 'dewiar-panel');
+    chmod(PANEL_CFG, 0640);
+    if (function_exists('opcache_invalidate')) {
+        @opcache_invalidate(PANEL_CFG, true);
+    }
+}
+
 /* ---------- Точка входа ---------- */
 
 $cmd = $argv[1] ?? '';
@@ -2299,6 +2419,33 @@ switch ($cmd) {
         exit($ok ? 0 : 1);
     case 'alerts-run':
         alerts_run();
+        break;
+    case 'panel-info':
+        echo json_encode(['domain' => trim((string) @file_get_contents(PANEL_DOMAIN)), 'listen' => trim((string) @file_get_contents(PANEL_LISTEN))]);
+        break;
+    case 'panel-domain-set':
+        panel_domain_set((string) ($argv[2] ?? ''));
+        break;
+    case 'panel-domain-off':
+        panel_domain_off();
+        break;
+    case 'totp-set':
+        $secret = trim((string) stream_get_contents(STDIN));
+        if (!preg_match('/^[A-Z2-7]{32}$/', $secret)) {
+            fail('Некорректный ключ двухфакторного входа');
+        }
+        panel_cfg_update(function ($c) use ($secret) {
+            $c['totp'] = $secret;
+            return $c;
+        });
+        echo "Двухфакторный вход включён. Теперь при входе нужен код из приложения.\n";
+        break;
+    case 'totp-off':
+        panel_cfg_update(function ($c) {
+            unset($c['totp']);
+            return $c;
+        });
+        echo "Двухфакторный вход выключен.\n";
         break;
     case 'service-reload':
         service_reload((string) ($argv[2] ?? ''));

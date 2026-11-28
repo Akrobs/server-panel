@@ -27,6 +27,8 @@ const ICONS = [
     'bell' => ['<path d="M12 34h24l-3-5.500V21a9 9 0 0 0-18 0v7.500z"/>', '<path d="M12 34h24l-3-5.500V21a9 9 0 0 0-18 0v7.500z"/><path d="M20 38.500a4 4 0 0 0 8 0"/><path d="M24 8v4"/>'],
     'cpu' => ['<rect x="11" y="11" width="26" height="26" rx="6"/>', '<rect x="11" y="11" width="26" height="26" rx="6"/><rect x="19" y="19" width="10" height="10" rx="2.500"/><path d="M18 6v5M30 6v5M18 37v5M30 37v5M6 18h5M6 30h5M37 18h5M37 30h5"/>'],
     'stats' => ['<rect x="8" y="24" width="8" height="16" rx="3"/><rect x="20" y="9" width="8" height="31" rx="3"/><rect x="32" y="17" width="8" height="23" rx="3"/>', '<rect x="8" y="24" width="8" height="16" rx="3"/><rect x="20" y="9" width="8" height="31" rx="3"/><rect x="32" y="17" width="8" height="23" rx="3"/>'],
+    'settings' => ['<circle cx="24" cy="24" r="12"/>', '<circle cx="24" cy="24" r="12"/><circle cx="24" cy="24" r="4.500"/><path d="M24 6v6M24 36v6M6 24h6M36 24h6M11.300 11.300l4.200 4.200M32.500 32.500l4.200 4.200M36.700 11.300l-4.200 4.200M15.500 32.500l-4.200 4.200"/>'],
+    'search' => ['<circle cx="21" cy="21" r="12"/>', '<circle cx="21" cy="21" r="12"/><path d="M30 30l10 10"/>'],
     'help' => ['<circle cx="24" cy="24" r="17"/>', '<circle cx="24" cy="24" r="17"/><path d="M19 19.500a5 5 0 1 1 7.300 4.400c-1.600.900-2.300 1.900-2.300 3.600"/><path d="M24 33.500h.1"/>'],
 ];
 

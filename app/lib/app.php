@@ -12,6 +12,9 @@ function cfg(): array
             http_response_code(500);
             exit('Нет файла конфигурации. Запустите install.sh');
         }
+        if (function_exists('opcache_invalidate')) {
+            @opcache_invalidate($path, true); // настройки меняет помощник, читаем всегда свежие
+        }
         $c = require $path;
         $c += [
             'data_dir' => '/var/lib/dewiar-panel',
@@ -229,7 +232,7 @@ function session_boot(): void
         session_save_path($dir);
     }
     session_name('dewiarsid');
-    session_set_cookie_params(['lifetime' => 0, 'path' => '/', 'httponly' => true, 'samesite' => 'Strict']);
+    session_set_cookie_params(['lifetime' => 0, 'path' => '/', 'httponly' => true, 'samesite' => 'Strict', 'secure' => is_https()]);
     session_start();
     if (empty($_SESSION['csrf'])) {
         $_SESSION['csrf'] = bin2hex(random_bytes(24));
@@ -269,7 +272,98 @@ function throttle_fail(): void
     @file_put_contents(throttle_file(), json_encode($d), LOCK_EX);
 }
 
-function try_login(string $login, string $pass): ?string
+/** Панель открыта через nginx по HTTPS (см. «Настройки»). */
+function is_https(): bool
+{
+    return ($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https';
+}
+
+function client_ip(): string
+{
+    $ip = (string) ($_SERVER['HTTP_X_REAL_IP'] ?? ($_SERVER['REMOTE_ADDR'] ?? ''));
+    return filter_var($ip, FILTER_VALIDATE_IP) ? $ip : '';
+}
+
+/** Журнал действий администратора: кто, откуда, что сделал. */
+function audit(string $action, string $detail = '', ?bool $ok = null): void
+{
+    $file = cfg()['data_dir'] . '/audit.log';
+    $line = json_encode([time(), (string) ($_SESSION['user'] ?? '-'), client_ip(), $action, mb_substr($detail, 0, 200), $ok], JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
+    @file_put_contents($file, $line . "\n", FILE_APPEND | LOCK_EX);
+    if (@filesize($file) > 1048576) {
+        $lines = @file($file) ?: [];
+        @file_put_contents($file, implode('', array_slice($lines, -3000)), LOCK_EX);
+    }
+}
+
+function audit_read(int $n = 100): array
+{
+    $out = [];
+    foreach (array_reverse(array_slice(@file(cfg()['data_dir'] . '/audit.log', FILE_IGNORE_NEW_LINES) ?: [], -$n)) as $l) {
+        $r = json_decode($l, true);
+        if (is_array($r) && count($r) >= 6) {
+            $out[] = $r;
+        }
+    }
+    return $out;
+}
+
+/* ---------- Двухфакторный вход (TOTP, RFC 6238) ---------- */
+
+function base32_secret(): string
+{
+    $abc = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+    $s = '';
+    foreach (str_split(random_bytes(32)) as $b) {
+        $s .= $abc[ord($b) & 31];
+    }
+    return $s;
+}
+
+function base32_decode_str(string $s): string
+{
+    $abc = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+    $bits = '';
+    foreach (str_split(strtoupper($s)) as $ch) {
+        $p = strpos($abc, $ch);
+        if ($p !== false) {
+            $bits .= str_pad(decbin($p), 5, '0', STR_PAD_LEFT);
+        }
+    }
+    $out = '';
+    foreach (str_split($bits, 8) as $byte) {
+        if (strlen($byte) === 8) {
+            $out .= chr((int) bindec($byte));
+        }
+    }
+    return $out;
+}
+
+function totp_code(string $secret, int $counter): string
+{
+    $h = hash_hmac('sha1', pack('N*', 0) . pack('N*', $counter), base32_decode_str($secret), true);
+    $o = ord($h[19]) & 0xf;
+    $n = ((ord($h[$o]) & 0x7f) << 24) | (ord($h[$o + 1]) << 16) | (ord($h[$o + 2]) << 8) | ord($h[$o + 3]);
+    return str_pad((string) ($n % 1000000), 6, '0', STR_PAD_LEFT);
+}
+
+/** Код принимается за текущие 30 секунд и за соседние интервалы (часы телефона могут отставать). */
+function totp_verify(string $secret, string $code): bool
+{
+    $code = preg_replace('/\D/', '', $code);
+    if (strlen((string) $code) !== 6) {
+        return false;
+    }
+    $t = intdiv(time(), 30);
+    foreach ([0, -1, 1] as $d) {
+        if (hash_equals(totp_code($secret, $t + $d), (string) $code)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+function try_login(string $login, string $pass, string $code = ''): ?string
 {
     $wait = throttle_wait();
     if ($wait > 0) {
@@ -278,15 +372,23 @@ function try_login(string $login, string $pass): ?string
     $c = cfg();
     $okUser = hash_equals((string) ($c['login'] ?? ''), $login);
     $okPass = password_verify($pass, (string) ($c['pass_hash'] ?? ''));
+    if ($okUser && $okPass && !empty($c['totp']) && !totp_verify((string) $c['totp'], $code)) {
+        throttle_fail();
+        sleep(1);
+        audit('Вход', 'неверный код из приложения', false);
+        return 'Неверный код из приложения. Проверьте, что время на телефоне установлено автоматически.';
+    }
     if ($okUser && $okPass) {
         session_regenerate_id(true);
         $_SESSION['user'] = $login;
         $_SESSION['csrf'] = bin2hex(random_bytes(24));
         @unlink(throttle_file());
+        audit('Вход', 'успешно', true);
         return null;
     }
     throttle_fail();
     sleep(1);
+    audit('Вход', 'неверный логин или пароль: ' . $login, false);
     return 'Неверный логин или пароль';
 }
 
