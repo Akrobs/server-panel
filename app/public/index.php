@@ -78,6 +78,16 @@ if ($page === 'api') {
         'mail_clear_frozen' => ['mail-clear-frozen'],
         'panel_update' => ['panel-update'],
         'panel_check' => ['panel-update-check'],
+        'sec_autoupd_on' => ['sec-autoupd-on'],
+        'sec_f2b_on' => ['sec-f2b-on'],
+        'sec_f2b_unban' => ['sec-f2b-unban', $arg],
+        'sec_fw_on' => ['sec-fw-on'],
+        'sec_fw_confirm' => ['sec-fw-confirm'],
+        'sec_fw_off' => ['sec-fw-off'],
+        'sec_fw_deny' => ['sec-fw-deny', $arg],
+        'sec_fw_delete' => ['sec-fw-delete', $arg],
+        'mail_autoclean_on' => ['mail-autoclean-on'],
+        'mail_autoclean_off' => ['mail-autoclean-off'],
         'alerts_find_chat' => ['alerts-find-chat'],
         'alerts_test' => ['alerts-test'],
         'alerts_run' => ['alerts-run'],
@@ -124,6 +134,10 @@ switch ($page) {
         break;
     case 'settings':
         page_settings();
+        break;
+    case 'ping':
+        header('Content-Type: application/json');
+        echo json_encode(['version' => DSP_VERSION]);
         break;
     case 'analytics':
         page_analytics();
@@ -204,7 +218,7 @@ function layout(string $title, string $active, string $body, string $intro = '')
 <link rel="icon" href="/assets/favicon.ico" sizes="any">
 <link rel="stylesheet" href="/assets/style.css">
 </head>
-<body>
+<body data-version="<?= e(DSP_VERSION) ?>">
 <?= icon_defs() ?>
 <aside class="side">
   <div class="brand"><span class="brand-mark">D</span> Dewiar Panel</div>
@@ -220,7 +234,7 @@ function layout(string $title, string $active, string $body, string $intro = '')
   <form method="post" action="?p=logout" class="user">
     <input type="hidden" name="csrf" value="<?= e($_SESSION['csrf']) ?>">
     <span class="avatar" aria-hidden="true"><?= e(mb_strtoupper(mb_substr((string) $_SESSION['user'], 0, 1))) ?></span>
-    <span class="user-name"><?= e($_SESSION['user']) ?><small><a href="?p=security#panel-update" title="Проверить обновления панели">версия <?= DSP_VERSION ?></a></small></span>
+    <span class="user-name"><?= e($_SESSION['user']) ?><small><a href="?p=settings#update" title="Проверить обновления панели">версия <?= DSP_VERSION ?></a></small></span>
     <button class="btn icon-btn" type="submit" title="Выйти" aria-label="Выйти"><?= icon('exit', 'rose', 20) ?></button>
   </form>
 </aside>
@@ -275,6 +289,15 @@ function page_overview(): void
         $certUrgent += in_array(cert_state($site)[0], ['bad', 'warn'], true) ? 1 : 0;
     }
     [$secBad, $secWarn] = isset($sec['data']) ? security_counts($sec['data']) : [0, 0];
+    $aud = helper_json_cached(['sec-audit'], 600);
+    if (isset($aud['data'])) {
+        foreach (sec_checks($aud['data'], $sec['data'] ?? []) as $ch) {
+            if (!in_array($ch[4] ?? '', ['vuln'], true)) { // уязвимости уже посчитаны выше
+                $secBad += $ch[0] === 'bad' ? 1 : 0;
+                $secWarn += $ch[0] === 'warn' ? 1 : 0;
+            }
+        }
+    }
     $upd = count($sec['data']['updates']['web'] ?? []);
     $down = 0;
     foreach ($services['data'] ?? [] as $sv) {
@@ -307,7 +330,7 @@ function page_overview(): void
     ob_start();
     $pu = helper_json_cached(['panel-update-check'], 21600);
     if (!empty($pu['data']['latest']) && version_compare($pu['data']['latest'], DSP_VERSION, '>')) {
-        echo '<p class="banner">Доступна новая версия панели: <b>' . e($pu['data']['latest']) . '</b>. <a href="?p=security">Перейти к обновлению</a></p>';
+        echo '<p class="banner">Доступна новая версия панели: <b>' . e($pu['data']['latest']) . '</b>. <a href="?p=settings#update">Обновить в один клик</a></p>';
     }
     echo '<p class="today">' . e($s['host']) . ' · работает ' . e(fmt_uptime($s['uptime'])) . '</p>';
     echo '<div class="tiles">';
@@ -683,13 +706,13 @@ function page_help(): void
     ?>
 <nav class="toc">
   <a href="#update">Обновление панели</a><a href="#access">Доступ по домену и 2FA</a><a href="#overview">Обзор и графики</a><a href="#analytics">Аналитика</a><a href="#alerts">Оповещения</a><a href="#ssl">Сайты и SSL</a><a href="#wildcard">Wildcard-сертификаты</a><a href="#newsite">Новый сайт</a>
-  <a href="#editor">Редактор настроек</a><a href="#db">Базы данных</a><a href="#backups">Резервные копии</a><a href="#cron">Планировщик</a><a href="#ftp">FTP</a><a href="#mail">Почта</a><a href="#dnshelp">DNS</a><a href="#services">Службы и сервер</a><a href="#vuln">Уязвимости и обновления</a><a href="#security">Доступ к панели</a><a href="#trouble">Если что-то не работает</a>
+  <a href="#editor">Редактор настроек</a><a href="#protect">Защита сервера</a><a href="#db">Базы данных</a><a href="#backups">Резервные копии</a><a href="#cron">Планировщик</a><a href="#ftp">FTP</a><a href="#mail">Почта</a><a href="#dnshelp">DNS</a><a href="#services">Службы и сервер</a><a href="#vuln">Уязвимости и обновления</a><a href="#security">Доступ к панели</a><a href="#trouble">Если что-то не работает</a>
 </nav>
 
 <section class="panel help" id="update"><h2>Обновление панели</h2>
 <p>Улучшения выходят новыми версиями. Панель проверяет их сама и сообщает на главной странице, когда версия появилась.</p>
 <ul>
-  <li><b>В панели:</b> раздел «Безопасность», блок «Обновление панели», кнопка «Обновить панель». «Проверить сейчас» узнаёт о новой версии немедленно.</li>
+  <li><b>В панели:</b> раздел «Настройки», блок «Обновление панели», кнопка «Обновить панель». Страница сама перезагрузится, когда обновление закончится. Терминал не нужен.</li>
   <li><b>В терминале сервера:</b> <span class="mono">dewiar-panel update</span></li>
   <li>Обновление занимает около минуты. Сайты, логин, пароль и все настройки сохраняются.</li>
   <li>Номер установленной версии показан внизу слева под именем пользователя.</li>
@@ -844,7 +867,9 @@ function page_help(): void
 <ul>
   <li>Страница показывает почтовый сервер, очередь писем и список ящиков.</li>
   <li><b>Очередь</b> — письма, которые сервер ещё не смог отправить. Несколько писем в очереди — норма. Сотни писем означают проблему с доставкой или рассылку спама со взломанного сайта.</li>
-  <li>«Отправить очередь» запускает новую попытку доставки. «Удалить замороженные» убирает письма, которые сервер отчаялся доставить.</li>
+  <li>Панель сама разбирает очередь: показывает, кому и от кого письма, и пишет простыми словами, что это и что делать.</li>
+  <li>«Удалить замороженные» убирает письма, которые сервер не смог доставить. «Автоочистка» делает это сама каждый день.</li>
+  <li>В «Оповещениях» можно включить сообщения в Telegram о новых письмах в выбранных ящиках: приходят отправитель и тема.</li>
   <li>Создание и удаление ящиков из панели пока недоступно. Существующие ящики работают как раньше.</li>
 </ul></section>
 
@@ -863,6 +888,17 @@ function page_help(): void
   <li><b>Перезагрузить сервер</b> перезагружает всю машину на 1–3 минуты.</li>
 </ul>
 <p>Перед действиями с nginx и Apache панель проверяет их настройки. Если в них ошибка, действие отменяется.</p></section>
+
+<section class="panel help" id="protect"><h2>Защита сервера</h2>
+<p>Раздел «Безопасность» открывается проверкой защиты: панель осматривает сервер и показывает оценку и список пунктов с пояснениями.</p>
+<ul>
+  <li><b>Файрвол</b> закрывает все порты, кроме нужных. При включении панель оставляет открытыми порты, которые сейчас используются (сайты, SSH, почта, сама панель), и закрывает снаружи базы данных.</li>
+  <li><b>Страховка от потери доступа.</b> После включения файрвола у вас есть 3 минуты, чтобы нажать «Подтвердить, всё работает». Если подтверждения нет, файрвол выключается сам.</li>
+  <li><b>Защита от подбора паролей</b> (fail2ban) блокирует на час адрес, с которого 5 раз подряд неверно ввели пароль SSH. Заблокированные адреса видны на вкладке «Блокировки», любой можно разблокировать.</li>
+  <li><b>Автоустановка обновлений безопасности</b>: система сама ставит исправления раз в сутки. Обычные обновления остаются за вами.</li>
+  <li><b>Вход по SSH.</b> Панель показывает, разрешён ли вход root по паролю, но сама эти настройки не меняет: ошибка здесь лишает доступа к серверу. Как изменить, написано в пояснении к пункту.</li>
+  <li><b>Попытки подбора пароля</b> есть на любом сервере с открытым SSH. Сотни в сутки — обычный фон интернета, а не признак взлома.</li>
+</ul></section>
 
 <section class="panel help" id="vuln"><h2>Уязвимости и обновления</h2>
 <p>Страница «Безопасность» показывает версии nginx, Apache и PHP, сверяет их с исправлениями от ноября 2026 года и показывает обновления, доступные в репозиториях сервера.</p>
@@ -919,10 +955,34 @@ function origin_line(array $c): string
     return 'Пакет <span class="mono">' . e($c['pkg']) . '</span>, источник: ' . e($o !== '' ? $o : 'не определён') . '.' . $warn;
 }
 
+function sec_tabs(string $on): string
+{
+    $h = '<div class="tabs" role="tablist">';
+    foreach (['' => 'Проверка защиты', 'vuln' => 'Уязвимости и обновления', 'fw' => 'Файрвол и порты', 'bans' => 'Блокировки'] as $k => $label) {
+        $h .= '<a role="tab" href="?p=security' . ($k !== '' ? '&amp;t=' . $k : '') . '"' . ($k === $on ? ' class="on" aria-selected="true"' : '') . '>' . $label . '</a>';
+    }
+    return $h . '</div>';
+}
+
 function page_security(): void
+{
+    $t = (string) ($_GET['t'] ?? '');
+    if ($t === 'vuln') {
+        page_security_vuln();
+    } elseif ($t === 'fw') {
+        page_security_fw();
+    } elseif ($t === 'bans') {
+        page_security_bans();
+    } else {
+        page_security_check();
+    }
+}
+
+function page_security_vuln(): void
 {
     $res = helper_json(['security']);
     ob_start();
+    echo sec_tabs('vuln');
     if (isset($res['error'])) {
         echo '<p class="alert">' . nl2br(e($res['error'])) . '</p>';
         layout('Безопасность', 'security', (string) ob_get_clean());
@@ -985,20 +1045,7 @@ function page_security(): void
     }
     echo '</div>';
 
-    $pu = helper_json_cached(['panel-update-check'], 21600);
-    $latest = $pu['data']['latest'] ?? null;
-    echo '<section class="panel" id="panel-update" style="margin-top:26px"><h2>Обновление панели</h2>';
-    if (!$latest) {
-        echo '<p>Установлена версия <b>' . e(DSP_VERSION) . '</b>. <span class="muted">Узнать последнюю версию не удалось: нет доступа к github.com.</span></p>';
-    } elseif (version_compare($latest, DSP_VERSION, '>')) {
-        echo '<p>Установлена версия <b>' . e(DSP_VERSION) . '</b>, доступна <b>' . e($latest) . '</b> <span class="badge warn">Есть обновление</span></p><p>'
-            . action_btn('primary', 'panel_update', '', 'Обновить панель', 'Обновить панель до ' . $latest,
-                'Панель загрузит новую версию и перезапустится. Сайты при этом не затрагиваются. Логин, пароль и все настройки сохраняются. Через минуту обновите страницу.') . '</p>';
-    } else {
-        echo '<p>Установлена версия <b>' . e(DSP_VERSION) . '</b> <span class="badge ok">Последняя</span></p>';
-    }
-    echo '<p>' . action_btn('', 'panel_check', '', 'Проверить сейчас', 'Проверить обновления панели', 'Панель узнает номер последней версии на GitHub. Ничего не устанавливается.')
-        . '</p><p class="muted">Панель сама проверяет новые версии раз в 6 часов. Обновить из терминала: <span class="mono">dewiar-panel update</span></p></section>';
+    echo '<p class="muted" style="margin-top:26px">Обновление самой панели находится в разделе <a href="?p=settings#update">Настройки</a>.</p>';
 
     echo '<section class="panel"><h2>Обновления пакетов</h2>';
     if (!$d['updates']) {
@@ -1267,12 +1314,37 @@ function page_mail(): void
     if ($q === 0) {
         echo '<p class="muted">Очередь пуста, все письма отправлены.</p>';
     } else {
-        echo '<pre class="code">' . e(implode("\n", $d['lines'])) . '</pre><p style="margin-top:16px">'
-            . action_btn('primary', 'mail_flush', '', 'Отправить очередь', 'Отправить очередь', 'Сервер заново попробует доставить все письма из очереди.');
-        if ($d['frozen'] > 0) {
-            echo ' ' . action_btn('', 'mail_clear_frozen', '', 'Удалить замороженные', 'Удалить замороженные письма', 'Письма, которые сервер не смог доставить (' . (int) $d['frozen'] . '), будут удалены из очереди без возможности восстановления.');
+        $kind = (string) ($d['kind'] ?? 'other');
+        if ($kind === 'local') {
+            echo '<div class="advice"><p><b>Что это.</b> Почти все письма адресованы локальным пользователям сервера, а не людям. Это служебные сообщения: '
+                . (!empty($d['cron']) ? 'отчёты заданий по расписанию (cron)' : 'отчёты заданий и уведомления системы') . '. Доставить их некуда, поэтому они копятся. <b>Это не спам и не взлом</b>, на ваши почтовые ящики они не влияют.</p>'
+                . '<p><b>Что сделать.</b></p><ol><li>Нажмите «Удалить замороженные»: очередь очистится.</li><li>Включите автоочистку, чтобы такие письма удалялись сами.</li>'
+                . '<li>Чтобы они перестали появляться, допишите в конец команды задания <span class="mono">&gt;/dev/null 2&gt;&amp;1</span>. Какое это задание, видно по теме письма ниже.</li></ol></div>';
+        } elseif ($kind === 'spam') {
+            echo '<div class="advice bad"><p><b>Похоже на рассылку спама.</b> В очереди сотни писем разным внешним адресатам. Обычно это означает взломанный сайт или украденный пароль почтового ящика. '
+                . 'Посмотрите ниже, от кого письма, смените пароль этого ящика и проверьте сайт. Очередь можно очистить кнопкой «Удалить замороженные» после устранения причины.</p></div>';
+        } else {
+            echo '<div class="advice"><p>Несколько писем в очереди — обычное дело: сервер повторяет отправку, если почта получателя временно недоступна. Тревожный признак — сотни писем или быстрый рост.</p></div>';
         }
-        echo '</p>';
+        echo '<div class="two">' . bar_table('Кому адресованы', $d['top_rcpt'] ?? [], 'Нет данных.') . bar_table('От кого', $d['top_from'] ?? [], 'Нет данных.') . '</div>';
+        if (!empty($d['subjects'])) {
+            echo '<h3 style="margin:22px 0 8px">Темы писем (пример)</h3><ul class="plain">';
+            foreach ($d['subjects'] as $sj) {
+                echo '<li class="mono">' . e($sj) . '</li>';
+            }
+            echo '</ul>';
+        }
+        echo '<p style="margin-top:18px">';
+        if ($d['frozen'] > 0) {
+            echo action_btn('primary', 'mail_clear_frozen', '', 'Удалить замороженные', 'Удалить замороженные письма', 'Письма, которые сервер не смог доставить (' . (int) $d['frozen'] . '), будут удалены из очереди без возможности восстановления. На почтовые ящики это не влияет.') . ' ';
+        }
+        if ($d['mta'] === 'exim') {
+            echo !empty($d['autoclean'])
+                ? action_btn('', 'mail_autoclean_off', '', 'Выключить автоочистку', 'Выключить автоочистку', 'Замороженные письма перестанут удаляться автоматически.') . ' <span class="badge ok">Автоочистка включена</span> '
+                : action_btn('', 'mail_autoclean_on', '', 'Включить автоочистку', 'Включить автоочистку', 'Каждый день в 04:30 панель будет удалять письма, которые заморожены дольше двух дней. Задание появится в «Планировщике».') . ' ';
+        }
+        echo action_btn('', 'mail_flush', '', 'Повторить отправку', 'Повторить отправку', 'Сервер заново попробует доставить все письма из очереди.') . '</p>';
+        echo '<details style="margin-top:18px"><summary class="muted" style="cursor:pointer">Показать первые письма очереди как есть</summary><pre class="code" style="margin-top:10px">' . e(implode("\n", $d['lines'])) . '</pre></details>';
     }
     echo '</section><section class="panel"><h2>Почтовые ящики</h2>';
     if ($d['mailboxes'] === null) {
@@ -1468,7 +1540,7 @@ function page_analytics(): void
 function page_alerts(): void
 {
     $labels = [
-        'cert' => ['Истекает сертификат', 'за сколько дней предупреждать', 'дн.'],
+        'cert' => ['Истекает сертификат', 'три сообщения: за 3 дня, за 1 день и когда сертификат истёк', ''],
         'disk' => ['Заканчивается место на диске', 'порог заполнения', '%'],
         'mem' => ['Заканчивается оперативная память', 'порог заполнения, два замера подряд', '%'],
         'load' => ['Сервер перегружен', 'нагрузка выше числа ядер во столько раз', '×'],
@@ -1489,7 +1561,7 @@ function page_alerts(): void
             $rules[$k] = ['on' => !empty($_POST['on'][$k]), 'value' => (int) ($_POST['value'][$k] ?? 0)];
         }
         $result = helper(['alerts-save'], (string) json_encode(['token' => trim((string) ($_POST['token'] ?? '')), 'chat_id' => trim((string) ($_POST['chat_id'] ?? '')),
-            'enabled' => !empty($_POST['enabled']), 'rules' => $rules]));
+            'enabled' => !empty($_POST['enabled']), 'rules' => $rules, 'mailboxes' => array_values(array_map('strval', (array) ($_POST['mailboxes'] ?? [])))]));
     }
     $res = helper_json(['alerts-get']);
     ob_start();
@@ -1524,7 +1596,15 @@ function page_alerts(): void
         }
         echo '</td></tr>';
     }
-    echo '</tbody></table><div class="form-foot"><span class="muted">Проверки выполняются каждые 5 минут.'
+    echo '</tbody></table>';
+    if ($c['all_mailboxes']) {
+        echo '<fieldset><legend>Сообщать о новых письмах в ящиках</legend>';
+        foreach ($c['all_mailboxes'] as $mb) {
+            echo '<label class="check"><input type="checkbox" name="mailboxes[]" value="' . e($mb) . '"' . (in_array($mb, $c['mailboxes'], true) ? ' checked' : '') . '> ' . e($mb) . '</label>';
+        }
+        echo '<span class="muted">В Telegram приходит отправитель и тема письма, без текста. Проверка раз в 5 минут. Отмечайте только ящики, владельцы которых об этом знают.</span></fieldset>';
+    }
+    echo '<div class="form-foot"><span class="muted">Проверки выполняются каждые 5 минут.'
         . ($c['last'] ? ' Последняя: ' . date('d.m.Y H:i', (int) $c['last']) . '.' : '') . '</span><button class="btn primary" type="submit">Сохранить</button></div></form>';
 
     if ($c['last_error'] !== '') {
@@ -1584,7 +1664,7 @@ function search_index(array $groups): array
             $idx[] = ['t' => $n[0], 's' => $g !== '' ? $g : 'Раздел', 'u' => '?p=' . $k];
         }
     }
-    foreach ([['Новый сайт', 'Сайты', '?p=newsite'], ['Обновление панели', 'Безопасность', '?p=security#panel-update'], ['Перезагрузка сервера', 'Службы', '?p=services'],
+    foreach ([['Новый сайт', 'Сайты', '?p=newsite'], ['Обновление панели', 'Настройки', '?p=settings#update'], ['Файрвол и порты', 'Безопасность', '?p=security&t=fw'], ['Блокировки адресов', 'Безопасность', '?p=security&t=bans'], ['Перезагрузка сервера', 'Службы', '?p=services'],
         ['Дампы баз данных', 'Данные', '?p=databases'], ['Доступ по домену и HTTPS', 'Настройки', '?p=settings'], ['Двухфакторный вход', 'Настройки', '?p=settings#totp'],
         ['Журнал действий', 'Настройки', '?p=settings#audit'], ['Видеокарты', 'Сервер', '?p=processes'], ['Графики нагрузки', 'Главная', '?p=overview#charts'],
         ['Как продлить сертификат', 'Справка', '?p=help#ssl'], ['Wildcard-сертификаты', 'Справка', '?p=help#wildcard'], ['Как подключить Telegram', 'Справка', '?p=help#alerts'],
@@ -1642,6 +1722,21 @@ function page_settings(): void
     ob_start();
     echo form_result($result);
 
+    $pu = helper_json_cached(['panel-update-check'], 21600);
+    $latest = $pu['data']['latest'] ?? null;
+    echo '<section class="panel" id="update"><h2>Обновление панели</h2>';
+    if (!$latest) {
+        echo '<p>Установлена версия <b>' . e(DSP_VERSION) . '</b>. <span class="muted">Узнать последнюю версию не удалось: нет доступа к github.com.</span></p>';
+    } elseif (version_compare($latest, DSP_VERSION, '>')) {
+        echo '<p>Установлена версия <b>' . e(DSP_VERSION) . '</b>, доступна <b>' . e($latest) . '</b> <span class="badge warn">Есть обновление</span></p>';
+    } else {
+        echo '<p>Установлена версия <b>' . e(DSP_VERSION) . '</b> <span class="badge ok">Последняя</span></p>';
+    }
+    echo '<p>' . action_btn($latest && version_compare($latest, DSP_VERSION, '>') ? 'primary' : '', 'panel_update', '', $latest && version_compare($latest, DSP_VERSION, '>') ? 'Обновить панель до ' . $latest : 'Переустановить текущую версию',
+            'Обновление панели', 'Панель загрузит последнюю версию и перезапустится. Сайты не затрагиваются, логин, пароль и настройки сохраняются. Страница обновится сама, когда всё будет готово.') . ' '
+        . action_btn('', 'panel_check', '', 'Проверить наличие обновлений', 'Проверить обновления панели', 'Панель узнает номер последней версии. Ничего не устанавливается.')
+        . '</p><p class="muted">Панель сама проверяет новые версии раз в 6 часов и пишет о них на главной странице. Терминал для обновления не нужен.</p></section>';
+
     echo '<section class="panel" id="domain"><h2>Адрес панели</h2>';
     if ($domain !== '') {
         echo '<p>Панель открывается по адресу <a href="https://' . e($domain) . '"><b>https://' . e($domain) . '</b></a> <span class="badge ok">HTTPS включён</span></p>'
@@ -1692,4 +1787,215 @@ function page_settings(): void
     }
     echo '</section>';
     layout('Настройки', 'settings', (string) ob_get_clean(), 'Адрес панели, защита входа и журнал действий. <a href="?p=help#access">Подробнее</a>');
+}
+
+/* ---------- Безопасность: проверка защиты ---------- */
+
+/** Пункты проверки: [состояние, заголовок, пояснение, кнопка или ссылка (HTML), метка]. */
+function sec_checks(array $a, array $vuln): array
+{
+    $c = [];
+    [$vb, $vw] = $vuln ? security_counts($vuln) : [0, 0];
+    $c[] = [$vb ? 'bad' : ($vw ? 'warn' : 'ok'), 'Уязвимости nginx, Apache и PHP',
+        $vb ? "Уязвимых компонентов: $vb. Обновите их или примените защитные меры." : ($vw ? "Компонентов, требующих проверки: $vw." : 'Известных уязвимостей в установленных версиях нет.'),
+        ($vb || $vw) ? '<a class="btn" href="?p=security&amp;t=vuln">Посмотреть</a>' : '', 'vuln'];
+    $c[] = [$a['sec_updates'] > 0 ? 'bad' : 'ok', 'Обновления безопасности системы',
+        $a['sec_updates'] > 0 ? 'Ждут установки: ' . (int) $a['sec_updates'] . '. В них исправления известных уязвимостей.' : 'Все обновления безопасности установлены.',
+        $a['sec_updates'] > 0 ? '<a class="btn" href="?p=security&amp;t=vuln">К обновлениям</a>' : '', 'upd'];
+    $c[] = [$a['autoupd'] ? 'ok' : 'warn', 'Автоустановка обновлений безопасности',
+        $a['autoupd'] ? 'Система сама ставит исправления безопасности раз в сутки.' : 'Выключена: исправления появляются на сервере только когда вы ставите их вручную.',
+        (!$a['autoupd'] && $a['apt']) ? action_btn('primary', 'sec_autoupd_on', '', 'Включить', 'Включить автоустановку', 'Система будет сама ставить обновления безопасности раз в сутки. Обычные обновления останутся ручными.') : '', 'auto'];
+    $risky = $a['plan']['close'];
+    $fwOn = $a['fw']['active'];
+    $c[] = [$fwOn ? 'ok' : ($risky ? 'bad' : 'warn'), 'Файрвол',
+        $fwOn ? 'Включён: снаружи доступны только разрешённые порты.' : 'Выключен: снаружи доступен любой порт, который слушает сервер.',
+        $fwOn ? '' : '<a class="btn primary" href="?p=security&amp;t=fw">Настроить</a>', 'fw'];
+    if ($risky) {
+        $names = implode(', ', array_map(function ($p) {
+            return $p['name'] . ' (' . $p['port'] . ')';
+        }, $risky));
+        $c[] = [$fwOn ? 'ok' : 'bad', 'Базы данных не видны снаружи',
+            $fwOn ? "Файрвол закрывает: $names." : "Принимают подключения с любых адресов: $names. Базам данных доступ из интернета не нужен, их подбирают и взламывают в первую очередь.",
+            $fwOn ? '' : '<a class="btn" href="?p=security&amp;t=fw">Закрыть файрволом</a>', 'db'];
+    }
+    $fails = (int) $a['ssh_fail']['count'];
+    $c[] = [$a['f2b']['active'] ? 'ok' : ($fails > 100 ? 'bad' : 'warn'), 'Защита от подбора паролей',
+        $a['f2b']['active'] ? 'fail2ban работает: адреса, подбирающие пароль, блокируются.' : 'Не установлена. За сутки неудачных попыток входа по SSH: ' . $fails . '.',
+        $a['f2b']['active'] ? '<a class="btn" href="?p=security&amp;t=bans">Блокировки</a>' : ($a['apt'] ? action_btn('primary', 'sec_f2b_on', '', 'Включить', 'Включить защиту от подбора', 'Будет установлен fail2ban. После 5 неудачных попыток входа по SSH за 10 минут адрес блокируется на час.') : ''), 'f2b'];
+    if ($a['ssh']['installed']) {
+        $rootPw = $a['ssh']['root'] === 'yes' && $a['ssh']['password'] !== 'no';
+        $c[] = [$rootPw ? 'warn' : 'ok', 'Вход root по SSH',
+            $rootPw ? 'Разрешён вход root по паролю: это главная цель подбора. Создайте ключ SSH и укажите в /etc/ssh/sshd_config строку PermitRootLogin prohibit-password, затем выполните systemctl reload ssh. Сначала убедитесь, что вход по ключу работает.'
+                : 'Вход root по паролю запрещён' . ($a['ssh']['root'] === 'no' ? ' полностью.' : ', допускается только по ключу.'), '', 'sshroot'];
+        $c[] = [$a['ssh']['password'] === 'no' ? 'ok' : 'none', 'Вход по SSH только по ключам',
+            $a['ssh']['password'] === 'no' ? 'Парольный вход выключен, подобрать пароль невозможно.' : 'Парольный вход разрешён. Это допустимо при включённой защите от подбора, но ключи надёжнее.', '', 'sshpw'];
+    }
+    if ($a['uid0'] || $a['nopass']) {
+        $c[] = ['bad', 'Подозрительные учётные записи',
+            ($a['uid0'] ? 'Права администратора, кроме root, имеют: ' . implode(', ', $a['uid0']) . '. ' : '') . ($a['nopass'] ? 'Без пароля: ' . implode(', ', $a['nopass']) . '. ' : '') . 'Если вы не создавали их сами, сервер мог быть взломан.', '', 'users'];
+    } else {
+        $c[] = ['ok', 'Учётные записи', 'Лишних администраторов и записей без пароля нет.', '', 'users'];
+    }
+    $c[] = [$a['reboot'] ? 'warn' : 'ok', 'Перезагрузка после обновлений',
+        $a['reboot'] ? 'Установлено обновление ядра или системных библиотек. Оно начнёт действовать после перезагрузки сервера.' : 'Не требуется.',
+        $a['reboot'] ? '<a class="btn" href="?p=services">К перезагрузке</a>' : '', 'reboot'];
+    if ($a['panel_https']) {
+        $c[] = [$a['panel_2fa'] ? 'ok' : 'bad', 'Вход в панель', $a['panel_2fa'] ? 'Панель работает по HTTPS, включён двухфакторный вход.' : 'Панель доступна из интернета, но защищена только паролем.',
+            $a['panel_2fa'] ? '' : '<a class="btn primary" href="?p=settings#totp">Включить 2FA</a>', 'panel'];
+    } else {
+        $c[] = [$a['panel_2fa'] ? 'ok' : 'none', 'Вход в панель', $a['panel_2fa'] ? 'Включён двухфакторный вход.' : 'Панель открывается по HTTP и рассчитана на локальную сеть. Для доступа из интернета подключите домен с HTTPS и двухфакторный вход.',
+            $a['panel_2fa'] ? '' : '<a class="btn" href="?p=settings">Настройки</a>', 'panel'];
+    }
+    return $c;
+}
+
+function page_security_check(): void
+{
+    $aud = helper_json(['sec-audit']);
+    $vuln = helper_json_cached(['security'], 600);
+    ob_start();
+    echo sec_tabs('');
+    if (isset($aud['error'])) {
+        echo '<p class="alert">' . nl2br(e($aud['error'])) . '</p>';
+        layout('Безопасность', 'security', (string) ob_get_clean());
+        return;
+    }
+    $a = $aud['data'];
+    $checks = sec_checks($a, $vuln['data'] ?? []);
+    $cnt = ['ok' => 0, 'warn' => 0, 'bad' => 0, 'none' => 0];
+    foreach ($checks as $ch) {
+        $cnt[$ch[0]]++;
+    }
+    $scored = $cnt['ok'] + $cnt['warn'] + $cnt['bad'];
+    $ratio = $scored ? ($cnt['ok'] + 0.5 * $cnt['warn']) / $scored : 0;
+    $pct = (int) round($ratio * 100);
+    $cls = $cnt['bad'] ? 'bad' : ($cnt['warn'] ? 'warn' : 'ok');
+    $verdict = $cnt['bad'] ? 'Есть серьёзные пробелы' : ($cnt['warn'] ? 'Защита неполная' : 'Сервер защищён');
+    $len = 2 * M_PI * 52;
+    echo '<section class="panel score"><svg viewBox="0 0 130 130" aria-hidden="true"><circle class="track" cx="65" cy="65" r="52"/><circle class="arc ' . $cls . '" cx="65" cy="65" r="52" stroke-dasharray="'
+        . round($len * $ratio, 1) . ' ' . round($len, 1) . '" transform="rotate(-90 65 65)"/><text x="65" y="73" text-anchor="middle">' . $pct . '</text></svg>'
+        . '<div><h2>' . $verdict . '</h2><p>Оценка защиты: <b>' . $pct . ' из 100</b>. В порядке: <b>' . $cnt['ok'] . '</b>, стоит улучшить: <b>' . $cnt['warn'] . '</b>, требует действий: <b>' . $cnt['bad'] . '</b>.</p>'
+        . '<p class="muted">Панель проверяет обновления, файрвол, открытые порты, защиту от подбора паролей, вход по SSH и учётные записи. Начните с пунктов, отмеченных красным.</p></div></section>';
+    $order = ['bad' => 0, 'warn' => 1, 'none' => 2, 'ok' => 3];
+    usort($checks, function ($x, $y) use ($order) {
+        return $order[$x[0]] <=> $order[$y[0]];
+    });
+    $labels = ['ok' => 'В порядке', 'warn' => 'Стоит улучшить', 'bad' => 'Требует действий', 'none' => 'К сведению'];
+    echo '<section class="panel"><ul class="checks">';
+    foreach ($checks as $ch) {
+        echo '<li><span class="badge ' . $ch[0] . '">' . $labels[$ch[0]] . '</span><div><b>' . e($ch[1]) . '</b><p>' . e($ch[2]) . '</p></div><div class="check-act">' . $ch[3] . '</div></li>';
+    }
+    echo '</ul></section>';
+    $f = $a['ssh_fail'];
+    echo '<section class="panel"><h2>Попытки подбора пароля по SSH за сутки: ' . number_format((float) $f['count'], 0, ',', ' ') . '</h2>';
+    if ($f['top']) {
+        echo '<table class="bars"><tbody>';
+        $max = max(1, max(array_column($f['top'], 1)));
+        foreach ($f['top'] as $r) {
+            echo '<tr><td class="mono">' . e($r[0]) . '</td><td class="num">' . (int) $r[1] . '</td><td class="barcell"><div class="sizebar wide"><i style="width:' . max(2, (int) round($r[1] / $max * 100)) . '%"></i></div></td></tr>';
+        }
+        echo '</tbody></table><p class="muted" style="margin-top:12px">Такие попытки идут на любой сервер в интернете. Опасны они только при слабом пароле и без защиты от подбора.</p>';
+    } else {
+        echo '<p class="muted">Попыток не зафиксировано.</p>';
+    }
+    echo '</section>';
+    layout('Безопасность', 'security', (string) ob_get_clean(), 'Насколько сервер защищён и что стоит сделать в первую очередь. <a href="?p=help#protect">Что проверяется</a>');
+}
+
+function page_security_fw(): void
+{
+    $result = null;
+    $op = form_post();
+    if ($op === '!csrf') {
+        $result = [1, 'Сессия устарела, обновите страницу'];
+    } elseif ($op === 'allow') {
+        $result = helper(['sec-fw-allow', preg_replace('/\s+/', '', (string) ($_POST['port'] ?? '')) . '/' . (($_POST['proto'] ?? '') === 'udp' ? 'udp' : 'tcp')]);
+    }
+    $aud = helper_json(['sec-audit']);
+    ob_start();
+    echo sec_tabs('fw') . form_result($result);
+    if (isset($aud['error'])) {
+        echo '<p class="alert">' . nl2br(e($aud['error'])) . '</p>';
+        layout('Безопасность', 'security', (string) ob_get_clean());
+        return;
+    }
+    $a = $aud['data'];
+    $fw = $a['fw'];
+    $fmt = function (array $ps): string {
+        return implode(', ', array_map(function ($p) {
+            return $p['port'] . '/' . $p['proto'] . ($p['proc'] !== '' ? ' (' . $p['proc'] . ')' : '');
+        }, $ps));
+    };
+    if ($fw['active'] && $fw['pending']) {
+        echo '<section class="panel advice warn"><h2>Подтвердите, что всё работает</h2><p>Файрвол включён. Проверьте, что сайты открываются и вы по-прежнему подключаетесь по SSH. Если не подтвердить в течение 3 минут, файрвол выключится сам.</p><p>'
+            . action_btn('primary', 'sec_fw_confirm', '', 'Подтвердить, всё работает', 'Оставить файрвол включённым', 'Автоматическое выключение будет отменено, файрвол останется включённым.') . '</p></section>';
+    }
+    echo '<section class="panel"><h2>Файрвол <span class="badge ' . ($fw['active'] ? 'ok">Включён' : 'warn">Выключен') . '</span></h2>';
+    if (!$fw['active']) {
+        if (!$fw['tool'] && !$a['apt']) {
+            echo '<p>На этом сервере не найден ufw, и панель не может установить его сама. Установите ufw средствами системы и обновите страницу.</p>';
+        } else {
+            echo '<p>При включении панель оставит открытыми порты, которые сейчас используются, и закроет всё остальное.</p><dl class="plan"><dt>Останутся открыты</dt><dd class="mono">' . e($fmt($a['plan']['allow'])) . '</dd>';
+            if ($a['plan']['close']) {
+                echo '<dt>Будут закрыты снаружи</dt><dd class="mono">' . e(implode(', ', array_map(function ($p) {
+                    return $p['port'] . ' (' . $p['name'] . ')';
+                }, $a['plan']['close']))) . '</dd>';
+            }
+            echo '</dl><p>' . action_btn('primary', 'sec_fw_on', '', 'Включить файрвол', 'Включить файрвол', 'Панель откроет используемые порты и закроет остальные. После включения у вас будет 3 минуты, чтобы подтвердить, что всё работает. Без подтверждения файрвол выключится сам, доступ к серверу вы не потеряете.')
+                . '</p><p class="muted">Сайты на самом сервере продолжат обращаться к базам данных: закрывается только доступ снаружи.</p>';
+        }
+    } else {
+        echo '<table><thead><tr><th>Порт или служба</th><th>Правило</th><th>Откуда</th><th></th></tr></thead><tbody>';
+        foreach ($fw['rules'] as $r) {
+            $simple = preg_match('~^\d{1,5}/(tcp|udp)$~', $r['to']) && $r['action'] === 'ALLOW' && stripos($r['from'], 'Anywhere') === 0 && strpos($r['from'], 'v6') === false;
+            echo '<tr><td class="mono">' . e($r['to']) . '</td><td><span class="badge ' . ($r['action'] === 'ALLOW' ? 'ok">Разрешён' : 'none">Закрыт') . '</span></td><td>' . e(str_replace('Anywhere', 'отовсюду', $r['from'])) . '</td><td class="right">'
+                . ($simple ? action_btn('', 'sec_fw_delete', $r['to'], 'Закрыть', 'Закрыть порт ' . $r['to'], 'Разрешение для порта ' . $r['to'] . ' будет удалено, снаружи он станет недоступен.') : '') . '</td></tr>';
+        }
+        echo '</tbody></table><form method="post" action="?p=security&amp;t=fw" class="inline" style="margin-top:18px">' . csrf_field() . '<input type="hidden" name="op" value="allow">'
+            . '<label>Открыть порт <input name="port" inputmode="numeric" pattern="[0-9]{1,5}" required placeholder="8080" style="width:110px"></label><label>Протокол <select name="proto"><option>tcp</option><option>udp</option></select></label>'
+            . '<button class="btn primary" type="submit">Открыть</button></form><p>'
+            . action_btn('danger', 'sec_fw_off', '', 'Выключить файрвол', 'Выключить файрвол', 'Все порты сервера снова станут доступны снаружи. Правила сохранятся и вернутся при включении.') . '</p>';
+    }
+    echo '</section><section class="panel"><h2>Что сервер слушает</h2><table><thead><tr><th>Порт</th><th>Программа</th><th>Принимает с</th><th>Оценка</th></tr></thead><tbody>';
+    foreach ($a['ports'] as $p) {
+        $risk = $p['proto'] === 'tcp' && in_array($p['port'], [3306, 5432, 6379, 11211, 27017, 9200, 2375, 5984], true);
+        echo '<tr><td class="mono">' . (int) $p['port'] . '/' . e($p['proto']) . '</td><td>' . e($p['proc'] !== '' ? $p['proc'] : '—') . '</td><td>' . e($p['addr']) . '</td><td>'
+            . ($risk ? ($fw['active'] ? '<span class="badge ok">Закрыт файрволом</span>' : '<span class="badge bad">Не должен быть открыт</span>') : '<span class="muted">обычный</span>') . '</td></tr>';
+    }
+    echo '</tbody></table><p class="muted" style="margin-top:12px">Показаны порты, доступные не только самому серверу. Если сервер стоит за роутером, снаружи видны лишь те из них, что проброшены на роутере.</p></section>';
+    layout('Безопасность', 'security', (string) ob_get_clean(), 'Файрвол закрывает снаружи всё, кроме нужных портов. <a href="?p=help#protect">Как это работает и чем страхуется</a>');
+}
+
+function page_security_bans(): void
+{
+    $aud = helper_json(['sec-audit']);
+    ob_start();
+    echo sec_tabs('bans');
+    if (isset($aud['error'])) {
+        echo '<p class="alert">' . nl2br(e($aud['error'])) . '</p>';
+        layout('Безопасность', 'security', (string) ob_get_clean());
+        return;
+    }
+    $f = $aud['data']['f2b'];
+    if (!$f['active']) {
+        echo '<section class="panel"><h2>Защита от подбора паролей <span class="badge warn">' . ($f['installed'] ? 'Остановлена' : 'Не установлена') . '</span></h2>'
+            . '<p>fail2ban следит за журналом входов и на час блокирует адрес, с которого 5 раз подряд ввели неверный пароль SSH.</p><p>'
+            . ($aud['data']['apt'] ? action_btn('primary', 'sec_f2b_on', '', 'Включить защиту', 'Включить защиту от подбора', 'Будет установлен и запущен fail2ban с защитой входа по SSH.') : 'Установите пакет fail2ban средствами системы.') . '</p></section>';
+    } else {
+        foreach ($f['jails'] as $j) {
+            echo '<section class="panel"><h2>' . e($j['name'] === 'sshd' ? 'Вход по SSH' : $j['name']) . ' <span class="badge ok">Защищён</span></h2><p>Заблокировано сейчас: <b>' . (int) $j['banned'] . '</b>, всего за время работы: <b>' . (int) $j['total'] . '</b>.</p>';
+            if ($j['ips']) {
+                echo '<table><tbody>';
+                foreach ($j['ips'] as $ip) {
+                    echo '<tr><td class="mono">' . e($ip) . '</td><td class="right">' . action_btn('', 'sec_f2b_unban', $ip, 'Разблокировать', 'Разблокировать ' . $ip, 'Адрес ' . $ip . ' снова сможет подключаться к серверу.') . '</td></tr>';
+                }
+                echo '</tbody></table>';
+            } else {
+                echo '<p class="muted">Заблокированных адресов сейчас нет.</p>';
+            }
+            echo '</section>';
+        }
+        echo '<p class="muted">Если вы сами несколько раз ошиблись паролем и не можете подключиться по SSH, найдите здесь свой адрес и разблокируйте его.</p>';
+    }
+    layout('Безопасность', 'security', (string) ob_get_clean(), 'Адреса, заблокированные за подбор пароля. <a href="?p=help#protect">Подробнее</a>');
 }

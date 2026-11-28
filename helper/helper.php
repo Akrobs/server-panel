@@ -1700,7 +1700,8 @@ function mail_info(): array
         if ($r['queue'] > 0) {
             run([$exim, '-bp'], $o);
             $r['frozen'] = substr_count((string) $o, '*** frozen ***');
-            $r['lines'] = array_slice(array_values(array_filter(explode("\n", (string) $o), 'strlen')), 0, 80);
+            $r['lines'] = array_slice(array_values(array_filter(explode("\n", (string) $o), 'strlen')), 0, 40);
+            $r += mail_diagnose((string) $o, $exim);
         }
     } elseif ($r['mta'] === 'postfix') {
         run(['postqueue', '-p'], $o);
@@ -1714,6 +1715,69 @@ function mail_info(): array
         })), 0, 500);
     }
     return $r;
+}
+
+/** Разбор очереди Exim: кому и от кого письма, темы нескольких писем, вывод простыми словами. */
+function mail_diagnose(string $queue, string $exim): array
+{
+    $rcpt = [];
+    $from = [];
+    $ids = [];
+    $local = 0;
+    $total = 0;
+    $host = strtolower((string) gethostname());
+    foreach (explode("\n", $queue) as $line) {
+        if (preg_match('/^\s*\S+\s+\S+\s+([A-Za-z0-9\-]{16,30})\s+<([^>]*)>/', $line, $m)) {
+            $from[$m[2] === '' ? '(служебное уведомление)' : $m[2]] = ($from[$m[2] === '' ? '(служебное уведомление)' : $m[2]] ?? 0) + 1;
+            if (count($ids) < 3) {
+                $ids[] = $m[1];
+            }
+        } elseif (preg_match('/^\s+(\S+@\S+)\s*$/', $line, $m)) {
+            $total++;
+            $rcpt[$m[1]] = ($rcpt[$m[1]] ?? 0) + 1;
+            $dom = strtolower(substr((string) strrchr($m[1], '@'), 1));
+            if ($dom === $host || $dom === 'localhost' || strpos($dom, '.') === false) {
+                $local++;
+            }
+        }
+    }
+    $subjects = [];
+    foreach ($ids as $id) {
+        run([$exim, '-Mvh', $id], $h);
+        if (preg_match('/^\d+\s+Subject:\s*(.+)$/mi', (string) $h, $m)) {
+            $subjects[] = mb_substr(trim($m[1]), 0, 160);
+        }
+    }
+    $cron = (bool) array_filter($subjects, function ($s) {
+        return stripos($s, 'cron') !== false;
+    });
+    $kind = 'other';
+    if ($total > 0 && $local / $total > 0.8) {
+        $kind = 'local';
+    } elseif ($total >= 200 && count($rcpt) > $total * 0.7) {
+        $kind = 'spam';
+    }
+    run(['grep', '-c', 'dewiar:mailclean', CRON_FILE], $ac);
+    return ['top_rcpt' => top_n($rcpt, 5), 'top_from' => top_n($from, 5), 'subjects' => array_values(array_unique($subjects)), 'kind' => $kind,
+        'cron' => $cron, 'autoclean' => (int) trim((string) $ac) > 0];
+}
+
+/** Автоочистка: раз в сутки удалять письма, замороженные дольше двух дней. */
+function mail_autoclean(bool $on): void
+{
+    $jobs = array_values(array_filter(cron_read(), function ($j) {
+        return $j['id'] !== 'a11c1ea0';
+    }));
+    if ($on) {
+        if (!which(['exiqgrep'])) {
+            fail('Автоочистка доступна только для Exim.');
+        }
+        $jobs[] = ['id' => 'a11c1ea0', 'comment' => 'Автоочистка замороженных писем (dewiar:mailclean)', 'schedule' => '30 4 * * *', 'user' => 'root',
+            'command' => 'exiqgrep -z -o 172800 -i | xargs -r ' . (which(['exim4', 'exim']) ?: 'exim') . ' -Mrm >/dev/null 2>&1'];
+    }
+    cron_write($jobs);
+    echo $on ? "Автоочистка включена: каждый день в 04:30 удаляются письма, замороженные дольше двух дней.\n" : "Автоочистка выключена.\n";
+    exit(0);
 }
 
 function mail_flush(): void
@@ -1922,7 +1986,7 @@ const ALERT_CFG   = '/etc/dewiar-panel/alerts.json';
 const ALERT_STATE = '/etc/dewiar-panel/alerts-state.json';
 const THROTTLE    = '/var/lib/dewiar-panel/login-throttle.json';
 const ALERT_RULES = [
-    'cert' => ['on' => true, 'value' => 14, 'min' => 1, 'max' => 60],
+    'cert' => ['on' => true],
     'disk' => ['on' => true, 'value' => 90, 'min' => 50, 'max' => 99],
     'mem' => ['on' => true, 'value' => 92, 'min' => 50, 'max' => 99],
     'load' => ['on' => true, 'value' => 2, 'min' => 1, 'max' => 20],
@@ -1937,7 +2001,7 @@ const ALERT_RULES = [
 function alerts_cfg(): array
 {
     $c = json_decode((string) @file_get_contents(ALERT_CFG), true);
-    $c = (is_array($c) ? $c : []) + ['enabled' => false, 'token' => '', 'chat_id' => '', 'rules' => []];
+    $c = (is_array($c) ? $c : []) + ['enabled' => false, 'token' => '', 'chat_id' => '', 'rules' => [], 'mailboxes' => []];
     foreach (ALERT_RULES as $k => $def) {
         $r = ($c['rules'][$k] ?? []) + $def;
         $c['rules'][$k] = ['on' => (bool) $r['on']] + (isset($def['value']) ? ['value' => (int) $r['value']] : []);
@@ -1974,6 +2038,9 @@ function alerts_save(): void
     }
     $c['chat_id'] = $chat;
     $c['enabled'] = !empty($in['enabled']);
+    $c['mailboxes'] = array_values(array_filter(array_map('strval', (array) ($in['mailboxes'] ?? [])), function ($m) {
+        return (bool) preg_match('/^[A-Za-z0-9._%+\-]{1,64}@[A-Za-z0-9.\-]{1,190}$/', $m);
+    }));
     foreach (ALERT_RULES as $k => $def) {
         $c['rules'][$k]['on'] = !empty($in['rules'][$k]['on']);
         if (isset($def['value'])) {
@@ -2044,8 +2111,12 @@ function alerts_run(): void
                 continue;
             }
             $days = (int) floor(($s['cert_info']['not_after'] - $now) / 86400);
-            if ($days <= $r['cert']['value']) {
-                $active['cert:' . $s['domain']] = [$days < 0 ? "Сертификат {$s['domain']} истёк" : ($days === 0 ? "Сертификат {$s['domain']} истекает сегодня" : "Сертификат {$s['domain']} истекает через $days дн."), $days <= 3 ? 86400 : 3 * 86400, false];
+            // Три сообщения на сертификат: за 3 дня, за 1 день и когда он истёк. Каждое приходит один раз.
+            $stage = $days < 0 ? 'x' : ($days <= 1 ? '1' : ($days <= 3 ? '3' : null));
+            if ($stage !== null) {
+                $text = $days < 0 ? "Сертификат {$s['domain']} истёк, сайт показывает предупреждение"
+                    : ($days === 0 ? "Сертификат {$s['domain']} истекает сегодня" : "Сертификат {$s['domain']} истекает через $days дн.");
+                $active["cert:{$s['domain']}:$stage"] = [$text, 60 * 86400, false];
             }
         }
     }
@@ -2141,12 +2212,47 @@ function alerts_run(): void
             unset($st['keys'][$k]);
         }
     }
+    // Новые письма в выбранных ящиках: отправитель и тема, без текста письма
+    $mailBefore = $st['mail'] ?? [];
+    if ($c['mailboxes'] && which(['doveadm'])) {
+        $dec = function (string $v): string {
+            $d = function_exists('iconv_mime_decode') ? @iconv_mime_decode($v, ICONV_MIME_DECODE_CONTINUE_ON_ERROR, 'UTF-8') : (function_exists('mb_decode_mimeheader') ? mb_decode_mimeheader($v) : $v);
+            return mb_substr(trim((string) ($d !== false ? $d : $v)), 0, 160);
+        };
+        foreach ($c['mailboxes'] as $mb) {
+            if (run(['doveadm', 'fetch', '-u', $mb, 'uid hdr.from hdr.subject', 'mailbox', 'INBOX', 'unseen'], $o) !== 0) {
+                continue;
+            }
+            $recs = [];
+            foreach (preg_split('/\f/', (string) $o) as $rec) {
+                if (preg_match('/^uid:\s*(\d+)/m', $rec, $u)) {
+                    preg_match('/^hdr\.from:\s*(.*)$/m', $rec, $f);
+                    preg_match('/^hdr\.subject:\s*(.*)$/m', $rec, $sj);
+                    $recs[(int) $u[1]] = [$dec($f[1] ?? ''), $dec($sj[1] ?? '')];
+                }
+            }
+            $max = $recs ? max(array_keys($recs)) : 0;
+            if (!isset($st['mail'][$mb])) { // первый запуск: запоминаем, что уже лежит в ящике, и не шлём старое
+                $st['mail'][$mb] = $max;
+                continue;
+            }
+            ksort($recs);
+            $n = 0;
+            foreach ($recs as $uid => $r) {
+                if ($uid > $st['mail'][$mb] && $n++ < 5) {
+                    $lines[] = "📧 $mb\nОт: " . ($r[0] !== '' ? $r[0] : 'не указан') . "\nТема: " . ($r[1] !== '' ? $r[1] : '(без темы)');
+                }
+            }
+            $st['mail'][$mb] = max($st['mail'][$mb], $max);
+        }
+    }
     $st['last'] = $now;
     if ($lines) {
         [$ok, $res] = alerts_send('🖥 ' . gethostname() . "\n" . implode("\n", $lines));
         $st['last_error'] = $ok ? '' : (string) (is_string($res) ? $res : 'ошибка отправки');
         if (!$ok) { // не доставлено: оставляем прежний список, чтобы повторить при следующей проверке
             $st['keys'] = $keysBefore;
+            $st['mail'] = $mailBefore;
         }
     }
     file_put_contents(ALERT_STATE, json_encode($st));
@@ -2273,6 +2379,250 @@ function panel_cfg_update(callable $fn): void
     if (function_exists('opcache_invalidate')) {
         @opcache_invalidate(PANEL_CFG, true);
     }
+}
+
+/* ---------- Защита сервера: проверка, файрвол, блокировки, автообновления ---------- */
+
+const RISKY_PORTS = [3306 => 'MySQL', 5432 => 'PostgreSQL', 6379 => 'Redis', 11211 => 'Memcached', 27017 => 'MongoDB', 9200 => 'Elasticsearch', 2375 => 'Docker API', 5984 => 'CouchDB'];
+
+/** Порты, открытые не только для самого сервера: [[proto, port, addr, process], ...]. */
+function listening_ports(): array
+{
+    $res = [];
+    foreach (['t' => 'tcp', 'u' => 'udp'] as $flag => $proto) {
+        run(['ss', '-H', '-ln' . $flag . 'p'], $out);
+        foreach (explode("\n", (string) $out) as $line) {
+            $c = preg_split('/\s+/', trim($line));
+            $local = $c[$proto === 'tcp' ? 3 : 3] ?? '';
+            if (!preg_match('/^(.*):(\d+)$/', $local, $m)) {
+                continue;
+            }
+            $addr = trim($m[1], '[]');
+            $addr = preg_replace('/%.*$/', '', $addr);
+            if ($addr === '::1' || strpos($addr, '127.') === 0) {
+                continue;
+            }
+            preg_match('/users:\(\("([^"]+)"/', $line, $pm);
+            $res["$proto:{$m[2]}"] = ['proto' => $proto, 'port' => (int) $m[2], 'addr' => $addr === '*' || $addr === '0.0.0.0' || $addr === '::' ? 'все адреса' : $addr, 'proc' => $pm[1] ?? ''];
+        }
+    }
+    usort($res, function ($a, $b) {
+        return [$a['proto'], $a['port']] <=> [$b['proto'], $b['port']];
+    });
+    return $res;
+}
+
+function sshd_conf(): array
+{
+    $bin = which(['sshd']);
+    $out = '';
+    if ($bin) {
+        run([$bin, '-T'], $out);
+    }
+    $get = function (string $k) use ($out): ?string {
+        return preg_match('/^' . $k . '\s+(\S+)/mi', (string) $out, $m) ? strtolower($m[1]) : null;
+    };
+    preg_match_all('/^port\s+(\d+)/mi', (string) $out, $pm);
+    return ['installed' => (bool) $bin, 'root' => $get('permitrootlogin'), 'password' => $get('passwordauthentication'), 'ports' => array_map('intval', $pm[1] ?: [22])];
+}
+
+function ssh_failures(): array
+{
+    $text = '';
+    if (which(['journalctl'])) {
+        run(['journalctl', '-u', 'ssh', '-u', 'sshd', '--since', '24 hours ago', '--no-pager', '-o', 'cat', '-n', '40000'], $text);
+    }
+    if (strpos((string) $text, 'sshd') === false && is_readable('/var/log/auth.log')) {
+        $h = fopen('/var/log/auth.log', 'r');
+        $size = (int) (fstat($h)['size'] ?? 0);
+        fseek($h, max(0, $size - 4194304));
+        $text = (string) stream_get_contents($h);
+        fclose($h);
+    }
+    preg_match_all('/(?:Failed password|Invalid user|authentication failure).*?(?:from|rhost=)\s*(\d{1,3}(?:\.\d{1,3}){3}|[0-9a-f:]{3,39})/i', (string) $text, $m);
+    $ips = array_count_values($m[1] ?? []);
+    return ['count' => count($m[1] ?? []), 'top' => top_n($ips, 8)];
+}
+
+function fw_status(): array
+{
+    if (!which(['ufw'])) {
+        return ['tool' => null, 'active' => false, 'rules' => [], 'pending' => false];
+    }
+    run(['ufw', 'status'], $out);
+    $rules = [];
+    foreach (explode("\n", (string) $out) as $line) {
+        if (preg_match('/^(\S.*?)\s{2,}(ALLOW|DENY|REJECT|LIMIT)(?: IN)?\s{2,}(.+)$/', trim($line), $m)) {
+            $rules[] = ['to' => $m[1], 'action' => $m[2], 'from' => trim($m[3])];
+        }
+    }
+    run(['systemctl', 'is-active', 'dewiar-fw-rollback.timer'], $t);
+    return ['tool' => 'ufw', 'active' => (bool) preg_match('/^Status:\s*active/mi', (string) $out), 'rules' => $rules, 'pending' => trim((string) $t) === 'active'];
+}
+
+/** Какие порты оставить открытыми при включении файрвола: всё, что слушает сейчас, кроме баз данных. */
+function fw_plan(): array
+{
+    $allow = [];
+    $close = [];
+    foreach (listening_ports() as $p) {
+        if (isset(RISKY_PORTS[$p['port']]) && $p['proto'] === 'tcp') {
+            $close[] = $p + ['name' => RISKY_PORTS[$p['port']]];
+        } else {
+            $allow[] = $p;
+        }
+    }
+    foreach (sshd_conf()['ports'] as $port) { // SSH остаётся открытым в любом случае
+        $allow["ssh$port"] = ['proto' => 'tcp', 'port' => $port, 'addr' => 'все адреса', 'proc' => 'sshd'];
+    }
+    $uniq = [];
+    foreach ($allow as $p) {
+        $uniq["{$p['proto']}:{$p['port']}"] = $p;
+    }
+    return ['allow' => array_values($uniq), 'close' => $close];
+}
+
+function f2b_status(): array
+{
+    if (!which(['fail2ban-client'])) {
+        return ['installed' => false, 'active' => false, 'jails' => []];
+    }
+    run(['systemctl', 'is-active', 'fail2ban'], $act);
+    $jails = [];
+    if (trim((string) $act) === 'active' && run(['fail2ban-client', 'status'], $out) === 0 && preg_match('/Jail list:\s*(.*)$/m', (string) $out, $m)) {
+        foreach (array_filter(array_map('trim', explode(',', $m[1]))) as $j) {
+            if (!preg_match('/^[A-Za-z0-9_\-]+$/', $j)) {
+                continue;
+            }
+            run(['fail2ban-client', 'status', $j], $o);
+            preg_match('/Currently banned:\s*(\d+)/', (string) $o, $cb);
+            preg_match('/Total banned:\s*(\d+)/', (string) $o, $tb);
+            preg_match('/Banned IP list:\s*(.*)$/m', (string) $o, $il);
+            $jails[] = ['name' => $j, 'banned' => (int) ($cb[1] ?? 0), 'total' => (int) ($tb[1] ?? 0), 'ips' => array_slice(array_filter(preg_split('/\s+/', trim($il[1] ?? ''))), 0, 60)];
+        }
+    }
+    return ['installed' => true, 'active' => trim((string) $act) === 'active', 'jails' => $jails];
+}
+
+function sec_audit(): array
+{
+    $uid0 = [];
+    foreach (@file('/etc/passwd', FILE_IGNORE_NEW_LINES) ?: [] as $l) {
+        $c = explode(':', $l);
+        if (($c[2] ?? '') === '0' && $c[0] !== 'root') {
+            $uid0[] = $c[0];
+        }
+    }
+    $nopass = [];
+    foreach (@file('/etc/shadow', FILE_IGNORE_NEW_LINES) ?: [] as $l) {
+        $c = explode(':', $l);
+        if (isset($c[1]) && $c[1] === '') {
+            $nopass[] = $c[0];
+        }
+    }
+    $auto = (string) @file_get_contents('/etc/apt/apt.conf.d/20auto-upgrades');
+    $secUpd = 0;
+    if (which(['apt'])) {
+        run(['apt', 'list', '--upgradable'], $o);
+        $secUpd = preg_match_all('/^\S+\/\S*security\S*\s/m', (string) $o);
+    }
+    $cfg = is_file(PANEL_CFG) ? (require PANEL_CFG) : [];
+    return ['ssh' => sshd_conf(), 'ssh_fail' => ssh_failures(), 'fw' => fw_status(), 'plan' => fw_plan(), 'f2b' => f2b_status(), 'ports' => listening_ports(),
+        'apt' => which(['apt-get']) !== null,
+        'autoupd' => which(['unattended-upgrade', 'unattended-upgrades']) !== null && (bool) preg_match('/Unattended-Upgrade\s+"1"/', $auto),
+        'sec_updates' => (int) $secUpd, 'reboot' => is_file('/var/run/reboot-required'), 'uid0' => $uid0, 'nopass' => $nopass,
+        'panel_https' => trim((string) @file_get_contents(PANEL_DOMAIN)) !== '', 'panel_2fa' => !empty($cfg['totp'])];
+}
+
+function apt_install(array $pkgs): void
+{
+    if (!which(['apt-get'])) {
+        fail('Автоматическая установка поддерживается на Debian и Ubuntu. На этом сервере установите пакет вручную: ' . implode(' ', $pkgs));
+    }
+    putenv('DEBIAN_FRONTEND=noninteractive');
+    if (run(array_merge(['apt-get', 'install', '-y'], $pkgs), $out) !== 0) {
+        fail("Не удалось установить " . implode(', ', $pkgs) . ":\n" . trim((string) $out));
+    }
+}
+
+function sec_autoupd_on(): void
+{
+    apt_install(['unattended-upgrades']);
+    file_put_contents('/etc/apt/apt.conf.d/20auto-upgrades', "APT::Periodic::Update-Package-Lists \"1\";\nAPT::Periodic::Unattended-Upgrade \"1\";\n");
+    echo "Автоматическая установка обновлений безопасности включена.\nСистема будет ставить их сама раз в сутки. Обычные обновления по-прежнему ставятся вручную.\n";
+    exit(0);
+}
+
+function sec_f2b_on(): void
+{
+    apt_install(['fail2ban']);
+    $ports = implode(',', sshd_conf()['ports']);
+    if (!is_dir('/etc/fail2ban/jail.d')) {
+        mkdir('/etc/fail2ban/jail.d', 0755, true);
+    }
+    file_put_contents('/etc/fail2ban/jail.d/dewiar-panel.conf', "# Dewiar Server Panel\n[sshd]\nenabled = true\nport = $ports\nmaxretry = 5\nfindtime = 10m\nbantime = 1h\n");
+    run(['systemctl', 'enable', 'fail2ban'], $o);
+    if (run(['systemctl', 'restart', 'fail2ban'], $o) !== 0) {
+        fail("fail2ban установлен, но не запустился:\n$o");
+    }
+    echo "Защита от подбора паролей включена: после 5 неудачных попыток входа по SSH за 10 минут адрес блокируется на час.\n";
+    exit(0);
+}
+
+function sec_f2b_unban(string $ip): void
+{
+    if (!filter_var($ip, FILTER_VALIDATE_IP)) {
+        fail('Некорректный адрес');
+    }
+    $rc = run(['fail2ban-client', 'unban', $ip], $out);
+    echo $rc === 0 ? "Адрес $ip разблокирован.\n" : "Не удалось разблокировать:\n$out\n";
+    exit($rc === 0 ? 0 : 1);
+}
+
+function sec_fw_on(): void
+{
+    if (!which(['ufw'])) {
+        apt_install(['ufw']);
+    }
+    $plan = fw_plan();
+    if (!$plan['allow']) {
+        fail('Не удалось определить открытые порты, файрвол не включён.');
+    }
+    foreach ($plan['allow'] as $p) {
+        run(['ufw', 'allow', $p['port'] . '/' . $p['proto']], $o);
+    }
+    run(['ufw', 'default', 'deny', 'incoming'], $o);
+    run(['ufw', 'default', 'allow', 'outgoing'], $o);
+    // Страховка: если после включения панель окажется недоступна, файрвол сам выключится через 3 минуты.
+    run(['systemctl', 'stop', 'dewiar-fw-rollback.timer'], $o);
+    run(['systemd-run', '--on-active=180', '--unit', 'dewiar-fw-rollback', which(['ufw']), 'disable'], $o);
+    if (run(['ufw', '--force', 'enable'], $out) !== 0) {
+        run(['systemctl', 'stop', 'dewiar-fw-rollback.timer'], $o);
+        fail("Файрвол не включился:\n$out");
+    }
+    echo "Файрвол включён. Открыты порты: " . implode(', ', array_map(function ($p) {
+        return $p['port'] . '/' . $p['proto'];
+    }, $plan['allow'])) . ".\n";
+    if ($plan['close']) {
+        echo 'Закрыты снаружи: ' . implode(', ', array_map(function ($p) {
+            return $p['port'] . ' (' . $p['name'] . ')';
+        }, $plan['close'])) . ".\n";
+    }
+    echo "\nВАЖНО: в течение 3 минут нажмите «Подтвердить, всё работает».\nЕсли подтверждения не будет, файрвол выключится сам. Так вы не потеряете доступ к серверу.\n";
+    exit(0);
+}
+
+function sec_fw_port(string $action, string $spec): void
+{
+    if (!preg_match('~^(\d{1,5})/(tcp|udp)$~', $spec, $m) || (int) $m[1] < 1 || (int) $m[1] > 65535) {
+        fail('Порт указывается так: 8080/tcp');
+    }
+    if ($action === 'deny' && $m[2] === 'tcp' && in_array((int) $m[1], sshd_conf()['ports'], true)) {
+        fail('Это порт SSH. Закрыв его, вы потеряете доступ к серверу.');
+    }
+    $rc = run($action === 'delete' ? ['ufw', '--force', 'delete', 'allow', $spec] : ['ufw', $action, $spec], $out);
+    echo trim((string) $out), "\n";
+    exit($rc === 0 ? 0 : 1);
 }
 
 /* ---------- Точка входа ---------- */
@@ -2404,7 +2754,14 @@ switch ($cmd) {
     case 'alerts-get':
         $c = alerts_cfg();
         $st = json_decode((string) @file_get_contents(ALERT_STATE), true) ?: [];
+        $boxes = [];
+        if (which(['doveadm']) && run(['doveadm', 'user', '*'], $bo) === 0) {
+            $boxes = array_slice(array_values(array_filter(array_map('trim', explode("\n", (string) $bo)), function ($l) {
+                return (bool) preg_match('/^[^\s@]+@[^\s@]+$/', $l);
+            })), 0, 300);
+        }
         echo json_encode(['enabled' => $c['enabled'], 'has_token' => $c['token'] !== '', 'chat_id' => $c['chat_id'], 'rules' => $c['rules'],
+            'mailboxes' => $c['mailboxes'], 'all_mailboxes' => $boxes,
             'last' => $st['last'] ?? 0, 'last_error' => $st['last_error'] ?? '', 'active' => array_column($st['keys'] ?? [], 'text')], JSON_UNESCAPED_UNICODE);
         break;
     case 'alerts-save':
@@ -2446,6 +2803,45 @@ switch ($cmd) {
             return $c;
         });
         echo "Двухфакторный вход выключен.\n";
+        break;
+    case 'sec-audit':
+        echo json_encode(sec_audit(), JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
+        break;
+    case 'sec-autoupd-on':
+        sec_autoupd_on();
+        break;
+    case 'sec-f2b-on':
+        sec_f2b_on();
+        break;
+    case 'sec-f2b-unban':
+        sec_f2b_unban((string) ($argv[2] ?? ''));
+        break;
+    case 'sec-fw-on':
+        sec_fw_on();
+        break;
+    case 'sec-fw-confirm':
+        run(['systemctl', 'stop', 'dewiar-fw-rollback.timer'], $o);
+        echo "Подтверждено. Файрвол остаётся включённым.\n";
+        break;
+    case 'sec-fw-off':
+        run(['systemctl', 'stop', 'dewiar-fw-rollback.timer'], $o);
+        $rc = run(['ufw', 'disable'], $o);
+        echo $rc === 0 ? "Файрвол выключен. Правила сохранены и вернутся при включении.\n" : $o;
+        exit($rc === 0 ? 0 : 1);
+    case 'sec-fw-allow':
+        sec_fw_port('allow', (string) ($argv[2] ?? ''));
+        break;
+    case 'sec-fw-deny':
+        sec_fw_port('deny', (string) ($argv[2] ?? ''));
+        break;
+    case 'sec-fw-delete':
+        sec_fw_port('delete', (string) ($argv[2] ?? ''));
+        break;
+    case 'mail-autoclean-on':
+        mail_autoclean(true);
+        break;
+    case 'mail-autoclean-off':
+        mail_autoclean(false);
         break;
     case 'service-reload':
         service_reload((string) ($argv[2] ?? ''));

@@ -13,7 +13,7 @@ curl -fsSL https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/ge
 
 ![Главная страница](docs/home.png)
 
-> **Версия 0.9.0, ранняя.** Панель работает на реальном сервере автора, но ещё не прошла широкую
+> **Версия 0.10.0, ранняя.** Панель работает на реальном сервере автора, но ещё не прошла широкую
 > проверку и независимый аудит безопасности. Она управляет сервером с правами администратора,
 > учитывайте это. Использование требует разрешения автора, см. раздел «Лицензия».
 
@@ -39,7 +39,7 @@ curl -fsSL https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/ge
 Существующие сайты, базы и настройки при установке не изменяются. Панель можно поставить рядом
 с FASTPANEL, они не мешают друг другу.
 
-**Обновление:** кнопка «Обновить панель» в разделе «Безопасность» или команда `dewiar-panel update`.
+**Обновление:** кнопка «Обновить панель» в разделе «Настройки», терминал не нужен.
 Логин, пароль и настройки сохраняются.
 
 Подробная инструкция: [Ustanovka.pdf](Ustanovka.pdf).
@@ -51,17 +51,17 @@ curl -fsSL https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/ge
 | **Сайты** | Карточка на каждый сайт из действующей конфигурации nginx, включая созданные в FASTPANEL |
 | **SSL** | Выпуск и автопродление Let's Encrypt, wildcard-сертификаты через TXT-записи в DNS |
 | **Аналитика** | Посещаемость по журналам nginx: запросы, посетители, трафик, ошибки, популярные страницы, источники. Без счётчиков и сторонних сервисов |
-| **Оповещения** | Telegram: истекающие сертификаты, нехватка места и памяти, перегрузка, упавшие службы, всплески ошибок и трафика |
+| **Оповещения** | Telegram: истекающие сертификаты, нехватка места и памяти, перегрузка, упавшие службы, всплески ошибок и трафика, новые письма в выбранных ящиках |
 | **Новый сайт** | PHP (отдельный пользователь и пул PHP-FPM), статический сайт, прокси на приложение |
 | **Конфигурация** | Редактор файлов nginx и Apache с проверкой перед применением и автоматическим откатом |
 | **Базы данных** | Список баз MySQL и MariaDB, дампы, скачивание, восстановление из дампа |
 | **Резервные копии** | Ежедневные копии файлов сайтов и баз по расписанию, срок хранения, скачивание |
 | **Мониторинг** | Процессор, оперативная память, диск, сеть, видеокарты NVIDIA, температура, список процессов, графики за час, сутки и неделю |
-| **Безопасность** | Сверка версий nginx, Apache и PHP с исправлениями уязвимостей, установка обновлений, защитные меры одной кнопкой |
+| **Безопасность** | Проверка защиты с оценкой и списком действий, файрвол со страховкой от потери доступа, блокировка подбора паролей, автоустановка обновлений безопасности, сверка nginx, Apache и PHP с исправлениями уязвимостей |
 | **Службы** | Состояние, перезапуск, перечитывание конфигурации, перезагрузка сервера |
 | **Планировщик** | Задания cron: добавление и удаление, просмотр остальных заданий сервера |
 | **FTP** | Аккаунты ProFTPD, привязанные к каталогу одного сайта |
-| **Почта и DNS** | Очередь писем и список ящиков; проверка записей доменов: адрес, MX, SPF, DMARC |
+| **Почта и DNS** | Разбор почтовой очереди с объяснением простыми словами, автоочистка, список ящиков; проверка записей доменов: адрес, MX, SPF, DMARC |
 | **Доступ и защита** | Свой домен для панели с HTTPS и автопродлением сертификата, двухфакторный вход, журнал действий |
 | **Быстрый поиск** | Ctrl+K: разделы, домены, статьи справки |
 | **Обновление** | Кнопка в панели или одна команда в терминале |
@@ -70,10 +70,12 @@ curl -fsSL https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/ge
 
 ![Оповещения в Telegram](docs/alerts.png)
 
+![Проверка защиты сервера](docs/security.png)
+
 ## Чего пока нет
 
 Создание и удаление почтовых ящиков, редактирование DNS-зон на сервере, выгрузка копий во внешнее
-хранилище, файловый менеджер, файрвол, несколько пользователей с разными правами.
+хранилище, веб-почта, файловый менеджер, несколько пользователей с разными правами.
 Эти службы на сервере продолжают работать как раньше. Недостающее в плане разработки.
 
 ## Как это устроено
@@ -133,7 +135,7 @@ curl -fsSL https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/ge
 
 A minute later the installer prints the address, login and password. Everything else happens in the browser.
 
-> **Version 0.9.0, early.** The panel runs on the author's production server, but it has not yet
+> **Version 0.10.0, early.** The panel runs on the author's production server, but it has not yet
 > been widely tested and has had no independent security audit. It manages the server with
 > administrator privileges, so treat it accordingly. Use requires the author's permission, see "License".
 
@@ -159,7 +161,7 @@ The installer asks no questions: it picks the address and a free port and genera
 Existing sites, databases and settings are not changed. The panel can live next to FASTPANEL;
 they do not interfere with each other.
 
-**Updating:** the "Update panel" button in the Security section, or `dewiar-panel update`.
+**Updating:** the "Update panel" button in Settings; no terminal needed.
 Login, password and settings are kept.
 
 Step-by-step guide (in Russian): [Ustanovka.pdf](Ustanovka.pdf). The interface is currently in Russian.
@@ -171,13 +173,13 @@ Step-by-step guide (in Russian): [Ustanovka.pdf](Ustanovka.pdf). The interface i
 | **Sites** | A card for every site in the live nginx configuration, including sites created in FASTPANEL |
 | **SSL** | Let's Encrypt issue and auto-renewal, wildcard certificates through DNS TXT records |
 | **Analytics** | Traffic from nginx logs: requests, visitors, bandwidth, errors, top pages, referrers. No tracking scripts, no third parties |
-| **Alerts** | Telegram: expiring certificates, low disk and memory, overload, stopped services, error and traffic spikes |
+| **Alerts** | Telegram: expiring certificates, low disk and memory, overload, stopped services, error and traffic spikes, new mail in selected mailboxes |
 | **New site** | PHP (own system user and PHP-FPM pool), static site, reverse proxy to an application |
 | **Configuration** | Editor for nginx and Apache files with a syntax check before applying and automatic rollback |
 | **Databases** | MySQL and MariaDB database list, dumps, download, restore from a dump |
 | **Backups** | Daily scheduled backups of site files and databases, retention, download |
 | **Monitoring** | CPU, RAM, disk, network, NVIDIA GPUs, temperature, process list, charts for the last hour, day and week |
-| **Security** | nginx, Apache and PHP versions checked against vulnerability fixes, update install, one-click mitigations |
+| **Security** | Protection check with a score and to-do list, firewall with lock-out safety, brute-force blocking, automatic security updates, nginx, Apache and PHP checked against vulnerability fixes |
 | **Services** | Status, restart, configuration reload, server reboot |
 | **Scheduler** | Cron jobs: add and delete, read-only view of the server's other jobs |
 | **FTP** | ProFTPD accounts confined to a single site directory |
@@ -189,7 +191,7 @@ Step-by-step guide (in Russian): [Ustanovka.pdf](Ustanovka.pdf). The interface i
 ## Not there yet
 
 Creating and deleting mailboxes, editing DNS zones on the server, uploading backups to external
-storage, file manager, firewall, multiple users with different roles.
+storage, webmail, file manager, multiple users with different roles.
 These services keep running on the server as before. The missing parts are on the roadmap.
 
 ## How it works

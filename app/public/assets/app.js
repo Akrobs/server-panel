@@ -49,6 +49,21 @@
         .catch(function () { return { ok: false, log: 'Нет ответа от панели. Проверьте соединение и повторите.' }; })
         .then(function (res) {
           success = !!res.ok;
+          if (res.ok && pending.action === 'panel_update') { // ждём, пока панель перезапустится с новой версией
+            var was = document.body.dataset.version, tries = 0;
+            text.textContent = 'Обновление идёт. Страница перезагрузится сама, обычно это занимает до минуты.';
+            log.hidden = true;
+            ok.hidden = true;
+            cancel.hidden = true;
+            var timer = setInterval(function () {
+              tries++;
+              fetch('?p=ping', { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (j) {
+                if (j.version && (j.version !== was || tries > 12)) { clearInterval(timer); location.href = '?p=settings#update'; location.reload(); }
+              }).catch(function () {});
+              if (tries > 60) { clearInterval(timer); location.reload(); }
+            }, 3000);
+            return;
+          }
           text.textContent = res.ok ? 'Готово.' : 'Не получилось. Подробности ниже.';
           log.textContent = res.log || '';
           log.hidden = !res.log;
