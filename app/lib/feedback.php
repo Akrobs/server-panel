@@ -87,8 +87,14 @@ function http_json(string $url, ?array $body = null, int $timeout = 12): ?array
         $opt['method'] = 'POST';
         $opt['content'] = (string) json_encode($body, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
     }
+    @error_clear_last();
     $raw = @file_get_contents($url, false, stream_context_create(['http' => $opt]));
     $d = json_decode((string) $raw, true);
+    if (!is_array($d)) { // запоминаем причину, чтобы показать её человеку
+        $e = error_get_last();
+        $GLOBALS['http_json_error'] = $raw === false ? trim((string) preg_replace(['~^.*?\):\s*~', '~^Failed to open stream:\s*~i'], '', (string) ($e['message'] ?? 'нет ответа')))
+            : 'сервер ответил не так, как ожидалось' . (isset($http_response_header[0]) ? ' (' . $http_response_header[0] . ')' : '');
+    }
     return is_array($d) ? $d : null;
 }
 

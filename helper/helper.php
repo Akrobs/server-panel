@@ -2230,7 +2230,9 @@ function license_allows(string $feature): bool
     $panel = is_file(PANEL_CFG) ? (array) (include PANEL_CFG) : [];
     $dir = (string) ($panel['data_dir'] ?? '/var/lib/dewiar-panel');
     $l = json_decode((string) @file_get_contents("$dir/license.json"), true);
-    if (is_array($l) && ($l['status'] ?? '') === 'active') {
+    $status = is_array($l) ? (string) ($l['status'] ?? '') : '';
+    // Действует — или центр ещё ни разу не ответил (закрытая сеть): тогда лицензия не мешает. Отказ от лицензии не в счёт.
+    if ($status === 'active' || ($status === '' && !is_file("$dir/license-off"))) {
         return true;
     }
     $p = json_decode((string) @file_get_contents("$dir/cache-policy.json"), true);

@@ -86,7 +86,7 @@ function license_check(bool $force = false): array
         $l['expires'] = (string) ($r['expires'] ?? '');
         $l['error'] = '';
     } else {
-        $l['error'] = 'Центр лицензий не ответил, действует прежний ответ.';
+        $l['error'] = 'Нет связи с центром лицензий: ' . (string) ($GLOBALS['http_json_error'] ?? 'нет ответа') . '. Действует прежний ответ.';
     }
     license_save($l);
     return $l;
@@ -95,6 +95,15 @@ function license_check(bool $force = false): array
 function license_ok(): bool
 {
     return license_state()['status'] === 'active';
+}
+
+/**
+ * Центр ещё ни разу не ответил (сервер в закрытой сети, dewiar.pro недоступен). В этом случае функции
+ * работают: лицензия не должна мешать тем, у кого просто нет связи. Отказ от лицензии — другое дело.
+ */
+function license_unverified(): bool
+{
+    return license_state()['status'] === '' && !is_file(license_off_flag());
 }
 
 /** Что доступно без ключа. Решает автор панели: файл POLICY в репозитории, читается вместе с проверкой версии. */
@@ -125,7 +134,7 @@ function feature_allowed(string $name): bool
         return true;
     }
     license_auto(6); // лицензии ещё нет: пробуем получить её прямо сейчас
-    return license_ok();
+    return license_ok() || license_unverified();
 }
 
 /** Блок «Лицензия» в настройках и на страницах, закрытых без ключа. */
@@ -141,19 +150,27 @@ function license_block(string $back): string
     $tells = 'Панель раз в сутки сообщает автору на dewiar.pro: версию панели, систему и версию PHP, часовой пояс, число сайтов, включены ли ИИ-помощник и оповещения, случайный номер установки. '
         . 'Имена сайтов, адреса и содержимое сервера не передаются.';
     $h = '<section class="panel" id="license"><h2>Лицензия</h2>';
-    if ($l['key'] === '') {
+    $closed = '<details><summary class="muted" style="cursor:pointer">Сервер не видит dewiar.pro?</summary><div class="muted" style="margin-top:10px"><p>Так бывает в закрытой сети или когда сайт недоступен с адреса сервера. '
+        . 'Пока связи нет, ИИ-помощник и оповещения работают, а панель повторяет попытку сама.</p><p>Проверить связь из терминала сервера: <span class="mono">curl -sS -m 8 https://dewiar.pro/panel-hub/api.php?a=ping</span></p>'
+        . '<p>Если dewiar.pro стоит в той же локальной сети, что и этот сервер, добавьте его внутренний адрес в файл <span class="mono">/etc/hosts</span>, например: <span class="mono">192.168.1.50 dewiar.pro</span></p></div></details>';
+    if ($l['key'] === '' && license_unverified() && is_file(cfg()['data_dir'] . '/license-try')) {
+        $h .= '<p><span class="badge warn">Нет связи с dewiar.pro</span> Лицензию получить пока не удалось: ' . e((string) ($GLOBALS['http_json_error'] ?? 'центр не ответил')) . '. ИИ-помощник и оповещения работают, панель повторит попытку сама.</p>'
+            . $form('license_request', '<div><button class="btn" type="submit">Повторить сейчас</button></div>') . $closed
+            . '<p class="muted">' . $tells . '</p><details><summary class="muted" style="cursor:pointer">У меня уже есть ключ</summary>' . $keyForm . '</details>';
+    } elseif ($l['key'] === '') {
         $h .= '<p><span class="badge none">Без лицензии</span> Сайты и управление ими работают и так. Лицензия бесплатна для своих сайтов, выдаётся сразу и открывает ИИ-помощника и оповещения в Telegram.</p>'
             . $form('license_request', '<div><button class="btn primary" type="submit">Получить лицензию</button></div>')
             . '<p class="muted">' . $tells . '</p><details><summary class="muted" style="cursor:pointer">У меня уже есть ключ</summary>' . $keyForm . '</details>';
     } else {
-        $st = $names[$l['status']] ?? ['warn', 'Ещё не проверена'];
+        $st = $names[$l['status']] ?? ['warn', 'Не проверена: нет связи с dewiar.pro'];
         $h .= '<p><span class="badge ' . $st[0] . '">' . $st[1] . '</span> ' . ($l['owner'] !== '' ? 'Владелец: <b>' . e($l['owner']) . '</b> · ' : '')
             . ($l['status'] === 'active' ? ($l['expires'] !== '' ? 'до ' . e(date('d.m.Y', (int) strtotime($l['expires']))) : 'бессрочно') . ' · ' : '')
             . 'ключ <span class="mono">' . e($l['key']) . '</span></p>'
             . ($l['status'] === 'pending' ? '<p>Лицензия ждёт одобрения автора. Панель проверит ответ сама; можно проверить и сейчас.</p>' : '')
             . (in_array($l['status'], ['revoked', 'paused'], true) ? '<p>Сайты и управление ими продолжают работать. По вопросам лицензии напишите автору: <a href="https://dewiar.pro" target="_blank" rel="noopener">dewiar.pro</a>.</p>' : '')
-            . (!empty($l['error']) ? '<p class="muted">' . e($l['error']) . '</p>' : '');
-        if ($l['owner'] === '') {
+            . ($l['status'] === '' ? '<p>ИИ-помощник и оповещения работают. Панель проверит ключ сама, как только появится связь.</p>' : '')
+            . (!empty($l['error']) ? '<p class="muted">' . e($l['error']) . '</p>' . $closed : '');
+        if ($l['owner'] === '' && $l['status'] !== '') {
             $h .= '<details' . (isset($_GET['hello']) ? ' open' : '') . '><summary style="cursor:pointer"><b>Представиться автору</b> <span class="muted">необязательно: автор сможет ответить вам лично и сообщить о важном</span></summary>'
                 . $form('license_profile', '<div class="inline" style="margin-top:12px"><label>Кто вы<input name="name" required minlength="2" maxlength="120" placeholder="Имя или название организации"></label>'
                     . '<label>Как с вами связаться<input name="contact" maxlength="160" placeholder="почта или Telegram"></label></div>'
@@ -200,13 +217,13 @@ function license_post(?string $op): ?array
     }
     if ($op === 'license_recheck') {
         $l = license_check(true);
-        return !empty($l['error']) ? [1, 'Центр лицензий сейчас не отвечает. Прежний ответ остаётся в силе.'] : $say($l);
+        return !empty($l['error']) ? [1, $l['error']] : $say($l);
     }
     if ($op === 'license_request') {
         @unlink(license_off_flag());
         @unlink(cfg()['data_dir'] . '/license-try');
         $l = license_auto(15);
-        return $l['key'] === '' ? [1, 'Центр лицензий не ответил. Проверьте, что сервер выходит в интернет, и повторите позже.'] : $say($l);
+        return $l['key'] === '' ? [1, 'Нет связи с центром лицензий: ' . (string) ($GLOBALS['http_json_error'] ?? 'нет ответа') . '. ИИ-помощник и оповещения пока работают без неё, панель повторит попытку сама.'] : $say($l);
     }
     $key = strtoupper(trim((string) ($_POST['license_key'] ?? '')));
     if (!preg_match('/^DWR(-[A-Z2-9]{5}){4}$/', $key)) {
@@ -215,5 +232,5 @@ function license_post(?string $op): ?array
     @unlink(license_off_flag());
     license_save(['key' => $key, 'status' => '', 'owner' => '', 'expires' => '', 'checked' => 0]);
     $l = license_check(true);
-    return !empty($l['error']) ? [1, 'Ключ сохранён, но центр лицензий сейчас не отвечает. Панель повторит проверку сама.'] : $say($l);
+    return !empty($l['error']) ? [1, 'Ключ сохранён. ' . $l['error'] . ' ИИ-помощник и оповещения пока работают, панель повторит проверку сама.'] : $say($l);
 }
