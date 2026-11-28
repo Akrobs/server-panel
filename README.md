@@ -13,7 +13,7 @@ curl -fsSL https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/ge
 
 ![Главная страница](docs/home.png)
 
-> **Версия 0.13.0, ранняя.** Панель работает на реальном сервере автора, но ещё не прошла широкую
+> **Версия 0.13.1, ранняя.** Панель работает на реальном сервере автора, но ещё не прошла широкую
 > проверку и независимый аудит безопасности. Она управляет сервером с правами администратора,
 > учитывайте это. Использование требует разрешения автора, см. раздел «Лицензия».
 
@@ -150,7 +150,7 @@ curl -fsSL https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/ge
 
 A minute later the installer prints the address, login and password. Everything else happens in the browser.
 
-> **Version 0.13.0, early.** The panel runs on the author's production server, but it has not yet
+> **Version 0.13.1, early.** The panel runs on the author's production server, but it has not yet
 > been widely tested and has had no independent security audit. It manages the server with
 > administrator privileges, so treat it accordingly. Use requires the author's permission, see "License".
 

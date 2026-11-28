@@ -269,7 +269,7 @@ function page_ai(): void
         return '<option' . ($m === $c['model'] ? ' selected' : '') . '>' . e($m) . '</option>';
     }, $c['models'])) . '</select>' : '<span class="muted" style="padding:10px 0">список появится после подключения</span>') . '</label>'
         . '<label>Или название вручную<input name="model_text" class="mono" placeholder="например, qwen3-coder" value="' . e($c['models'] && in_array($c['model'], $c['models'], true) ? '' : $c['model']) . '"></label></div>';
-    echo '<label>Прокси <span class="muted">необязательно: если поставщик недоступен с адреса вашего сервера</span><input name="proxy" class="mono" autocomplete="off" placeholder="http://user:password@203.0.113.5:3128 или socks5://…" value="' . e($c['proxy']) . '"></label>';
+    echo '<label>Прокси <span class="muted">необязательно: если поставщик недоступен с адреса вашего сервера' . ($c['has_proxy'] ? '. Логин и пароль скрыты; чтобы убрать прокси, очистите поле' : '') . '</span><input name="proxy" class="mono" autocomplete="off" placeholder="http://user:password@203.0.113.5:3128 или socks5://…" value="' . e($c['proxy']) . '"></label>';
     echo '<div class="form-foot"><span class="muted">Панель проверит ключ и сама загрузит список моделей.</span><button class="btn primary" type="submit">' . ($c['configured'] ? 'Сохранить' : 'Подключить') . '</button></div></form>';
 
     if ($c['configured']) {

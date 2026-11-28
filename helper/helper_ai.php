@@ -40,6 +40,11 @@ function ai_cfg_write(array $c): void
     chmod(AI_CFG, 0600);
 }
 
+function ai_mask_proxy(string $proxy): string
+{
+    return (string) preg_replace('~//[^@/]+@~', '//***@', $proxy);
+}
+
 function ai_detect(string $key): ?string
 {
     foreach (AI_PROVIDERS as $id => $p) {
@@ -160,6 +165,14 @@ function ai_save(): void
     if ($key !== '' && !preg_match('/^[\x21-\x7e]{8,400}$/', $key)) {
         fail('Ключ выглядит неверно: в нём не должно быть пробелов и русских букв. Скопируйте его целиком.');
     }
+    // Панель показывает сохранённый прокси со скрытыми логином и паролем. Если поле вернулось в таком виде,
+    // значит его не меняли: оставляем сохранённый адрес целиком.
+    if (strpos($proxy, '//***@') !== false) {
+        if ($proxy !== ai_mask_proxy($c['proxy'])) {
+            fail('Адрес прокси изменён, но логин и пароль скрыты звёздочками. Введите прокси целиком: http://логин:пароль@адрес:порт');
+        }
+        $proxy = $c['proxy'];
+    }
     if ($proxy !== '' && !preg_match('~^(https?|socks5h?)://([^@\s/]+@)?[A-Za-z0-9.\-]+:\d{2,5}$~', $proxy)) {
         fail("Адрес прокси выглядит неверно. Примеры:\nhttp://203.0.113.5:3128\nsocks5://user:password@proxy.example.com:1080");
     }
@@ -235,7 +248,7 @@ function ai_get(): void
         $names[$id] = $p[0];
     }
     echo json_encode(['configured' => $c['provider'] !== '' && $c['model'] !== '', 'provider' => $c['provider'], 'provider_name' => AI_PROVIDERS[$c['provider']][0] ?? '',
-        'base' => $c['base'], 'model' => $c['model'], 'models' => $c['models'], 'proxy' => preg_replace('~//[^@/]+@~', '//***@', $c['proxy']), 'has_proxy' => $c['proxy'] !== '',
+        'base' => $c['base'], 'model' => $c['model'], 'models' => $c['models'], 'proxy' => ai_mask_proxy($c['proxy']), 'has_proxy' => $c['proxy'] !== '',
         'key_tail' => $c['key'] !== '' ? substr($c['key'], -4) : '', 'exec' => (bool) $c['exec'], 'providers' => $names], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
 }
 
