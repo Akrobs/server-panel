@@ -266,6 +266,41 @@ function hub_tg_find_chat(string $token): array
     return [(string) $chat['id'], (string) ($chat['title'] ?? trim(($chat['first_name'] ?? '') . ' ' . ($chat['last_name'] ?? '')))];
 }
 
+/* ---------- Лицензии ---------- */
+
+function hub_licenses(): array
+{
+    return hub_data_read(hub_dir() . '/licenses.php') ?? [];
+}
+
+function hub_licenses_save(array $l): void
+{
+    hub_data_write(hub_dir() . '/licenses.php', $l);
+}
+
+function hub_license_new_key(): string
+{
+    $abc = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    $parts = [];
+    for ($i = 0; $i < 4; $i++) {
+        $p = '';
+        for ($j = 0; $j < 5; $j++) {
+            $p .= $abc[random_int(0, 31)];
+        }
+        $parts[] = $p;
+    }
+    return 'DWR-' . implode('-', $parts);
+}
+
+/** Состояние лицензии: active, revoked, expired. */
+function hub_license_status(array $lic): string
+{
+    if (!empty($lic['revoked'])) {
+        return 'revoked';
+    }
+    return ($lic['expires'] ?? '') !== '' && strtotime($lic['expires'] . ' 23:59:59') < time() ? 'expired' : 'active';
+}
+
 /** Уведомление о новом обращении. Ошибка запоминается и показывается в кабинете. */
 function hub_notify(string $text): void
 {

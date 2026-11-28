@@ -353,6 +353,23 @@ function ai_api(string $do): void
 
 function page_ai(): void
 {
+    if (!feature_allowed('ai')) { // без ключа раздел объясняет, как его открыть; остальная панель работает как обычно
+        if (isset($_GET['do'])) {
+            http_response_code(403);
+            ai_json(['error' => 'ИИ-помощник входит в лицензию. Введите ключ в «Настройках».']);
+            return;
+        }
+        $res = license_post(form_post());
+        if ($res && $res[0] === 0 && feature_allowed('ai')) {
+            header('Location: ?p=ai');
+            exit;
+        }
+        layout('ИИ-помощник', 'ai', ($res ? '<p class="' . ($res[0] === 0 ? 'ok-msg' : 'alert') . '">' . e($res[1]) . '</p>' : '')
+            . '<section class="panel ai-hero"><div class="ai-orb" aria-hidden="true"><span></span></div><div><h2>Помощник, который видит сервер изнутри</h2>'
+            . '<p>Спрашивайте и поручайте обычными словами. Помощник сам смотрит журналы, службы и настройки, находит причину и предлагает исправление.</p>'
+            . '<p><b>ИИ-помощник входит в лицензию.</b> Всё остальное в панели работает без ключа.</p></div></section>' . license_block('?p=ai'));
+        return;
+    }
     if (isset($_GET['do'])) {
         ai_api((string) $_GET['do']);
         return;

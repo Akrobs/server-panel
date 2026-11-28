@@ -26,6 +26,29 @@ if ($action === 'ping') {
     out(['ok' => true, 'hub' => HUB_VERSION]);
 }
 
+if ($action === 'license') { // панель с введённым ключом раз в сутки спрашивает, действует ли он
+    if (!hub_rate_ok('lic:' . hub_client_addr(), 120)) {
+        out(['ok' => false, 'error' => 'Слишком много запросов'], 429);
+    }
+    $key = strtoupper(trim((string) ($in['key'] ?? '')));
+    $all = hub_licenses();
+    if (!preg_match('/^DWR(-[A-Z2-9]{5}){4}$/', $key) || !isset($all[$key])) {
+        out(['ok' => true, 'status' => 'unknown']);
+    }
+    $install = substr((string) preg_replace('/[^a-f0-9]/', '', (string) ($in['install'] ?? '')), 0, 16);
+    if ($install !== '') { // запоминаем, на скольких серверах стоит ключ; хранится не больше 50 записей
+        $all[$key]['seen'][$install] = ['time' => time(), 'version' => hub_clean_text($in['version'] ?? '', 20)];
+        if (count($all[$key]['seen']) > 50) {
+            uasort($all[$key]['seen'], function ($a, $b) {
+                return $b['time'] <=> $a['time'];
+            });
+            $all[$key]['seen'] = array_slice($all[$key]['seen'], 0, 50, true);
+        }
+        hub_licenses_save($all);
+    }
+    out(['ok' => true, 'status' => hub_license_status($all[$key]), 'owner' => (string) $all[$key]['owner'], 'expires' => (string) $all[$key]['expires']]);
+}
+
 if ($action === 'submit') {
     if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
         out(['ok' => false, 'error' => 'Нужен POST'], 405);

@@ -105,6 +105,7 @@ rm -rf "$APP/public" "$APP/lib"
 cp -r "$SRC/app/public" "$SRC/app/lib" "$APP/"
 cp "$SRC/VERSION" "$APP/VERSION"
 [ -f "$SRC/HUB" ] && cp "$SRC/HUB" "$APP/HUB"
+[ -f "$SRC/POLICY" ] && cp "$SRC/POLICY" "$APP/POLICY"
 chown -R root:root "$APP"; chmod -R a+rX,go-w "$APP"
 rm -f "$DATA"/cache-*.json
 

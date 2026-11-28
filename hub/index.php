@@ -47,7 +47,7 @@ function hub_page(string $title, string $body, bool $nav = true): void
 <body>
 <header class="top">
   <a class="brand" href="index.php"><svg class="mark" viewBox="4 4 24 24" aria-hidden="true"><rect x="4" y="4" width="24" height="24" rx="5.5" fill="#141414"/><path fill="#fff" d="M8.500 8.500H14.800V12.500H12.500V19.700H19.700V12.500H17.500V8.500H23.500V23.500H8.500Z"/></svg> Dewiar Hub</a>
-  <?php if ($nav): ?><nav><a href="index.php">Обращения</a><a href="index.php?v=settings">Настройки</a>
+  <?php if ($nav): ?><nav><a href="index.php">Обращения</a><a href="index.php?v=licenses">Лицензии</a><a href="index.php?v=settings">Настройки</a>
   <?php if (HUB_SITE_AUTH): ?><a class="btn" href="/dashboard">← На сайт</a><?php else: ?>
   <form method="post" action="index.php?v=logout"><input type="hidden" name="csrf" value="<?= HUB_CSRF ?>"><button class="btn" type="submit">Выйти</button></form><?php endif; ?></nav><?php endif; ?>
 </header>
@@ -134,6 +134,63 @@ if (isset($_GET['dl'])) {
     header('Content-Disposition: attachment; filename="' . $name . '"');
     echo json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT | JSON_INVALID_UTF8_SUBSTITUTE);
     exit;
+}
+
+/* ---------- Лицензии: выдать, отозвать, вернуть ---------- */
+
+if ($view === 'licenses') {
+    $all = hub_licenses();
+    $msg = '';
+    if ($csrfOk) {
+        $op = (string) ($_POST['op'] ?? '');
+        $key = (string) ($_POST['key'] ?? '');
+        if ($op === 'create') {
+            $owner = hub_clean_text($_POST['owner'] ?? '', 120);
+            $exp = trim((string) ($_POST['expires'] ?? ''));
+            if ($owner === '') {
+                $msg = '<p class="alert">Укажите, кому выдаётся лицензия.</p>';
+            } elseif ($exp !== '' && !preg_match('/^\d{4}-\d{2}-\d{2}$/', $exp)) {
+                $msg = '<p class="alert">Срок действия укажите датой или оставьте пустым.</p>';
+            } else {
+                $key = hub_license_new_key();
+                $all = [$key => ['owner' => $owner, 'note' => hub_clean_text($_POST['note'] ?? '', 300), 'expires' => $exp, 'revoked' => false, 'created' => time(), 'seen' => []]] + $all;
+                $msg = '<p class="ok">Лицензия выдана. Ключ: <b class="mono">' . $key . '</b> — передайте его владельцу, он вводит ключ в панели: «Настройки» → «Лицензия».</p>';
+            }
+        } elseif (isset($all[$key]) && in_array($op, ['revoke', 'restore', 'delete'], true)) {
+            if ($op === 'delete') {
+                unset($all[$key]);
+            } else {
+                $all[$key]['revoked'] = $op === 'revoke';
+            }
+            $msg = '<p class="ok">' . ['revoke' => 'Лицензия отозвана. Панель узнает об этом в течение суток.', 'restore' => 'Лицензия снова действует.', 'delete' => 'Лицензия удалена.'][$op] . '</p>';
+        }
+        hub_licenses_save($all);
+    }
+    $names = ['active' => ['ok', 'Действует'], 'revoked' => ['bad', 'Отозвана'], 'expired' => ['warn', 'Истекла']];
+    $b = $msg . '<form class="panel form" method="post" action="index.php?v=licenses" autocomplete="off">' . $csrf . '<input type="hidden" name="op" value="create"><h2>Выдать лицензию</h2><div class="row">'
+        . '<label style="flex:2;min-width:220px">Кому<input name="owner" required placeholder="ООО «Ромашка», Иван Петров"></label>'
+        . '<label style="flex:1;min-width:160px">Действует до <span class="muted">пусто — бессрочно</span><input type="date" name="expires"></label></div>'
+        . '<label>Заметка для себя<input name="note" placeholder="хостинг на 40 сайтов, оплачено до…"></label><div><button class="btn primary" type="submit">Выдать ключ</button></div></form>';
+    if (!$all) {
+        $b .= '<section class="panel"><p class="muted">Лицензий пока нет.</p></section>';
+    } else {
+        $b .= '<section class="panel lic">';
+        foreach ($all as $key => $lic) {
+            $st = $names[hub_license_status($lic)];
+            $seen = (array) ($lic['seen'] ?? []);
+            $last = $seen ? max(array_column($seen, 'time')) : 0;
+            $btn = function (string $op, string $label, string $cls = '') use ($csrf, $key): string {
+                return '<form method="post" action="index.php?v=licenses">' . $csrf . '<input type="hidden" name="key" value="' . hub_h($key) . '"><button class="btn ' . $cls . '" type="submit" name="op" value="' . $op . '">' . $label . '</button></form>';
+            };
+            $b .= '<div class="lic-row"><div><b>' . hub_h($lic['owner']) . '</b> <span class="badge ' . $st[0] . '">' . $st[1] . '</span><div class="mono">' . hub_h($key) . '</div><div class="muted">'
+                . 'выдана ' . date('d.m.Y', (int) $lic['created']) . ' · ' . ($lic['expires'] !== '' ? 'до ' . date('d.m.Y', (int) strtotime($lic['expires'])) : 'бессрочно')
+                . ' · серверов: ' . count($seen) . ($last ? ' · последняя проверка ' . date('d.m.Y H:i', $last) : ' · панель ещё не обращалась')
+                . ($lic['note'] !== '' ? '<br>' . hub_h($lic['note']) : '') . '</div></div><div class="row">'
+                . (empty($lic['revoked']) ? $btn('revoke', 'Отозвать') : $btn('restore', 'Вернуть')) . $btn('delete', 'Удалить', 'danger') . '</div></div>';
+        }
+        $b .= '</section>';
+    }
+    hub_page('Лицензии', $b . '<p class="muted">Ключ не блокирует панель: без ключа или после отзыва сайты и управление ими продолжают работать. Ключ открывает то, что вы отнесли к лицензии, и подтверждает право на коммерческое использование.</p>');
 }
 
 /* ---------- Настройки ---------- */

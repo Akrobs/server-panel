@@ -58,3 +58,8 @@ pre { box-shadow: var(--down); border-radius: 14px; padding: 14px; overflow: aut
 @media (max-width: 700px) { .item { grid-template-columns: 1fr; gap: 6px; } .msg { max-width: 100%; } .btn.danger { margin-left: 0; } }
 .steps { margin: 0; padding-left: 20px; display: grid; gap: 6px; font-size: .92rem; }
 .alert, .ok { margin: 0 0 12px; }
+.lic { padding: 8px 20px; }
+.lic-row { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; padding: 14px 0; border-top: 1px solid #d8dee7; }
+.lic-row:first-child { border-top: 0; }
+.lic-row form { margin: 0; }
+.lic-row .btn.danger { margin-left: 0; }

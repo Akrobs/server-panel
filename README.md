@@ -2,8 +2,9 @@
 
 **Русский** · [English](#english)
 
-Панель управления веб-сервером и альтернатива FASTPANEL. Ставится одной командой на тот же сервер
-и сразу показывает уже настроенные сайты, домены и сертификаты. Ничего переносить не нужно.
+Панель управления веб-сервером и альтернатива FASTPANEL, со встроенным ИИ-помощником. Ставится одной
+командой на тот же сервер и сразу показывает уже настроенные сайты, домены и сертификаты.
+Ничего переносить не нужно.
 
 ```
 curl -fsSL https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/get.sh | bash
@@ -13,16 +14,16 @@ curl -fsSL https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/ge
 
 ![Главная страница](docs/home.png)
 
-> **Версия 0.14.0, ранняя.** Панель работает на реальном сервере автора, но ещё не прошла широкую
+> **Версия 0.15.0, ранняя.** Панель работает на реальном сервере автора, но ещё не прошла широкую
 > проверку и независимый аудит безопасности. Она управляет сервером с правами администратора,
-> учитывайте это. Использование требует разрешения автора, см. раздел «Лицензия».
+> учитывайте это. Для своих сайтов панель бесплатна, условия в разделе [«Лицензия»](#лицензия).
 
 ## Зачем она нужна
 
 Серверы лицензий FASTPANEL перестали отвечать, и панель больше не пускает владельцев серверов.
 Сайты продолжают работать, но продлить сертификат, добавить сайт или поправить настройки без
-панели неудобно. Dewiar Server Panel закрывает эти задачи и не зависит ни от какого внешнего
-сервера лицензий: если наш сайт исчезнет, ваша панель продолжит работать.
+панели неудобно. Dewiar Server Panel закрывает эти задачи. Управление сайтами в ней не зависит
+ни от какого внешнего сервера: если наш сайт исчезнет, ваша панель продолжит работать.
 
 ## Установка за минуту
 
@@ -43,6 +44,32 @@ curl -fsSL https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/ge
 Логин, пароль и настройки сохраняются.
 
 Подробная инструкция: [Ustanovka.pdf](Ustanovka.pdf).
+
+## ИИ-помощник
+
+Спрашивайте и поручайте обычными словами: «почему сайт отдаёт 502», «что занимает место»,
+«найди слабые места в защите». Помощник видит сервер изнутри: сам смотрит журналы, службы
+и настройки, находит причину и предлагает исправление.
+
+![ИИ-помощник выполняет команды и ждёт подтверждения](docs/ai.png)
+
+- **Чтение — сам, изменения — с вашего согласия.** Команды, которые только читают состояние сервера,
+  выполняются сразу. Всё, что меняет сервер, обращается в интернет или читает файлы с паролями,
+  ждёт кнопки «Выполнить». Команда видна целиком до запуска, опасные отмечены красным.
+- **Любой поставщик ИИ.** Вставьте ключ: Anthropic, OpenAI, Google, DeepSeek, Groq, xAI и OpenRouter
+  определяются по виду ключа, список моделей загружается сам. Mistral выбирается в списке.
+- **Своя модель в локальной сети.** Любой сервер с интерфейсом OpenAI: vLLM, Ollama, LM Studio.
+  Данные при этом не покидают вашу сеть.
+- **Прокси** HTTP или SOCKS5, если поставщик недоступен с адреса сервера.
+- **Файлы и снимки экрана.** К сообщению прикрепляются изображения, PDF, Word и текстовые файлы;
+  снимок экрана вставляется из буфера обмена.
+- **Секреты остаются на сервере.** Ключ API хранится в файле, доступном только root. Пароли, токены
+  и ключи в выводе команд скрываются до отправки поставщику. Каждая команда пишется в журнал.
+- **Доступ к серверу включается отдельно**, паролем администратора панели или командой в терминале.
+
+![Подключение поставщика ИИ](docs/ai-setup.png)
+
+ИИ-помощник входит в лицензию, см. ниже.
 
 ## Возможности
 
@@ -71,15 +98,72 @@ curl -fsSL https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/ge
 | **Обновление** | Кнопка в панели или одна команда в терминале |
 | **Ошибки и идеи** | Кнопки с жучком и лампочкой на каждой странице: сообщение разработчику с диагностикой, которую вы видите до отправки, ответ приходит прямо в панель |
 
-![Аналитика сайта](docs/analytics.png)
+Полный справочник встроен в панель: «Настройки» → «Справка» → «Все возможности».
 
-![Оповещения в Telegram](docs/alerts.png)
+## Лицензия
 
-![ИИ-помощник](docs/ai.png)
+Код открыт, но это **не свободная лицензия**. Полный текст: [LICENSE](LICENSE).
+
+| | |
+|---|---|
+| **Бесплатно, без запроса** | Ставить панель на свои серверы и управлять своими сайтами, в том числе сайтами своей фирмы. Читать код и проверять его безопасность |
+| **Только с лицензией автора** | Оказывать на базе панели услуги другим (хостинг, администрирование), продавать её и встраивать в свои продукты. Изменять код и делать на его основе свои программы. Копировать и распространять панель |
+
+- Лицензия выдаётся ключом через https://dewiar.pro. Ключ вводится в панели: «Настройки» → «Лицензия».
+- **Ключ ничего не блокирует.** Без ключа, после его отзыва или если dewiar.pro недоступен, сайты
+  и управление ими работают как обычно.
+- Ключ открывает функции, которые автор оставил для владельцев лицензии. Сейчас это ИИ-помощник.
+  Обновления получают все.
+- Запросы на лицензию и сообщения об уязвимостях: через контакты на https://dewiar.pro.
+  Об уязвимостях, пожалуйста, сообщайте лично, до публикации.
+
+![Лицензия в настройках панели](docs/settings.png)
+
+## Как это выглядит
+
+**Сайты и сертификаты.** Карточка на каждый сайт, включая созданные в FASTPANEL.
+
+![Сайты и SSL](docs/sites.png)
+
+**Аналитика.** Посещаемость по журналам nginx, без счётчиков на сайте.
+
+![Аналитика посещений](docs/analytics.png)
+
+**Доступность.** Каждый сайт проверяется раз в 5 минут.
+
+![Доступность сайтов](docs/checks.png)
+
+**Git.** Выкладка сайта из репозитория кнопкой или автоматически.
+
+![Развёртывание из Git](docs/git.png)
+
+**Резервные копии.** По расписанию, с выгрузкой в облако.
+
+![Резервные копии](docs/backups.png)
+
+**Почта.** Очередь простыми словами.
+
+![Почта](docs/mail.png)
+
+**Безопасность.** Оценка защиты и список действий.
 
 ![Проверка защиты сервера](docs/security.png)
 
+**Проверка файлов.** Поиск вредоносного кода с карантином.
+
+![Проверка файлов](docs/scan.png)
+
+**Оповещения в Telegram.** Подключаются одной кнопкой.
+
+![Оповещения в Telegram](docs/alerts.png)
+
+**Ошибки и идеи.** Сообщение разработчику с диагностикой, ответ приходит в панель.
+
 ![Сообщение об ошибке с диагностикой](docs/feedback.png)
+
+**Справка.** Полный справочник по возможностям внутри панели.
+
+![Встроенная справка](docs/help.png)
 
 ## Чего пока нет
 
@@ -95,9 +179,11 @@ Google Диск, веб-почта, файловый менеджер.
 - Перед заменой сертификата или файла настроек прежняя версия сохраняется, при ошибке возвращается.
 - Панель ничего не отправляет наружу сама. Исключения: проверка новой версии на GitHub, Let's Encrypt
   и Telegram, если вы включили оповещения.
-- ИИ-помощник выключен, пока вы не вставите ключ. После подключения выбранному поставщику уходят ваши вопросы
-  и вывод выполненных команд; пароли, токены и ключи из вывода вырезаются. Доступ помощника к серверу
-  включается отдельно, паролем администратора. Со своей моделью в локальной сети данные сеть не покидают.
+- Панель с введённым ключом лицензии раз в сутки спрашивает у dewiar.pro, действует ли он, и передаёт
+  версию панели и случайный номер установки. Панель без ключа к dewiar.pro не обращается.
+- ИИ-помощник выключен, пока вы не вставите ключ поставщика. После подключения выбранному поставщику
+  уходят ваши вопросы, прикреплённые файлы и вывод выполненных команд; пароли, токены и ключи из вывода
+  вырезаются. Со своей моделью в локальной сети данные сеть не покидают.
 - Сообщение об ошибке или идея уходят разработчику, только когда вы сами нажали «Отправить».
   Перед этим панель показывает весь пакет. Пароли, токены, ключи и почтовые адреса из него вырезаны,
   имена сайтов можно скрыть. Файлы сайтов, базы данных и письма не отправляются никогда.
@@ -119,15 +205,6 @@ Linux с systemd, работающий nginx, PHP 7.4 или новее, дос�
 | `dewiar-panel setup` | Заново задаёт адрес, порт, логин и пароль |
 | `dewiar-panel status` | Показывает состояние службы панели |
 
-## Лицензия
-
-Код открыт **только для просмотра**. Его можно читать, изучать и проверять на безопасность.
-Установка, использование, копирование и изменение требуют письменного разрешения
-правообладателя. Полный текст: [LICENSE](LICENSE).
-
-Запросы на использование и сообщения об уязвимостях: через контакты на https://dewiar.pro.
-Об уязвимостях, пожалуйста, сообщайте лично, до публикации.
-
 ## Автор
 
 Исаев Михаил Петрович, Dewiar. Код написан при участии ИИ-ассистента Claude (Anthropic).
@@ -141,9 +218,11 @@ Dewiar Server Panel — самостоятельная разработка. О�
 
 # Dewiar Server Panel (English)
 
-A web server control panel and an alternative to FASTPANEL. One command installs it on the same
-server, and it immediately shows the sites, domains and certificates that are already configured.
-Nothing has to be migrated.
+[Русский](#dewiar-server-panel) · **English**
+
+A web server control panel and a FASTPANEL alternative with a built-in AI assistant. One command
+installs it on the same server, and it immediately shows the sites, domains and certificates that
+are already configured. Nothing has to be migrated. The interface is in Russian.
 
 ```
 curl -fsSL https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/get.sh | bash
@@ -151,16 +230,16 @@ curl -fsSL https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/ge
 
 A minute later the installer prints the address, login and password. Everything else happens in the browser.
 
-> **Version 0.14.0, early.** The panel runs on the author's production server, but it has not yet
-> been widely tested and has had no independent security audit. It manages the server with
-> administrator privileges, so treat it accordingly. Use requires the author's permission, see "License".
+> **Version 0.15.0, early.** The panel runs on the author's production server, but it has not yet
+> been widely tested or independently audited. It manages the server with administrator
+> privileges, so keep that in mind. It is free for your own sites; see [License](#license).
 
 ## Why it exists
 
-The FASTPANEL license servers stopped responding, and the panel no longer lets server owners in.
-The sites keep running, but renewing a certificate, adding a site or changing settings without
-a panel is inconvenient. Dewiar Server Panel covers these tasks and does not depend on any
-external license server: if our website disappears, your panel keeps working.
+The FASTPANEL license servers stopped responding and the panel no longer lets server owners in.
+The sites keep running, but renewing a certificate, adding a site or changing settings without a
+panel is awkward. Dewiar Server Panel covers these tasks. Site management in it does not depend
+on any external server: if our website disappears, your panel keeps working.
 
 ## Install in a minute
 
@@ -171,16 +250,36 @@ external license server: if our website disappears, your panel keeps working.
    curl -fsSL https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/get.sh | bash
    ```
 
-3. Open the address printed by the installer and sign in with the login and password it shows.
+3. Open the address the installer prints and sign in with the login and password it shows.
 
-The installer asks no questions: it picks the address and a free port and generates a random password.
-Existing sites, databases and settings are not changed. The panel can live next to FASTPANEL;
-they do not interfere with each other.
+The installer asks no questions: it picks the address and a free port and generates a random
+password. Existing sites, databases and settings are not changed. The panel can live next to
+FASTPANEL; they do not interfere.
 
-**Updating:** the "Update panel" button in Settings; no terminal needed.
-Login, password and settings are kept.
+**Updates:** the "Update panel" button under Settings, no terminal needed.
 
-Step-by-step guide (in Russian): [Ustanovka.pdf](Ustanovka.pdf). The interface is currently in Russian.
+## AI assistant
+
+Ask and delegate in plain language: "why does the site return 502", "what is eating disk space",
+"find weak spots in the server's protection". The assistant sees the server from the inside: it
+reads logs, services and configs on its own, finds the cause and proposes a fix.
+
+![The AI assistant runs commands and waits for approval](docs/ai.png)
+
+- **Reads on its own, changes with your approval.** Read-only commands run immediately. Anything
+  that changes the server, reaches the internet or reads files with secrets waits for the "Run"
+  button. You see the whole command first; dangerous ones are marked in red.
+- **Any AI provider.** Paste a key: Anthropic, OpenAI, Google, DeepSeek, Groq, xAI and OpenRouter
+  are detected from the key, and the model list loads by itself. Mistral is picked from the list.
+- **Your own model on the local network.** Any OpenAI-compatible server: vLLM, Ollama, LM Studio.
+  Nothing leaves your network.
+- **Proxy** over HTTP or SOCKS5 if the provider is unreachable from the server's address.
+- **Files and screenshots.** Attach images, PDF, Word and text files; paste a screenshot from the clipboard.
+- **Secrets stay on the server.** The API key sits in a root-only file. Passwords, tokens and keys
+  in command output are masked before anything is sent. Every command is logged.
+- **Server access is enabled separately**, with the panel administrator's password or a terminal command.
+
+The AI assistant is part of the license, see below.
 
 ## Features
 
@@ -209,6 +308,32 @@ Step-by-step guide (in Russian): [Ustanovka.pdf](Ustanovka.pdf). The interface i
 | **Updates** | A button in the panel or one command in the terminal |
 | **Bugs and ideas** | Bug and lightbulb buttons on every page: a message to the developer with diagnostics you review before sending; the reply arrives inside the panel |
 
+## License
+
+The source is available, but this is **not an open-source license**. Full text: [LICENSE](LICENSE).
+
+| | |
+|---|---|
+| **Free, no need to ask** | Install the panel on your own servers and manage your own sites, including your company's. Read the code and review its security |
+| **Only with a license from the author** | Provide services to others on top of the panel (hosting, administration), sell it or bundle it. Modify the code or build your own software on it. Copy or redistribute the panel |
+
+- A license is issued as a key through https://dewiar.pro and entered in the panel under Settings → License.
+- **The key never locks anything.** Without a key, after it is revoked, or if dewiar.pro is down,
+  sites and their management keep working.
+- The key unlocks features the author reserves for licensees. Today that is the AI assistant.
+  Updates are available to everyone.
+- License requests and vulnerability reports: through the contacts at https://dewiar.pro.
+  Please report vulnerabilities privately, before publishing.
+
+## Screenshots
+
+![Sites and SSL](docs/sites.png)
+![Traffic analytics](docs/analytics.png)
+![Security check](docs/security.png)
+![Telegram alerts](docs/alerts.png)
+
+More screenshots are in the Russian section above.
+
 ## Not there yet
 
 Creating and deleting mailboxes, editing DNS zones on the server, uploading backups to
@@ -223,10 +348,11 @@ These services keep running on the server as before. The missing parts are on th
 - Before a certificate or a config file is replaced, the previous version is saved and restored on error.
 - The panel sends nothing outside on its own, except the version check on GitHub, Let's Encrypt,
   and Telegram if you enable alerts.
-- The AI assistant is off until you add a key. Once connected, your questions and the output of executed
-  commands go to the provider you chose; passwords, tokens and keys are stripped from the output. Server
-  access for the assistant is enabled separately with the administrator password. With your own model on
-  the local network nothing leaves it.
+- A panel with a license key asks dewiar.pro once a day whether the key is valid and sends the panel
+  version and a random installation number. A panel without a key never contacts dewiar.pro.
+- The AI assistant is off until you add a provider key. Once connected, your questions, attached
+  files and the output of executed commands go to the provider you chose; passwords, tokens and keys
+  are stripped from the output. With your own model on the local network nothing leaves it.
 - A bug report or an idea goes to the developer only when you press "Send". The panel shows the
   whole package first. Passwords, tokens, keys and e-mail addresses are stripped, site names can be
   hidden. Site files, databases and mail are never sent.
@@ -234,8 +360,8 @@ These services keep running on the server as before. The missing parts are on th
 ## Requirements
 
 Linux with systemd, a running nginx, PHP 7.4 or newer, root access over SSH, curl and tar.
-Right after installation the panel serves plain HTTP and is meant for a local network. For access from the
-internet, connect your own domain with HTTPS in Settings and turn on two-factor sign-in.
+Right after installation the panel runs over HTTP and is meant for the local network. For access
+from the internet, attach your own domain with HTTPS under Settings and enable two-factor login.
 
 ## Terminal commands
 
@@ -248,18 +374,9 @@ internet, connect your own domain with HTTPS in Settings and turn on two-factor 
 | `dewiar-panel setup` | Sets address, port, login and password again |
 | `dewiar-panel status` | Shows the panel service status |
 
-## License
-
-The code is **source-available for viewing only**. You may read it, study it and review its
-security. Installing, using, copying or modifying it requires written permission from the
-copyright holder. Full text: [LICENSE](LICENSE).
-
-Usage requests and vulnerability reports: through the contacts at https://dewiar.pro.
-Please report vulnerabilities privately before publishing them.
-
 ## Author
 
-Mikhail Petrovich Isaev, Dewiar. The code was written with the help of the Claude AI assistant (Anthropic).
+Mikhail Petrovich Isaev, Dewiar. Written with the help of the AI assistant Claude (Anthropic).
 
-Dewiar Server Panel is an independent project. It contains no FASTPANEL code and is not
-affiliated with its developers. FASTPANEL is a trademark of its owner.
+Dewiar Server Panel is an independent project. It contains no FASTPANEL code and is not affiliated
+with its developers. FASTPANEL is a trademark of its owner.

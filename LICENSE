@@ -1,50 +1,66 @@
-Dewiar Server Panel Source-Available License, version 1.0
+Dewiar Server Panel License, version 1.1
 
 Copyright (c) 2026 Mikhail Petrovich Isaev (Исаев Михаил Петрович), Dewiar (dewiar.pro).
 All rights reserved.
 
-This software and its documentation (the "Software") are made available for
-viewing only. The Software is NOT open source.
+This software and its documentation (the "Software") are source-available.
+The Software is NOT open source. You get only the rights listed below.
 
 1. What you may do without asking
-   You may read the source code and documentation in order to evaluate the
-   Software, to study how it works, and to review its security.
+   a) Read the source code and documentation to evaluate the Software, to
+      study how it works, and to review its security.
+   b) Install and run unmodified copies of the Software, obtained from the
+      official repository, on servers you own or rent, to manage your own
+      websites and services, including those of your own company or
+      organization ("Own Use").
 
-2. What requires prior written permission from the copyright holder
-   a) installing, running or otherwise using the Software, on any server,
-      for any purpose, commercial or not;
-   b) copying or redistributing the Software or any part of it, except for
-      the copies that a code hosting service makes technically necessary to
-      display the repository;
-   c) modifying the Software, or creating works based on it or on any part
-      of it;
-   d) offering the Software, or a service built on it, to third parties;
-   e) removing or changing copyright, license or authorship notices.
+2. What requires a license from the copyright holder
+   a) Commercial offering: using the Software to provide hosting, server
+      administration or any other paid or free service to third parties;
+      selling, renting or sublicensing the Software; bundling it with a
+      product or service; offering it as a hosted service.
+   b) Modifying the Software, or creating works based on it or on any part
+      of it, for any purpose. Changing configuration through the Software's
+      own settings is not a modification.
+   c) Copying or redistributing the Software or any part of it, modified or
+      not, except for the copies that Own Use and a code hosting service
+      make technically necessary.
+   d) Removing, changing or bypassing license checks, or copyright, license
+      or authorship notices.
 
-   Permission is granted individually, in writing, by the copyright holder.
-   Requests: through the contact details published at https://dewiar.pro
+   A license is granted individually by the copyright holder as a license
+   key. Requests: through the contact details published at
+   https://dewiar.pro
 
-3. Contributions
+3. License keys
+   A license key confirms the rights granted to its holder and may enable
+   features that the copyright holder reserves for licensees. The copyright
+   holder may revoke a key if the terms it was granted on are breached, or
+   let it expire on its end date. A missing, revoked or expired key never
+   stops the Software from managing the websites already running on the
+   server.
+
+4. Contributions
    If you send a change, a patch or a suggestion containing code, you grant
    the copyright holder a perpetual, worldwide, royalty-free, irrevocable
    right to use, modify and distribute it as part of the Software under any
    terms.
 
-4. Security reports
+5. Security reports
    Reporting a vulnerability to the copyright holder is welcome and is not a
    breach of this license. Please report privately before any publication.
 
-5. Termination
-   Any use beyond section 1 without permission ends your rights under this
-   license automatically.
+6. Termination
+   Any use beyond sections 1 and 2 without a license ends your rights under
+   this license automatically.
 
-6. No warranty
+7. No warranty
    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. THE SOFTWARE MANAGES
    SERVERS WITH ADMINISTRATOR PRIVILEGES; ANY USE IS AT YOUR OWN RISK.
 
-7. Limitation of liability
+8. Limitation of liability
    IN NO EVENT SHALL THE COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR
    OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE,
    ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR ITS USE.
@@ -53,9 +69,18 @@ viewing only. The Software is NOT open source.
 
 Кратко по-русски (справочно, юридическую силу имеет английский текст выше)
 
-Код открыт только для просмотра. Без письменного разрешения правообладателя
-нельзя устанавливать и использовать панель, копировать и распространять её,
-изменять код и создавать на его основе свои продукты. Читать код, изучать
-его и проверять безопасность можно свободно. Разрешение на использование
-выдаётся индивидуально: обращайтесь через контакты на сайте dewiar.pro.
+Без запроса можно: читать код и проверять его безопасность; ставить
+неизменённую панель из официального репозитория на свои серверы и управлять
+своими сайтами, в том числе сайтами своей фирмы.
+
+Только с лицензией автора: оказывать на базе панели услуги другим (хостинг,
+администрирование), продавать и сдавать её, встраивать в свои продукты;
+изменять код и делать на его основе свои программы; копировать и
+распространять панель; убирать проверку лицензии и сведения об авторе.
+
+Лицензия выдаётся ключом через dewiar.pro. Ключ может открывать функции,
+которые автор оставил для владельцев лицензии, и может быть отозван при
+нарушении условий. Отсутствие, отзыв или истечение ключа не останавливают
+управление сайтами, которые уже работают на сервере.
+
 Программа предоставляется «как есть», без каких-либо гарантий.
