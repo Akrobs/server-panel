@@ -263,21 +263,31 @@ function ai_exec_mode(): void
         echo "Выполнение команд выключено. Помощник может только советовать.\n";
         exit(0);
     }
-    $login = (string) ($in['login'] ?? '');
-    $pass = (string) ($in['password'] ?? '');
-    $panel = is_file(PANEL_CFG) ? (array) (include PANEL_CFG) : [];
-    $hash = '';
-    if ($login !== '' && $login === (string) ($panel['login'] ?? '')) {
-        $hash = (string) ($panel['pass_hash'] ?? '');
-    } else {
-        $u = json_decode((string) @file_get_contents(AI_USERS), true);
-        if (is_array($u) && isset($u[$login]) && ($u[$login]['role'] ?? '') === 'admin') {
-            $hash = (string) ($u[$login]['hash'] ?? '');
+    // Из терминала сервера (dewiar-panel ai-access on) пароль не нужен: там и так работает root.
+    // Панель вызывает помощника через sudo от пользователя dewiar-panel, и этот путь для неё закрыт.
+    $fromTerminal = ($GLOBALS['argv'][2] ?? '') === 'terminal' && function_exists('posix_getuid') && posix_getuid() === 0 && (string) getenv('SUDO_USER') !== 'dewiar-panel';
+    if (!$fromTerminal) {
+        $login = (string) ($in['login'] ?? '');
+        $pass = (string) ($in['password'] ?? '');
+        $panel = is_file(PANEL_CFG) ? (array) (include PANEL_CFG) : [];
+        $hash = '';
+        if ($login !== '' && $login === (string) ($panel['login'] ?? '')) {
+            $hash = (string) ($panel['pass_hash'] ?? '');
+        } else {
+            $u = json_decode((string) @file_get_contents(AI_USERS), true);
+            if (is_array($u) && isset($u[$login]) && ($u[$login]['role'] ?? '') === 'admin') {
+                $hash = (string) ($u[$login]['hash'] ?? '');
+            }
         }
-    }
-    if ($hash === '' || !password_verify($pass, $hash)) {
-        sleep(2);
-        fail('Пароль не подошёл. Введите пароль, с которым вы входите в панель.');
+        if ($hash === '') {
+            fail("Пользователь «{$login}» не найден среди администраторов панели. Выйдите из панели и войдите заново.");
+        }
+        if ($pass === '' || !password_verify($pass, $hash)) {
+            sleep(2);
+            fail("Пароль пользователя «{$login}» не подошёл (получено символов: " . mb_strlen($pass) . ").\n"
+                . "Нужен тот же пароль, с которым вы входите в панель. Если браузер подставляет его сам, проверьте: выйдите из панели и войдите, набрав пароль вручную.\n"
+                . "Другой способ, без пароля: в терминале сервера выполните  sudo dewiar-panel ai-access on");
+        }
     }
     $c['exec'] = true;
     ai_cfg_write($c);

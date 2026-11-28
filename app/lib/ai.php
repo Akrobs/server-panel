@@ -287,8 +287,8 @@ function page_ai(): void
             echo '<form method="post" action="?p=ai&amp;t=setup">' . csrf_field() . '<input type="hidden" name="op" value="exec_off"><button class="btn" type="submit">Выключить доступ к серверу</button></form>';
         } else {
             echo '<form class="ai-exec-form" method="post" action="?p=ai&amp;t=setup" autocomplete="off">' . csrf_field() . '<input type="hidden" name="op" value="exec_on">'
-                . '<label>Ваш пароль от панели <input type="password" name="password" required autocomplete="current-password" style="width:240px"></label><button class="btn primary" type="submit">Включить доступ к серверу</button></form>'
-                . '<p class="muted">Пароль нужен, чтобы включить это мог только администратор лично.</p>';
+                . '<label>Пароль пользователя ' . e((string) $_SESSION['user']) . ' <input type="password" name="password" required autocomplete="off" style="width:240px"></label><button class="btn primary" type="submit">Включить доступ к серверу</button></form>'
+                . '<p class="muted">Пароль нужен, чтобы включить это мог только администратор лично. Тот же самый, с которым вы входите в панель. Без пароля доступ включается из терминала сервера: <span class="mono">sudo dewiar-panel ai-access on</span></p>';
         }
         echo '</section>';
         echo '<section class="panel"><h2>Что уходит поставщику ИИ</h2><ul class="ai-rules"><li>Ваши вопросы и вывод выполненных команд: строки журналов, имена сайтов, настройки.</li>'

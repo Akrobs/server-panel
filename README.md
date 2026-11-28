@@ -13,7 +13,7 @@ curl -fsSL https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/ge
 
 ![Главная страница](docs/home.png)
 
-> **Версия 0.13.1, ранняя.** Панель работает на реальном сервере автора, но ещё не прошла широкую
+> **Версия 0.13.2, ранняя.** Панель работает на реальном сервере автора, но ещё не прошла широкую
 > проверку и независимый аудит безопасности. Она управляет сервером с правами администратора,
 > учитывайте это. Использование требует разрешения автора, см. раздел «Лицензия».
 
@@ -115,6 +115,7 @@ Linux с systemd, работающий nginx, PHP 7.4 или новее, дос�
 | `dewiar-panel update` | Обновляет панель до последней версии |
 | `dewiar-panel address` | Показывает адрес панели |
 | `dewiar-panel password` | Задаёт новый пароль администратора |
+| `dewiar-panel ai-access on` | Разрешает ИИ-помощнику выполнять команды (`off` запрещает) |
 | `dewiar-panel setup` | Заново задаёт адрес, порт, логин и пароль |
 | `dewiar-panel status` | Показывает состояние службы панели |
 
@@ -150,7 +151,7 @@ curl -fsSL https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/ge
 
 A minute later the installer prints the address, login and password. Everything else happens in the browser.
 
-> **Version 0.13.1, early.** The panel runs on the author's production server, but it has not yet
+> **Version 0.13.2, early.** The panel runs on the author's production server, but it has not yet
 > been widely tested and has had no independent security audit. It manages the server with
 > administrator privileges, so treat it accordingly. Use requires the author's permission, see "License".
 
@@ -243,6 +244,7 @@ internet, connect your own domain with HTTPS in Settings and turn on two-factor 
 | `dewiar-panel update` | Updates the panel to the latest version |
 | `dewiar-panel address` | Prints the panel address |
 | `dewiar-panel password` | Sets a new administrator password |
+| `dewiar-panel ai-access on` | Lets the AI assistant run commands (`off` revokes it) |
 | `dewiar-panel setup` | Sets address, port, login and password again |
 | `dewiar-panel status` | Shows the panel service status |
 

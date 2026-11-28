@@ -138,11 +138,17 @@ case "${1:-}" in
   setup)    bash "$SRC/install.sh" --ask ;;
   2fa-off)  /usr/local/sbin/dewiar-helper totp-off ;;
   domain-off) /usr/local/sbin/dewiar-helper panel-domain-off ;;
+  ai-access) case "${2:-}" in
+               on)  echo '{"on":true}'  | /usr/local/sbin/dewiar-helper ai-exec-mode terminal ;;
+               off) echo '{"on":false}' | /usr/local/sbin/dewiar-helper ai-exec-mode terminal ;;
+               *)   echo "dewiar-panel ai-access on|off — разрешить или запретить ИИ-помощнику выполнять команды" ;;
+             esac ;;
   *) echo "Dewiar Server Panel $(cat /opt/dewiar-panel/VERSION 2>/dev/null)"
      echo "  dewiar-panel update     обновить до последней версии"
      echo "  dewiar-panel version    показать установленную версию"
      echo "  dewiar-panel address    показать адрес панели"
      echo "  dewiar-panel password   сменить пароль администратора"
+     echo "  dewiar-panel ai-access on|off  доступ ИИ-помощника к серверу"
      echo "  dewiar-panel setup      задать адрес, порт, логин и пароль заново"
      echo "  dewiar-panel 2fa-off    выключить двухфакторный вход (если потерян телефон)"
      echo "  dewiar-panel domain-off отключить доступ к панели по домену"
