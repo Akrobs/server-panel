@@ -5,6 +5,7 @@ require __DIR__ . '/../lib/app.php';
 require __DIR__ . '/../lib/charts.php';
 require __DIR__ . '/../lib/icons.php';
 require __DIR__ . '/../lib/pages2.php';
+require __DIR__ . '/../lib/feedback.php';
 
 header('X-Frame-Options: DENY');
 header('X-Content-Type-Options: nosniff');
@@ -63,7 +64,7 @@ if ($page !== 'api' && !can(PAGE_ROLE[$page] ?? 'viewer')) {
     layout('Нет доступа', '', '<p class="alert">У вашей роли нет доступа к этому разделу. Обратитесь к администратору панели.</p>');
     exit;
 }
-if ($method === 'POST' && !can('manager') && !in_array($page, ['logout', 'settings', 'api'], true)) {
+if ($method === 'POST' && !can('manager') && !in_array($page, ['logout', 'settings', 'api', 'feedback'], true)) {
     http_response_code(403);
     layout('Только просмотр', '', '<p class="alert">Ваша роль позволяет только просматривать. Изменения может вносить менеджер или администратор.</p>');
     exit;
@@ -131,6 +132,7 @@ if ($page === 'api') {
         'mail_autoclean_on' => ['mail-autoclean-on'],
         'mail_autoclean_off' => ['mail-autoclean-off'],
         'alerts_find_chat' => ['alerts-find-chat'],
+        'alerts_disconnect' => ['alerts-disconnect'],
         'alerts_test' => ['alerts-test'],
         'alerts_run' => ['alerts-run'],
         'sec_refresh' => ['sec-refresh'],
@@ -141,6 +143,17 @@ if ($page === 'api') {
     if (isset($map[$action])) {
         [$rc, $out] = helper($map[$action]);
         cache_clear();
+        if ($action === 'panel_check') { // помощник отвечает данными, человеку показываем обычный текст
+            $v = json_decode($out, true);
+            if (!is_array($v) || empty($v['latest'])) {
+                $rc = 1;
+                $out = "Не удалось узнать номер последней версии: нет связи с github.com.\nПроверьте, что сервер выходит в интернет, и повторите.";
+            } elseif (version_compare((string) $v['latest'], (string) $v['current'], '>')) {
+                $out = "Вышла новая версия: {$v['latest']}.\nУ вас установлена {$v['current']}.\nЗакройте это окно и нажмите «Обновить панель до {$v['latest']}».";
+            } else {
+                $out = "У вас последняя версия: {$v['current']}.\nОбновлять нечего.";
+            }
+        }
         audit($action, $arg, $rc === 0);
     } else {
         $rc = 1;
@@ -205,6 +218,13 @@ switch ($page) {
     case 'alerts':
         page_alerts();
         break;
+    case 'feedback':
+        page_feedback();
+        break;
+    case 'fbpoll': // вызывается страницей в фоне: проверяет, не ответил ли разработчик
+        header('Content-Type: application/json');
+        echo json_encode(['unread' => fb_unread(true)]);
+        break;
     case 'processes':
         page_processes();
         break;
@@ -246,7 +266,7 @@ function render_login(?string $error): void
 </head>
 <body class="login-body">
 <form class="login" method="post" action="?p=login" autocomplete="off">
-  <div class="brand"><span class="brand-mark">D</span> Dewiar Server Panel</div>
+  <div class="brand"><?= brand_logo() ?> Dewiar Server Panel</div>
   <?php if ($error): ?><p class="alert"><?= e($error) ?></p><?php endif; ?>
   <input type="hidden" name="csrf" value="<?= e($_SESSION['csrf']) ?>">
   <label>Логин<input name="login" required autofocus></label>
@@ -268,7 +288,7 @@ function nav_groups(): array
         'mail' => ['Почта', 'mail', 'sky', ['mail' => 'Почта']],
         'services' => ['Сервер', 'server', 'orange', ['services' => 'Службы', 'processes' => 'Процессы', 'cron' => 'Планировщик', 'docker' => 'Docker']],
         'security' => ['Безопасность', 'shield', 'rose', ['security' => 'Проверка защиты', 'security-vuln' => 'Уязвимости', 'security-fw' => 'Файрвол', 'security-bans' => 'Блокировки', 'scan' => 'Проверка файлов']],
-        'settings' => ['Настройки', 'settings', 'violet', ['settings' => 'Панель', 'alerts' => 'Оповещения', 'users' => 'Пользователи', 'help' => 'Справка']],
+        'settings' => ['Настройки', 'settings', 'violet', ['settings' => 'Панель', 'alerts' => 'Оповещения', 'users' => 'Пользователи', 'feedback' => 'Обращения', 'help' => 'Справка']],
     ];
     foreach ($g as $k => $grp) {
         $g[$k][3] = array_filter($grp[3], function ($id) {
@@ -311,13 +331,19 @@ function layout(string $title, string $active, string $body, string $intro = '')
 <body data-version="<?= e(DSP_VERSION) ?>">
 <?= icon_defs() ?>
 <aside class="side">
-  <div class="brand"><span class="brand-mark">D</span><span>Dewiar Panel<small><a href="?p=settings#update" title="Обновление панели">версия <?= DSP_VERSION ?></a></small></span></div>
+  <div class="brand"><?= brand_logo() ?><span>Dewiar Panel<small><a href="?p=settings#update" title="Обновление панели">версия <?= DSP_VERSION ?></a></small></span></div>
   <button class="search-open" type="button" id="search-open"><?= icon('search', 'teal', 18) ?><span>Поиск</span><kbd>Ctrl K</kbd></button>
   <nav>
     <?php foreach ($groups as $k => $grp): ?>
       <a href="<?= tab_url((string) array_key_first($grp[3])) ?>"<?= $k === $activeGroup ? ' class="on" aria-current="page"' : '' ?>><?= icon($grp[1], $grp[2], 22) ?><?= e($grp[0]) ?></a>
     <?php endforeach; ?>
   </nav>
+  <?php $fbFrom = e(rawurlencode(substr((string) preg_replace('/[^a-z0-9_]/i', '', (string) ($_GET['p'] ?? 'overview')), 0, 30))); $fbNew = fb_unread(); ?>
+  <div class="side-tools">
+    <a class="btn icon-btn" href="?p=feedback&amp;new=bug&amp;from=<?= $fbFrom ?>" title="Сообщить об ошибке" aria-label="Сообщить об ошибке"><?= icon('bug', 'rose', 22) ?></a>
+    <a class="btn icon-btn" href="?p=feedback&amp;new=idea&amp;from=<?= $fbFrom ?>" title="Предложить идею" aria-label="Предложить идею"><?= icon('bulb', 'amber', 22) ?></a>
+    <a class="fb-new" id="fb-new" href="?p=feedback"<?= $fbNew ? '' : ' hidden' ?>>Ответ разработчика<?= $fbNew > 1 ? ': ' . $fbNew : '' ?></a>
+  </div>
   <form method="post" action="?p=logout" class="user">
     <input type="hidden" name="csrf" value="<?= e($_SESSION['csrf']) ?>">
     <span class="avatar" aria-hidden="true"><?= e(mb_strtoupper(mb_substr((string) $_SESSION['user'], 0, 1))) ?></span>
@@ -811,14 +837,15 @@ function page_help(): void
     ob_start();
     ?>
 <nav class="toc">
-  <a href="#update">Обновление панели</a><a href="#access">Доступ по домену и 2FA</a><a href="#overview">Обзор и графики</a><a href="#analytics">Аналитика</a><a href="#alerts">Оповещения</a><a href="#ssl">Сайты и SSL</a><a href="#wildcard">Wildcard-сертификаты</a><a href="#newsite">Новый сайт</a>
+  <a href="#update">Обновление панели</a><a href="#access">Доступ по домену и 2FA</a><a href="#overview">Обзор и графики</a><a href="#analytics">Аналитика</a><a href="#alerts">Оповещения</a><a href="#feedback">Ошибки и идеи</a><a href="#ssl">Сайты и SSL</a><a href="#wildcard">Wildcard-сертификаты</a><a href="#newsite">Новый сайт</a>
   <a href="#editor">Редактор настроек</a><a href="#git">Git</a><a href="#scan">Проверка файлов</a><a href="#protect">Защита сервера</a><a href="#db">Базы данных</a><a href="#backups">Резервные копии</a><a href="#cron">Планировщик</a><a href="#ftp">FTP</a><a href="#mail">Почта</a><a href="#dnshelp">DNS</a><a href="#services">Службы и сервер</a><a href="#vuln">Уязвимости и обновления</a><a href="#security">Доступ к панели</a><a href="#trouble">Если что-то не работает</a>
 </nav>
 
 <section class="panel help" id="update"><h2>Обновление панели</h2>
 <p>Улучшения выходят новыми версиями. Панель проверяет их сама и сообщает на главной странице, когда версия появилась.</p>
 <ul>
-  <li><b>В панели:</b> раздел «Настройки», блок «Обновление панели», кнопка «Обновить панель». Страница сама перезагрузится, когда обновление закончится. Терминал не нужен.</li>
+  <li><b>В панели:</b> раздел «Настройки», блок «Обновление панели». Если вышла новая версия, там появляется кнопка «Обновить панель до …». Страница сама перезагрузится, когда обновление закончится. Терминал не нужен.</li>
+  <li>Кнопка «Проверить наличие обновлений» спрашивает номер последней версии прямо сейчас. Сразу после выхода версии ответ может запаздывать на несколько минут.</li>
   <li><b>В терминале сервера:</b> <span class="mono">dewiar-panel update</span></li>
   <li>Обновление занимает около минуты. Сайты, логин, пароль и все настройки сохраняются.</li>
   <li>Номер установленной версии показан внизу слева под именем пользователя.</li>
@@ -859,16 +886,26 @@ function page_help(): void
 <section class="panel help" id="alerts"><h2>Оповещения в Telegram</h2>
 <ol>
   <li>В Telegram откройте <b>@BotFather</b>, отправьте <span class="mono">/newbot</span>, придумайте имя. В ответ придёт токен.</li>
-  <li>В панели откройте «Оповещения», вставьте токен и нажмите «Сохранить».</li>
-  <li>Откройте своего нового бота в Telegram и нажмите «Запустить».</li>
-  <li>В панели нажмите «Найти мой чат», затем «Проверочное сообщение».</li>
-  <li>Включите оповещения и отметьте нужные события.</li>
+  <li>Откройте своего нового бота и нажмите «Запустить».</li>
+  <li>В панели откройте «Настройки» → «Оповещения», вставьте токен и нажмите «Подключить». Панель сама найдёт ваш чат, включит оповещения и пришлёт проверочное сообщение.</li>
 </ol>
 <ul>
+  <li>Если бота ещё не запускали, панель подскажет это сделать и покажет кнопку «Готово, я нажал „Запустить“».</li>
   <li>Проверки идут каждые 5 минут. О каждой проблеме приходит одно сообщение, повтор — только если она не устранена через несколько часов.</li>
   <li>Когда проблема исчезает (служба поднялась, место освободилось), приходит сообщение «Больше не актуально».</li>
-  <li>Чтобы получать оповещения в группу, добавьте бота в группу, напишите там любое сообщение и нажмите «Найти мой чат».</li>
+  <li>«Упала служба» сообщает о службах, которые работали и остановились. Службы, которые не запускались с момента подключения оповещений, поломкой не считаются.</li>
+  <li>Чтобы получать оповещения в группу, добавьте бота в группу, напишите там любое сообщение и подключите бота заново («Сменить бота или отключить Telegram»).</li>
   <li>Токен хранится только на вашем сервере и в панели после сохранения не показывается.</li>
+</ul></section>
+
+<section class="panel help" id="feedback"><h2>Ошибки и идеи: связь с разработчиком</h2>
+<p>Внизу меню на каждой странице есть две кнопки: жучок — сообщить об ошибке, лампочка — предложить идею.</p>
+<ul>
+  <li>Опишите, что произошло. К сообщению об ошибке администратор может приложить диагностику: версии программ, состояние служб, список сайтов, журнал панели.</li>
+  <li>Пароли, токены, ключи и почтовые адреса вырезаются автоматически. Файлы сайтов, базы данных и письма не отправляются никогда.</li>
+  <li>Перед отправкой панель показывает всё, что уйдёт с сервера. Можно отказаться или вместо отправки скачать пакет файлом.</li>
+  <li>Имена сайтов можно скрыть: снимите галочку «Включить настоящие имена сайтов», и они заменятся на site1, site2.</li>
+  <li>Ответ разработчика приходит в панель: в меню появляется метка «Ответ разработчика», переписка лежит в «Настройки» → «Обращения».</li>
 </ul></section>
 
 <section class="panel help" id="overview"><h2>Обзор и графики</h2>
@@ -1689,7 +1726,7 @@ function page_alerts(): void
         'mem' => ['Заканчивается оперативная память', 'порог заполнения, два замера подряд', '%'],
         'load' => ['Сервер перегружен', 'нагрузка выше числа ядер во столько раз', '×'],
         'site' => ['Сайт не работает', 'две неудачные проверки подряд; сообщение и о восстановлении', ''],
-        'service' => ['Упала служба', 'nginx, Apache, PHP, база данных, почта и другие включённые службы', ''],
+        'service' => ['Упала служба', 'служба работала и остановилась: nginx, Apache, PHP, база данных, почта', ''],
         'queue' => ['Растёт почтовая очередь', 'писем в очереди', 'шт.'],
         'errors' => ['Сайты отдают ошибки', 'ответов 5xx за 5 минут', 'шт.'],
         'traffic' => ['Аномальная активность', 'запросов больше обычного во столько раз', '×'],
@@ -1700,13 +1737,24 @@ function page_alerts(): void
     $op = form_post();
     if ($op === '!csrf') {
         $result = [1, 'Сессия устарела, обновите страницу'];
+    } elseif ($op === 'connect') {
+        $result = helper(['alerts-connect'], (string) json_encode(['token' => trim((string) ($_POST['token'] ?? ''))]));
     } elseif ($op === 'save') {
         $rules = [];
         foreach ($labels as $k => $l) {
             $rules[$k] = ['on' => !empty($_POST['on'][$k]), 'value' => (int) ($_POST['value'][$k] ?? 0)];
         }
-        $result = helper(['alerts-save'], (string) json_encode(['token' => trim((string) ($_POST['token'] ?? '')), 'chat_id' => trim((string) ($_POST['chat_id'] ?? '')),
-            'enabled' => !empty($_POST['enabled']), 'rules' => $rules, 'mailboxes' => array_values(array_map('strval', (array) ($_POST['mailboxes'] ?? [])))]));
+        $result = helper(['alerts-save'], (string) json_encode(['enabled' => !empty($_POST['enabled']), 'rules' => $rules,
+            'mailboxes' => array_values(array_map('strval', (array) ($_POST['mailboxes'] ?? [])))]));
+    }
+    if ($result) { // после действия открываем страницу заново, чтобы обновление страницы не повторяло отправку формы
+        $_SESSION['flash'] = $result;
+        header('Location: ?p=alerts');
+        exit;
+    }
+    if (isset($_SESSION['flash'])) {
+        $result = $_SESSION['flash'];
+        unset($_SESSION['flash']);
     }
     $res = helper_json(['alerts-get']);
     ob_start();
@@ -1718,20 +1766,33 @@ function page_alerts(): void
     }
     $c = $res['data'];
     $ready = $c['has_token'] && $c['chat_id'] !== '';
-    echo '<section class="panel help"><h2>Как подключить за две минуты</h2><ol>'
-        . '<li>В Telegram откройте <b>@BotFather</b>, отправьте <span class="mono">/newbot</span> и придумайте боту имя. В ответ придёт токен.</li>'
-        . '<li>Вставьте токен в поле ниже и нажмите «Сохранить».' . ($c['has_token'] ? ' <span class="badge ok">Сделано</span>' : '') . '</li>'
-        . '<li>Откройте своего бота в Telegram и нажмите «Запустить».</li>'
-        . '<li>Нажмите здесь «Найти мой чат».' . ($c['chat_id'] !== '' ? ' <span class="badge ok">Сделано</span>' : '') . '</li>'
-        . '<li>Готово: оповещения включатся сами, в Telegram придёт проверочное сообщение.' . ($c['enabled'] ? ' <span class="badge ok">Включены</span>' : '') . '</li></ol><p>'
-        . action_btn($c['has_token'] && $c['chat_id'] === '' ? 'primary' : '', 'alerts_find_chat', '', 'Найти мой чат', 'Найти чат', 'Панель спросит у Telegram, кто последним писал вашему боту, и запомнит этот чат.') . ' '
-        . action_btn($ready && !$c['enabled'] ? 'primary' : '', 'alerts_test', '', 'Проверочное сообщение', 'Отправить проверочное сообщение', 'В ваш Telegram придёт короткое сообщение от панели.') . ' '
-        . action_btn('', 'alerts_run', '', 'Проверить сервер сейчас', 'Проверить сейчас', 'Панель выполнит все включённые проверки и отправит оповещения о новых проблемах.') . '</p></section>';
+    $bot = $c['bot'] !== '' ? '@' . $c['bot'] : 'своего бота';
+    $connect = function (string $label, bool $withToken) {
+        return '<form class="form" method="post" action="?p=alerts" autocomplete="off">' . csrf_field() . '<input type="hidden" name="op" value="connect">'
+            . ($withToken ? '<label>Токен бота<input name="token" type="text" class="masked" required autocomplete="off" spellcheck="false" data-lpignore="true" placeholder="123456789:AAH…" style="max-width:520px"></label>' : '')
+            . '<div><button class="btn primary" type="submit">' . $label . '</button></div></form>';
+    };
+    echo '<section class="panel tg">';
+    if ($ready) {
+        echo '<div class="tg-head"><span class="badge ' . ($c['enabled'] ? 'ok' : 'none') . '">' . ($c['enabled'] ? 'Подключено' : 'Подключено, оповещения выключены') . '</span><span>' . ($c['bot'] !== '' ? 'Бот <b>' . e($bot) . '</b> пишет в чат <b>' : 'Сообщения приходят в чат <b>')
+            . e($c['chat_name'] !== '' ? $c['chat_name'] : $c['chat_id']) . '</b></span></div><p>'
+            . action_btn('', 'alerts_test', '', 'Проверочное сообщение', 'Отправить проверочное сообщение', 'В ваш Telegram придёт короткое сообщение от панели.') . ' '
+            . action_btn('', 'alerts_run', '', 'Проверить сервер сейчас', 'Проверить сейчас', 'Панель выполнит все включённые проверки и отправит оповещения о новых проблемах.') . '</p>'
+            . '<details><summary class="muted">Сменить бота или отключить Telegram</summary><div class="tg-more">' . $connect('Подключить другого бота', true) . '<p>'
+            . action_btn('danger', 'alerts_disconnect', '', 'Отключить Telegram', 'Отключить Telegram', 'Панель забудет токен и чат. Правила оповещений сохранятся.') . '</p></div></details>';
+    } elseif ($c['has_token']) {
+        echo '<h2>Остался один шаг</h2><ol class="steps"><li>Откройте ' . ($c['bot'] !== '' ? '<a href="https://t.me/' . e($c['bot']) . '" target="_blank" rel="noopener"><b>' . e($bot) . '</b></a>' : 'своего бота') . ' в Telegram и нажмите <b>«Запустить»</b> (или напишите ему любое слово).</li>'
+            . '<li>Вернитесь сюда и нажмите кнопку ниже. В Telegram придёт проверочное сообщение.</li></ol>' . $connect('Готово, я нажал «Запустить»', false)
+            . '<details><summary class="muted">Вставить другой токен</summary><div class="tg-more">' . $connect('Подключить', true) . '</div></details>';
+    } else {
+        echo '<h2>Подключить Telegram</h2><ol class="steps"><li>В Telegram откройте <a href="https://t.me/BotFather" target="_blank" rel="noopener"><b>@BotFather</b></a>, отправьте <span class="mono">/newbot</span> и придумайте боту имя. В ответ придёт токен.</li>'
+            . '<li>Откройте созданного бота и нажмите <b>«Запустить»</b>.</li><li>Вставьте токен сюда и нажмите «Подключить».</li></ol>' . $connect('Подключить', true);
+    }
+    echo '</section>';
 
-    echo '<form class="panel form wide" method="post" action="?p=alerts" autocomplete="off">' . csrf_field() . '<input type="hidden" name="op" value="save"><h2>Настройки</h2>';
-    echo '<div class="inline"><label>Токен бота<input name="token" type="text" class="masked" autocomplete="off" spellcheck="false" data-lpignore="true" placeholder="' . ($c['has_token'] ? 'сохранён, оставьте пустым' : '123456789:AAH…') . '"></label>'
-        . '<label>Номер чата<input name="chat_id" value="' . e($c['chat_id']) . '" placeholder="заполнится кнопкой «Найти мой чат»" inputmode="numeric"></label></div>';
-    echo '<label class="check"><input type="checkbox" name="enabled" value="1"' . ($c['enabled'] ? ' checked' : '') . '> <b>Оповещения включены</b></label>';
+    echo '<form class="panel form wide" method="post" action="?p=alerts" autocomplete="off">' . csrf_field() . '<input type="hidden" name="op" value="save"><h2>О чём сообщать</h2>';
+    echo '<label class="check"><input type="checkbox" name="enabled" value="1"' . ($c['enabled'] || !$ready ? ' checked' : '') . ($ready ? '' : ' disabled') . '> <b>Оповещения включены</b>'
+        . ($ready ? '' : ' <span class="muted">включатся сами, когда подключите Telegram</span>') . '</label>' . ($ready ? '' : '<input type="hidden" name="enabled" value="1">');
     echo '<table class="rules"><thead><tr><th>Событие</th><th>Порог</th></tr></thead><tbody>';
     foreach ($labels as $k => $l) {
         $r = $c['rules'][$k];
@@ -1836,6 +1897,10 @@ function search_index(): array
         ['Двухфакторный вход', 'Настройки', '?p=settings#totp', 'settings', '2fa totp код приложение google authenticator защита входа'],
         ['Журнал действий', 'Настройки', '?p=settings#audit', 'users', 'кто входил история лог аудит'],
         ['Оповещения в Telegram', 'Настройки', '?p=alerts', 'alerts', 'телеграм бот уведомления сообщения токен чат письма'],
+        ['Сообщить об ошибке', 'Настройки', '?p=feedback&new=bug', 'feedback', 'ошибка баг bug жучок жук не работает проблема поддержка разработчик диагностика написать'],
+        ['Предложить идею', 'Настройки', '?p=feedback&new=idea', 'feedback', 'идея идеи лампочка пожелание предложение улучшение функция хочу'],
+        ['Обращения и ответы разработчика', 'Настройки', '?p=feedback', 'feedback', 'поддержка ответ переписка сообщения'],
+        ['Как устроена отправка диагностики', 'Справка', '?p=help#feedback', 'help', 'что отправляется разработчику пакет выгрузка приватность'],
         ['Пользователи и роли', 'Настройки', '?p=users', 'users', 'добавить пользователя менеджер наблюдатель доступ права сотрудник'],
         ['Сменить пароль', 'Настройки', '?p=users', 'users', 'пароль администратора password'],
         ['Справка', 'Настройки', '?p=help', 'help', 'помощь инструкция как'],
@@ -1917,10 +1982,13 @@ function page_settings(): void
     } else {
         echo '<p>Установлена версия <b>' . e(DSP_VERSION) . '</b> <span class="badge ok">Последняя</span></p>';
     }
-    echo '<p>' . action_btn($latest && version_compare($latest, DSP_VERSION, '>') ? 'primary' : '', 'panel_update', '', $latest && version_compare($latest, DSP_VERSION, '>') ? 'Обновить панель до ' . $latest : 'Переустановить текущую версию',
-            'Обновление панели', 'Панель загрузит последнюю версию и перезапустится. Сайты не затрагиваются, логин, пароль и настройки сохраняются. Страница обновится сама, когда всё будет готово.') . ' '
+    $newer = $latest && version_compare($latest, DSP_VERSION, '>');
+    $updText = 'Панель загрузит последнюю версию и перезапустится. Сайты не затрагиваются, логин, пароль и настройки сохраняются. Страница обновится сама, когда всё будет готово.';
+    echo '<p>' . ($newer ? action_btn('primary', 'panel_update', '', 'Обновить панель до ' . $latest, 'Обновление панели', $updText) . ' ' : '')
         . action_btn('', 'panel_check', '', 'Проверить наличие обновлений', 'Проверить обновления панели', 'Панель узнает номер последней версии. Ничего не устанавливается.')
-        . '</p><p class="muted">Панель сама проверяет новые версии раз в 6 часов и пишет о них на главной странице. Терминал для обновления не нужен.</p></section>';
+        . '</p><p class="muted">Панель сама проверяет новые версии раз в 6 часов и пишет о них на главной странице. Терминал для обновления не нужен.</p>'
+        . ($newer ? '' : '<details><summary class="muted" style="cursor:pointer">Панель работает со сбоями?</summary><p style="margin-top:12px">'
+            . action_btn('', 'panel_update', '', 'Установить текущую версию заново', 'Переустановка панели', $updText) . '</p></details>') . '</section>';
 
     echo '<section class="panel" id="domain"><h2>Адрес панели</h2>';
     if ($domain !== '') {

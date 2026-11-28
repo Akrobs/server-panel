@@ -1,0 +1,80 @@
+<?php
+// Dewiar Hub — приём обращений от панелей и выдача ответов. Вызывается панелями, не людьми.
+declare(strict_types=1);
+require __DIR__ . '/lib/hub.php';
+hub_init();
+
+header('Content-Type: application/json; charset=utf-8');
+header('X-Content-Type-Options: nosniff');
+
+function out(array $d, int $code = 200): void
+{
+    http_response_code($code);
+    echo json_encode($d, JSON_UNESCAPED_UNICODE);
+    exit;
+}
+
+$action = (string) ($_GET['a'] ?? '');
+$raw = (string) file_get_contents('php://input', false, null, 0, 800001);
+if (strlen($raw) > 800000) {
+    out(['ok' => false, 'error' => 'Сообщение слишком большое'], 413);
+}
+$in = json_decode($raw, true);
+$in = is_array($in) ? $in : [];
+
+if ($action === 'ping') {
+    out(['ok' => true, 'hub' => HUB_VERSION]);
+}
+
+if ($action === 'submit') {
+    if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
+        out(['ok' => false, 'error' => 'Нужен POST'], 405);
+    }
+    if (!rate_ok(client_addr())) {
+        out(['ok' => false, 'error' => 'Слишком много обращений за час, попробуйте позже'], 429);
+    }
+    $type = ($in['type'] ?? '') === 'idea' ? 'idea' : 'bug';
+    $text = clean_text($in['text'] ?? '', 6000);
+    if (mb_strlen($text) < 5) {
+        out(['ok' => false, 'error' => 'Опишите подробнее'], 400);
+    }
+    $t = ['id' => bin2hex(random_bytes(6)), 'key' => bin2hex(random_bytes(16)), 'type' => $type, 'text' => $text,
+        'contact' => clean_text($in['contact'] ?? '', 200), 'page' => clean_text($in['page'] ?? '', 200),
+        'version' => clean_text($in['version'] ?? '', 20), 'install' => preg_replace('/[^a-f0-9]/', '', (string) ($in['install'] ?? '')),
+        'diag' => is_array($in['diag'] ?? null) ? $in['diag'] : null, 'created' => time(), 'status' => 'new',
+        'messages' => [], 'unread' => true, 'from' => substr(sha1(client_addr()), 0, 10)];
+    ticket_save($t);
+    hub_notify(($type === 'bug' ? '🐞 Ошибка' : '💡 Идея') . ' · панель ' . $t['version'] . "\n" . mb_substr($text, 0, 500));
+    out(['ok' => true, 'id' => $t['id'], 'key' => $t['key']]);
+}
+
+// Дальше нужен номер обращения и его секретный ключ: их знает только панель, которая его создала.
+$t = ticket_load((string) ($_GET['id'] ?? ''));
+if (!$t || !hash_equals((string) $t['key'], (string) ($_GET['key'] ?? ''))) {
+    out(['ok' => false, 'error' => 'Обращение не найдено'], 404);
+}
+
+if ($action === 'thread') {
+    out(['ok' => true, 'status' => $t['status'], 'messages' => $t['messages']]);
+}
+
+if ($action === 'reply') {
+    if (!rate_ok(client_addr(), 30)) {
+        out(['ok' => false, 'error' => 'Слишком много сообщений за час'], 429);
+    }
+    $text = clean_text($in['text'] ?? '', 6000);
+    if (mb_strlen($text) < 2) {
+        out(['ok' => false, 'error' => 'Пустое сообщение'], 400);
+    }
+    if (count($t['messages']) >= 200) {
+        out(['ok' => false, 'error' => 'В обращении слишком много сообщений'], 400);
+    }
+    $t['messages'][] = ['from' => 'user', 'text' => $text, 'time' => time()];
+    $t['status'] = 'new';
+    $t['unread'] = true;
+    ticket_save($t);
+    hub_notify('💬 Ответ пользователя по обращению ' . $t['id'] . "\n" . mb_substr($text, 0, 500));
+    out(['ok' => true]);
+}
+
+out(['ok' => false, 'error' => 'Неизвестный запрос'], 400);

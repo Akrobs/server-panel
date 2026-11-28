@@ -29,6 +29,8 @@ const ICONS = [
     'stats' => ['<rect x="8" y="24" width="8" height="16" rx="3"/><rect x="20" y="9" width="8" height="31" rx="3"/><rect x="32" y="17" width="8" height="23" rx="3"/>', '<rect x="8" y="24" width="8" height="16" rx="3"/><rect x="20" y="9" width="8" height="31" rx="3"/><rect x="32" y="17" width="8" height="23" rx="3"/>'],
     'settings' => ['<circle cx="24" cy="24" r="12"/>', '<circle cx="24" cy="24" r="12"/><circle cx="24" cy="24" r="4.500"/><path d="M24 6v6M24 36v6M6 24h6M36 24h6M11.300 11.300l4.200 4.200M32.500 32.500l4.200 4.200M36.700 11.300l-4.200 4.200M15.500 32.500l-4.200 4.200"/>'],
     'search' => ['<circle cx="21" cy="21" r="12"/>', '<circle cx="21" cy="21" r="12"/><path d="M30 30l10 10"/>'],
+    'bug' => ['<ellipse cx="24" cy="28" rx="9.500" ry="12"/>', '<ellipse cx="24" cy="28" rx="9.500" ry="12"/><path d="M18 17a6 6 0 0 1 12 0"/><path d="M24 20v20"/><path d="M14.500 25H7M14.500 31H7.500M15.500 36.500l-5 4M33.500 25H41M33.500 31h7M32.500 36.500l5 4M19 11l-3-4M29 11l3-4"/>'],
+    'bulb' => ['<path d="M17 31.500a13 13 0 1 1 14 0V36H17z"/>', '<path d="M17 31.500a13 13 0 1 1 14 0V36H17z"/><path d="M18.500 40h11M21 44h6"/><path d="M24 36v-9l-3.500-4M24 27l3.500-4"/>'],
     'help' => ['<circle cx="24" cy="24" r="17"/>', '<circle cx="24" cy="24" r="17"/><path d="M19 19.500a5 5 0 1 1 7.300 4.400c-1.600.900-2.300 1.900-2.300 3.600"/><path d="M24 33.500h.1"/>'],
 ];
 
@@ -46,6 +48,12 @@ function icon_defs(): string
         $h .= '<linearGradient id="ig-' . $k . '" gradientUnits="userSpaceOnUse" x1="4" y1="4" x2="44" y2="44"><stop offset="0" stop-color="' . $c[0] . '"/><stop offset="1" stop-color="' . $c[1] . '"/></linearGradient>';
     }
     return $h . '</defs></svg>';
+}
+
+/** Логотип Dewiar: тот же знак, что и на значке вкладки. */
+function brand_logo(): string
+{
+    return '<svg class="brand-mark" viewBox="4 4 24 24" aria-hidden="true"><rect x="4" y="4" width="24" height="24" rx="5.5" fill="#141414"/><path fill="#fff" d="M8.500 8.500H14.800V12.500H12.500V19.700H19.700V12.500H17.500V8.500H23.500V23.500H8.500Z"/></svg>';
 }
 
 function icon(string $name, string $hue = 'teal', int $size = 44): string

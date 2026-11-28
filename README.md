@@ -13,7 +13,7 @@ curl -fsSL https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/ge
 
 ![Главная страница](docs/home.png)
 
-> **Версия 0.11.0, ранняя.** Панель работает на реальном сервере автора, но ещё не прошла широкую
+> **Версия 0.12.0, ранняя.** Панель работает на реальном сервере автора, но ещё не прошла широкую
 > проверку и независимый аудит безопасности. Она управляет сервером с правами администратора,
 > учитывайте это. Использование требует разрешения автора, см. раздел «Лицензия».
 
@@ -68,12 +68,15 @@ curl -fsSL https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/ge
 | **Доступ и защита** | Несколько пользователей с ролями, свой домен для панели с HTTPS, двухфакторный вход, журнал действий |
 | **Быстрый поиск** | Ctrl+K: разделы, домены, статьи справки |
 | **Обновление** | Кнопка в панели или одна команда в терминале |
+| **Ошибки и идеи** | Кнопки с жучком и лампочкой на каждой странице: сообщение разработчику с диагностикой, которую вы видите до отправки, ответ приходит прямо в панель |
 
 ![Аналитика сайта](docs/analytics.png)
 
 ![Оповещения в Telegram](docs/alerts.png)
 
 ![Проверка защиты сервера](docs/security.png)
+
+![Сообщение об ошибке с диагностикой](docs/feedback.png)
 
 ## Чего пока нет
 
@@ -87,8 +90,11 @@ Google Диск, веб-почта, файловый менеджер.
 - Все системные действия выполняет небольшой помощник с фиксированным списком команд.
 - Существующие конфиги сайтов панель читает и не изменяет, пока вы сами не попросите.
 - Перед заменой сертификата или файла настроек прежняя версия сохраняется, при ошибке возвращается.
-- Панель ничего не отправляет наружу. Исключения: проверка новой версии на GitHub, Let's Encrypt
+- Панель ничего не отправляет наружу сама. Исключения: проверка новой версии на GitHub, Let's Encrypt
   и Telegram, если вы включили оповещения.
+- Сообщение об ошибке или идея уходят разработчику, только когда вы сами нажали «Отправить».
+  Перед этим панель показывает весь пакет. Пароли, токены, ключи и почтовые адреса из него вырезаны,
+  имена сайтов можно скрыть. Файлы сайтов, базы данных и письма не отправляются никогда.
 
 ## Требования
 
@@ -138,7 +144,7 @@ curl -fsSL https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/ge
 
 A minute later the installer prints the address, login and password. Everything else happens in the browser.
 
-> **Version 0.11.0, early.** The panel runs on the author's production server, but it has not yet
+> **Version 0.12.0, early.** The panel runs on the author's production server, but it has not yet
 > been widely tested and has had no independent security audit. It manages the server with
 > administrator privileges, so treat it accordingly. Use requires the author's permission, see "License".
 
@@ -193,6 +199,7 @@ Step-by-step guide (in Russian): [Ustanovka.pdf](Ustanovka.pdf). The interface i
 | **Access and protection** | Multiple users with roles, your own domain for the panel with HTTPS, two-factor sign-in, action log |
 | **Quick search** | Ctrl+K: sections, domains, help articles |
 | **Updates** | A button in the panel or one command in the terminal |
+| **Bugs and ideas** | Bug and lightbulb buttons on every page: a message to the developer with diagnostics you review before sending; the reply arrives inside the panel |
 
 ## Not there yet
 
@@ -206,8 +213,11 @@ These services keep running on the server as before. The missing parts are on th
 - All system actions go through a small helper with a fixed list of commands.
 - Existing site configs are read and never changed unless you ask for it.
 - Before a certificate or a config file is replaced, the previous version is saved and restored on error.
-- The panel sends nothing outside, except the version check on GitHub, Let's Encrypt,
+- The panel sends nothing outside on its own, except the version check on GitHub, Let's Encrypt,
   and Telegram if you enable alerts.
+- A bug report or an idea goes to the developer only when you press "Send". The panel shows the
+  whole package first. Passwords, tokens, keys and e-mail addresses are stripped, site names can be
+  hidden. Site files, databases and mail are never sent.
 
 ## Requirements
 

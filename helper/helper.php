@@ -2020,10 +2020,17 @@ function alerts_cfg(): array
 
 function tg_call(string $token, string $method, array $params): array
 {
-    $ctx = stream_context_create(['http' => ['method' => 'POST', 'timeout' => 12, 'ignore_errors' => true,
-        'header' => "Content-Type: application/x-www-form-urlencoded\r\n", 'content' => http_build_query($params)]]);
-    $raw = @file_get_contents("https://api.telegram.org/bot$token/$method", false, $ctx);
-    $d = json_decode((string) $raw, true);
+    $http = ['method' => 'POST', 'timeout' => 10, 'ignore_errors' => true,
+        'header' => "Content-Type: application/x-www-form-urlencoded\r\n", 'content' => http_build_query($params)];
+    $d = null;
+    // Вторая попытка идёт строго по IPv4: на серверах с неработающим IPv6 первая может зависнуть.
+    foreach ([[], ['socket' => ['bindto' => '0:0']]] as $extra) {
+        $raw = @file_get_contents("https://api.telegram.org/bot$token/$method", false, stream_context_create(['http' => $http] + $extra));
+        $d = json_decode((string) $raw, true);
+        if (is_array($d)) {
+            break;
+        }
+    }
     if (!is_array($d)) {
         return [false, 'Нет связи с api.telegram.org. Проверьте, что сервер может выходить в интернет и Telegram не заблокирован.'];
     }
@@ -2041,11 +2048,14 @@ function alerts_save(): void
         }
         $c['token'] = $token;
     }
-    $chat = trim((string) ($in['chat_id'] ?? $c['chat_id']));
+    $chat = trim((string) ($in['chat_id'] ?? ''));
     if ($chat !== '' && !preg_match('/^-?\d{4,16}$/', $chat)) {
         fail('Номер чата состоит только из цифр (у групп начинается с минуса).');
     }
-    $c['chat_id'] = $chat;
+    if ($chat !== '' && $chat !== $c['chat_id']) { // пустое поле найденный чат не стирает
+        $c['chat_id'] = $chat;
+        $c['chat_name'] = '';
+    }
     $c['enabled'] = !empty($in['enabled']);
     $c['mailboxes'] = array_values(array_filter(array_map('strval', (array) ($in['mailboxes'] ?? [])), function ($m) {
         return (bool) preg_match('/^[A-Za-z0-9._%+\-]{1,64}@[A-Za-z0-9.\-]{1,190}$/', $m);
@@ -2069,14 +2079,14 @@ function alerts_save(): void
         [$ok, $me] = tg_call($token, 'getMe', []);
         if ($ok && is_array($me)) {
             $botName = (string) ($me['username'] ?? '');
+            $c['bot'] = $botName;
         } elseif (is_string($me) && stripos($me, 'unauthorized') !== false) {
             fail("Telegram не принял этот токен. Скопируйте его заново из сообщения @BotFather целиком, без пробелов.");
         } else {
             $tokenWarn = "Проверить токен не удалось: " . (is_string($me) ? $me : 'нет ответа от Telegram') . "\n";
         }
     }
-    file_put_contents(ALERT_CFG, json_encode($c));
-    chmod(ALERT_CFG, 0600);
+    alerts_cfg_write($c);
     if ($botName !== '') {
         echo "Бот @$botName подключён.\n";
     }
@@ -2084,29 +2094,26 @@ function alerts_save(): void
     if ($missing === 'token') {
         echo "Настройки сохранены. Чтобы оповещения заработали, вставьте токен бота и нажмите «Сохранить».\n";
     } elseif ($missing === 'chat') {
-        echo "Токен сохранён. Остался один шаг:\n1. Откройте своего бота в Telegram и нажмите «Запустить» (или напишите ему любое слово).\n2. Нажмите здесь кнопку «Найти мой чат».\nОповещения включатся сами.\n";
+        echo "Настройки сохранены. Telegram ещё не подключён: откройте своего бота, нажмите «Запустить» и затем кнопку «Подключить» на этой странице.\n";
     } else {
         echo $c['enabled'] ? "Настройки сохранены. Проверки выполняются каждые 5 минут.\n" : "Настройки сохранены. Оповещения выключены.\n";
     }
     exit(0);
 }
 
-function alerts_find_chat(): void
+/** Ищет чат, из которого писали боту, и запоминает его. Возвращает [найден, пояснение]. */
+function alerts_locate_chat(array &$c): array
 {
-    $c = alerts_cfg();
-    if ($c['token'] === '') {
-        fail('Сначала сохраните токен бота.');
-    }
-    [$ok, $res] = tg_call($c['token'], 'getUpdates', ['limit' => 20]);
+    [$ok, $res] = tg_call($c['token'], 'getUpdates', ['limit' => 50]);
     if (!$ok && is_string($res) && stripos($res, 'webhook') !== false) { // бот раньше использовался другой программой
         tg_call($c['token'], 'deleteWebhook', []);
-        [$ok, $res] = tg_call($c['token'], 'getUpdates', ['limit' => 20]);
+        [$ok, $res] = tg_call($c['token'], 'getUpdates', ['limit' => 50]);
     }
     if (!$ok) {
         if (is_string($res) && stripos($res, 'unauthorized') !== false) {
-            fail('Telegram не принял токен. Вставьте его заново и нажмите «Сохранить».');
+            return [false, 'Telegram не принял токен. Нажмите «Сменить бота» и вставьте токен заново.'];
         }
-        fail('Telegram ответил: ' . (is_string($res) ? $res : 'ошибка'));
+        return [false, is_string($res) ? $res : 'Ошибка Telegram'];
     }
     $chat = null;
     foreach (is_array($res) ? $res : [] as $u) {
@@ -2116,25 +2123,102 @@ function alerts_find_chat(): void
         }
     }
     if (!$chat) {
-        fail("Бот пока не получил ни одного сообщения.\nОткройте вашего бота в Telegram, нажмите «Запустить» (или напишите ему любое слово) и повторите.");
+        $bot = ($c['bot'] ?? '') !== '' ? '@' . $c['bot'] : 'вашего бота';
+        return [false, "Бот пока не получил ни одного сообщения.\nОткройте $bot в Telegram, нажмите «Запустить» (или напишите любое слово) и повторите."];
     }
     $c['chat_id'] = (string) $chat['id'];
+    $c['chat_name'] = mb_substr((string) ($chat['title'] ?? trim(($chat['first_name'] ?? '') . ' ' . ($chat['last_name'] ?? ''))), 0, 80);
     $c['enabled'] = true; // чат искали, чтобы получать оповещения: включаем сразу
     $c['want'] = true;
-    file_put_contents(ALERT_CFG, json_encode($c));
+    alerts_cfg_write($c);
+    return [true, 'Чат найден: ' . ($c['chat_name'] !== '' ? $c['chat_name'] : $c['chat_id']) . '.'];
+}
+
+function alerts_cfg_write(array $c): void
+{
+    file_put_contents(ALERT_CFG, json_encode($c, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE), LOCK_EX);
     chmod(ALERT_CFG, 0600);
-    echo 'Чат найден: ', (string) ($chat['title'] ?? trim(($chat['first_name'] ?? '') . ' ' . ($chat['last_name'] ?? ''))), ' (', $chat['id'], ").\n";
+}
+
+function alerts_hello(): string
+{
     [$ok, $res] = alerts_send('🖥 ' . gethostname() . "\n✅ Dewiar Server Panel подключена. Сюда будут приходить оповещения о сервере.");
-    echo $ok ? "Оповещения включены. В Telegram отправлено проверочное сообщение.\n"
+    return $ok ? "Оповещения включены. В Telegram отправлено проверочное сообщение.\n"
         : "Оповещения включены, но проверочное сообщение не дошло: " . (is_string($res) ? $res : 'ошибка') . "\n";
+}
+
+function alerts_find_chat(): void
+{
+    $c = alerts_cfg();
+    if ($c['token'] === '') {
+        fail('Сначала вставьте токен бота и нажмите «Подключить».');
+    }
+    [$ok, $msg] = alerts_locate_chat($c);
+    if (!$ok) {
+        fail($msg);
+    }
+    echo $msg, "\n", alerts_hello();
+    exit(0);
+}
+
+/** Подключение одним действием: проверяем токен, запоминаем бота и сразу ищем чат. */
+function alerts_connect(): void
+{
+    $in = json_decode((string) stream_get_contents(STDIN), true) ?: [];
+    $token = trim((string) ($in['token'] ?? ''));
+    $c = alerts_cfg();
+    if ($token === '' && $c['token'] === '') {
+        fail('Вставьте токен бота: его присылает @BotFather после команды /newbot.');
+    }
+    if ($token !== '') {
+        if (!preg_match('/^\d{6,12}:[A-Za-z0-9_\-]{30,60}$/', $token)) {
+            fail('Токен бота выглядит неверно. Скопируйте его целиком из сообщения @BotFather, пример: 123456789:AAH...');
+        }
+        [$ok, $me] = tg_call($token, 'getMe', []);
+        if (!$ok) {
+            fail(is_string($me) && stripos($me, 'unauthorized') !== false ? 'Telegram не принял этот токен. Скопируйте его заново из сообщения @BotFather целиком, без пробелов.' : (string) $me);
+        }
+        if ($token !== $c['token']) {
+            $c['chat_id'] = '';
+            $c['chat_name'] = '';
+            $c['enabled'] = false;
+        }
+        $c['token'] = $token;
+        $c['bot'] = (string) ($me['username'] ?? '');
+        alerts_cfg_write($c);
+        echo 'Бот @', $c['bot'], " подключён.\n";
+    }
+    [$ok, $msg] = alerts_locate_chat($c);
+    if ($ok) {
+        echo $msg, "\n", alerts_hello();
+        exit(0);
+    }
+    if (strpos($msg, 'пока не получил') === false) {
+        fail($msg);
+    }
+    echo "Остался один шаг: откройте @", $c['bot'] ?? '', " в Telegram и нажмите «Запустить», затем вернитесь сюда и нажмите «Готово, я нажал „Запустить“».\n";
+    exit(0);
+}
+
+function alerts_disconnect(): void
+{
+    $c = alerts_cfg();
+    $c['token'] = $c['chat_id'] = '';
+    $c['bot'] = $c['chat_name'] = '';
+    $c['enabled'] = $c['want'] = false;
+    alerts_cfg_write($c);
+    echo "Telegram отключён. Правила оповещений сохранены.\n";
     exit(0);
 }
 
 function alerts_send(string $text): array
 {
     $c = alerts_cfg();
-    if ($c['token'] === '' || $c['chat_id'] === '') {
-        return [false, 'Не заданы токен бота и номер чата.'];
+    if ($c['token'] === '') {
+        return [false, 'Telegram не подключён: вставьте токен бота и нажмите «Подключить».'];
+    }
+    if ($c['chat_id'] === '' && !alerts_locate_chat($c)[0]) { // чат ещё не найден: пробуем найти сами
+        return [false, alerts_locate_chat($c)[1]];
     }
     return tg_call($c['token'], 'sendMessage', ['chat_id' => $c['chat_id'], 'text' => $text, 'disable_web_page_preview' => 'true']);
 }
@@ -2193,11 +2277,24 @@ function alerts_run(): void
     if ($r['load']['on'] && $load[1] >= $cpus * $r['load']['value']) {
         $active['load'] = ['Сервер перегружен: нагрузка ' . number_format($load[1], 1, ',', '') . " при $cpus ядрах", 3 * 3600, true];
     }
-    if ($r['service']['on']) {
-        foreach (list_services() as $sv) {
-            if ($sv['enabled'] === 'enabled' && !in_array($sv['active'], ['active', 'activating', 'reloading'], true)) {
-                $active['service:' . $sv['unit']] = ['Служба ' . preg_replace('/\.service$/', '', $sv['unit']) . ' не работает', 6 * 3600, true];
+    // Сообщаем только о службах, которые панель видела работающими: включённая, но никогда не запускавшаяся служба
+    // (например, неиспользуемые версии PHP от прежней панели) поломкой не считается.
+    if (!isset($st['up'])) {
+        $st['up'] = [];
+        foreach (array_keys($st['keys']) as $k) { // прежние сообщения о таких службах убираем без «восстановлено»
+            if (strpos((string) $k, 'service:') === 0) {
+                unset($st['keys'][$k]);
             }
+        }
+    }
+    foreach (list_services() as $sv) {
+        $running = in_array($sv['active'], ['active', 'activating', 'reloading'], true);
+        if ($running) {
+            $st['up'][$sv['unit']] = $now;
+        } elseif ($sv['enabled'] !== 'enabled') {
+            unset($st['up'][$sv['unit']]); // службу выключили намеренно
+        } elseif ($r['service']['on'] && isset($st['up'][$sv['unit']])) {
+            $active['service:' . $sv['unit']] = ['Служба ' . preg_replace('/\.service$/', '', $sv['unit']) . ' не работает', 6 * 3600, true];
         }
     }
     if ($r['site']['on']) { // сайт считается упавшим после двух неудачных проверок подряд
@@ -2244,7 +2341,7 @@ function alerts_run(): void
     }
     if ($r['update']['on'] && (int) date('G') === 10 && (int) date('i') < 5) {
         $cur = trim((string) @file_get_contents('/opt/dewiar-panel/VERSION'));
-        run(['curl', '-fsSL', '-m', '8', 'https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/VERSION'], $o);
+        run(['curl', '-fsSL', '-m', '8', 'https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/VERSION?t=' . time()], $o);
         $latest = trim((string) $o);
         if (preg_match('/^\d+\.\d+\.\d+$/', $latest) && $cur !== '' && version_compare($latest, $cur, '>')) {
             $active["update:$latest"] = ["Вышла новая версия панели: $latest (установлена $cur). Обновление: раздел «Безопасность»", 7 * 86400, false];
@@ -2792,7 +2889,7 @@ switch ($cmd) {
         break;
     case 'panel-update-check':
         $cur = trim((string) @file_get_contents('/opt/dewiar-panel/VERSION'));
-        run(['curl', '-fsSL', '-m', '8', 'https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/VERSION'], $o);
+        run(['curl', '-fsSL', '-m', '8', 'https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/VERSION?t=' . time()], $o);
         $latest = trim((string) $o);
         echo json_encode(['current' => $cur, 'latest' => preg_match('/^\d+\.\d+\.\d+$/', $latest) ? $latest : null]);
         break;
@@ -2815,7 +2912,7 @@ switch ($cmd) {
                 return (bool) preg_match('/^[^\s@]+@[^\s@]+$/', $l);
             })), 0, 300);
         }
-        echo json_encode(['enabled' => $c['enabled'], 'has_token' => $c['token'] !== '', 'chat_id' => $c['chat_id'], 'rules' => $c['rules'],
+        echo json_encode(['enabled' => $c['enabled'], 'has_token' => $c['token'] !== '', 'chat_id' => $c['chat_id'], 'bot' => (string) ($c['bot'] ?? ''), 'chat_name' => (string) ($c['chat_name'] ?? ''), 'rules' => $c['rules'],
             'mailboxes' => $c['mailboxes'], 'all_mailboxes' => $boxes,
             'last' => $st['last'] ?? 0, 'last_error' => $st['last_error'] ?? '', 'active' => array_column($st['keys'] ?? [], 'text')], JSON_UNESCAPED_UNICODE);
         break;
@@ -2824,6 +2921,12 @@ switch ($cmd) {
         break;
     case 'alerts-find-chat':
         alerts_find_chat();
+        break;
+    case 'alerts-connect':
+        alerts_connect();
+        break;
+    case 'alerts-disconnect':
+        alerts_disconnect();
         break;
     case 'alerts-test':
         [$ok, $res] = alerts_send('🖥 ' . gethostname() . "\n✅ Проверочное сообщение от Dewiar Server Panel. Оповещения настроены верно.");

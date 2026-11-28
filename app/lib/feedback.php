@@ -1,0 +1,322 @@
+<?php
+/**
+ * Обратная связь: сообщения об ошибках и идеи, отправка в центр обращений разработчика,
+ * ответы разработчика прямо в панели. Пользователь видит всё, что уходит с его сервера.
+ */
+declare(strict_types=1);
+
+function fb_dir(): string
+{
+    $d = cfg()['data_dir'] . '/feedback';
+    if (!is_dir($d)) {
+        @mkdir($d, 0700, true);
+    }
+    return $d;
+}
+
+function fb_load(string $id): ?array
+{
+    if (!preg_match('/^[a-f0-9]{10}$/', $id)) {
+        return null;
+    }
+    $t = json_decode((string) @file_get_contents(fb_dir() . "/$id.json"), true);
+    return is_array($t) ? $t : null;
+}
+
+function fb_save(array $t): void
+{
+    file_put_contents(fb_dir() . "/{$t['lid']}.json", json_encode($t, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE), LOCK_EX);
+}
+
+function fb_all(): array
+{
+    $out = [];
+    foreach (glob(fb_dir() . '/*.json') ?: [] as $f) {
+        $t = json_decode((string) file_get_contents($f), true);
+        if (is_array($t) && isset($t['lid'])) {
+            $out[] = $t;
+        }
+    }
+    usort($out, function ($a, $b) {
+        return $b['time'] <=> $a['time'];
+    });
+    return $out;
+}
+
+/** Случайный номер установки: по нему разработчик видит, что обращения пришли с одного сервера, но не знает с какого. */
+function install_id(): string
+{
+    $f = cfg()['data_dir'] . '/install-id';
+    $id = trim((string) @file_get_contents($f));
+    if (!preg_match('/^[a-f0-9]{16}$/', $id)) {
+        $id = bin2hex(random_bytes(8));
+        @file_put_contents($f, $id);
+    }
+    return $id;
+}
+
+/** Адрес центра обращений. Хранится в репозитории панели, чтобы его можно было сменить без обновления панелей. */
+function hub_url(): string
+{
+    $c = cfg();
+    if (isset($c['hub_url'])) {
+        return (string) $c['hub_url'];
+    }
+    $f = $c['data_dir'] . '/cache-hub.txt';
+    if (!is_file($f) || time() - filemtime($f) > 21600) {
+        $ctx = stream_context_create(['http' => ['timeout' => 6, 'ignore_errors' => true]]);
+        $u = trim((string) @file_get_contents('https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/HUB', false, $ctx));
+        if (preg_match('~^https://[A-Za-z0-9._\-]+(/[A-Za-z0-9._\-/]*)?$~', $u)) {
+            @file_put_contents($f, rtrim($u, '/') . '/');
+        } else {
+            @touch($f); // GitHub недоступен: остаёмся на прежнем адресе
+        }
+    }
+    $u = trim((string) @file_get_contents($f));
+    if ($u === '') { // адрес, пришедший вместе с панелью
+        $u = trim((string) @file_get_contents(__DIR__ . '/../HUB'));
+        $u = preg_match('~^https://[A-Za-z0-9._\-]+(/[A-Za-z0-9._\-/]*)?$~', $u) ? rtrim($u, '/') . '/' : '';
+    }
+    return $u;
+}
+
+function http_json(string $url, ?array $body = null, int $timeout = 12): ?array
+{
+    $opt = ['timeout' => $timeout, 'ignore_errors' => true, 'header' => "Content-Type: application/json\r\nUser-Agent: DewiarPanel/" . DSP_VERSION . "\r\n"];
+    if ($body !== null) {
+        $opt['method'] = 'POST';
+        $opt['content'] = (string) json_encode($body, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
+    }
+    $raw = @file_get_contents($url, false, stream_context_create(['http' => $opt]));
+    $d = json_decode((string) $raw, true);
+    return is_array($d) ? $d : null;
+}
+
+/** Отправка обращения в центр. Возвращает [успех, сообщение]. */
+function fb_send(array &$t): array
+{
+    $hub = hub_url();
+    if ($hub === '') {
+        return [false, 'Центр обращений ещё не подключён. Скачайте пакет и передайте его разработчику любым удобным способом.'];
+    }
+    $r = http_json($hub . 'api.php?a=submit', ['type' => $t['type'], 'text' => $t['text'], 'contact' => $t['contact'], 'page' => $t['page'],
+        'version' => DSP_VERSION, 'install' => install_id(), 'diag' => $t['diag']], 25);
+    if (!$r) {
+        return [false, 'Центр обращений не ответил. Обращение сохранено в панели, отправку можно повторить позже.'];
+    }
+    if (empty($r['ok'])) {
+        return [false, 'Центр обращений не принял сообщение: ' . (string) ($r['error'] ?? 'ошибка')];
+    }
+    $t['hub_id'] = (string) $r['id'];
+    $t['hub_key'] = (string) $r['key'];
+    $t['status'] = 'sent';
+    $t['sent'] = time();
+    fb_save($t);
+    return [true, 'Обращение отправлено. Ответ появится здесь же.'];
+}
+
+/** Забирает ответы разработчика. Возвращает true, если появились новые. */
+function fb_poll(array &$t): bool
+{
+    if (empty($t['hub_id']) || ($hub = hub_url()) === '') {
+        return false;
+    }
+    $r = http_json($hub . 'api.php?a=thread&id=' . $t['hub_id'] . '&key=' . $t['hub_key'], null, 6);
+    if (!$r || empty($r['ok'])) {
+        return false;
+    }
+    $new = count($r['messages']) > count($t['messages'] ?? []);
+    $last = $r['messages'] ? end($r['messages']) : null;
+    $t['messages'] = $r['messages'];
+    $t['status'] = $r['status'] === 'closed' ? 'closed' : ($r['status'] === 'answered' ? 'answered' : 'sent');
+    if ($new && $last && $last['from'] === 'dev') {
+        $t['unread'] = true;
+    }
+    $t['polled'] = time();
+    fb_save($t);
+    return $new;
+}
+
+/**
+ * Сколько обращений с непрочитанным ответом. С $poll = true (фоновый запрос страницы) не чаще раза
+ * в 20 минут спрашивает центр обращений о новых ответах; обычный показ страницы сеть не трогает.
+ */
+function fb_unread(bool $poll = false): int
+{
+    $all = fb_all();
+    $stamp = cfg()['data_dir'] . '/feedback-poll';
+    if ($poll && $all && (!is_file($stamp) || time() - filemtime($stamp) > 1200)) {
+        @touch($stamp);
+        $left = 5;
+        foreach ($all as $k => $t) {
+            if ($left > 0 && !empty($t['hub_id']) && ($t['status'] ?? '') !== 'closed' && time() - (int) $t['time'] < 90 * 86400) {
+                fb_poll($all[$k]);
+                $left--;
+            }
+        }
+    }
+    $n = 0;
+    foreach ($all as $t) {
+        $n += !empty($t['unread']) ? 1 : 0;
+    }
+    return $n;
+}
+
+function fb_package(array $t): array
+{
+    unset($t['hub_key']);
+    return ['dewiar_report' => 1] + $t;
+}
+
+function page_feedback(): void
+{
+    $types = ['bug' => ['Ошибка', 'bug', 'rose'], 'idea' => ['Идея', 'bulb', 'amber']];
+    $states = ['draft' => ['none', 'Черновик'], 'local' => ['warn', 'Не отправлено'], 'sent' => ['warn', 'Ждёт ответа'], 'answered' => ['ok', 'Есть ответ'], 'closed' => ['none', 'Закрыто']];
+    $admin = can('admin');
+    $result = null;
+    $op = form_post();
+    $id = (string) ($_GET['id'] ?? '');
+
+    if (isset($_GET['dl']) && ($t = fb_load((string) $_GET['dl']))) {
+        header('Content-Type: application/json; charset=utf-8');
+        header('Content-Disposition: attachment; filename="dewiar-' . $t['type'] . '-' . $t['lid'] . '.json"');
+        echo json_encode(fb_package($t), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT | JSON_INVALID_UTF8_SUBSTITUTE);
+        return;
+    }
+
+    if ($op === '!csrf') {
+        $result = [1, 'Сессия устарела, обновите страницу'];
+    } elseif ($op === 'prepare') {
+        $type = ($_POST['type'] ?? '') === 'idea' ? 'idea' : 'bug';
+        $text = trim((string) ($_POST['text'] ?? ''));
+        if (mb_strlen($text) < 5) {
+            $result = [1, 'Опишите подробнее: что вы делали и что получилось.'];
+        } else {
+            $t = ['lid' => bin2hex(random_bytes(5)), 'type' => $type, 'text' => mb_substr($text, 0, 6000), 'contact' => mb_substr(trim((string) ($_POST['contact'] ?? '')), 0, 200),
+                'page' => mb_substr(preg_replace('/[^a-z0-9_&=.\-]/i', '', (string) ($_POST['from'] ?? '')), 0, 80), 'time' => time(), 'status' => 'draft', 'messages' => [],
+                'version' => DSP_VERSION, 'diag' => null];
+            if ($admin && !empty($_POST['inc_diag'])) { // диагностику может приложить только администратор
+                @set_time_limit(120);
+                [$rc, $out] = helper(['diag-bundle'], (string) json_encode(['domains' => !empty($_POST['inc_domains']), 'nginx' => !empty($_POST['inc_nginx'])]));
+                $diag = json_decode($out, true);
+                $t['diag'] = is_array($diag) ? $diag : ['error' => mb_substr($out, 0, 2000)];
+                $t['diag']['browser'] = mb_substr((string) ($_SERVER['HTTP_USER_AGENT'] ?? ''), 0, 200);
+                $t['diag']['actions'] = array_map(function ($r) {
+                    return [date('c', (int) $r[0]), $r[3], $r[5]];
+                }, audit_read(25));
+            }
+            fb_save($t);
+            header('Location: ?p=feedback&id=' . $t['lid']);
+            exit;
+        }
+    } elseif (in_array($op, ['send', 'reply', 'delete', 'read'], true) && ($t = fb_load((string) ($_POST['id'] ?? '')))) {
+        $id = $t['lid'];
+        if ($op === 'send') {
+            [$ok, $msg] = fb_send($t);
+            if (!$ok && $t['status'] === 'draft') {
+                $t['status'] = 'local';
+                fb_save($t);
+            }
+            $result = [$ok ? 0 : 1, $msg];
+        } elseif ($op === 'reply') {
+            $text = trim((string) ($_POST['text'] ?? ''));
+            $r = ($text !== '' && !empty($t['hub_id'])) ? http_json(hub_url() . 'api.php?a=reply&id=' . $t['hub_id'] . '&key=' . $t['hub_key'], ['text' => mb_substr($text, 0, 6000)]) : null;
+            $result = !empty($r['ok']) ? [0, 'Сообщение отправлено.'] : [1, 'Не удалось отправить: ' . (string) ($r['error'] ?? 'центр обращений не ответил')];
+            fb_poll($t);
+        } elseif ($op === 'delete') {
+            @unlink(fb_dir() . "/{$t['lid']}.json");
+            header('Location: ?p=feedback');
+            exit;
+        }
+    }
+
+    ob_start();
+    if ($result) {
+        echo '<p class="' . ($result[0] === 0 ? 'ok-msg' : 'alert') . '">' . e($result[1]) . '</p>';
+    }
+
+    /* --- одно обращение --- */
+    if ($id !== '' && ($t = fb_load($id))) {
+        if (!empty($t['hub_id']) && time() - (int) ($t['polled'] ?? 0) > 20) {
+            fb_poll($t);
+        }
+        if (!empty($t['unread'])) {
+            $t['unread'] = false;
+            fb_save($t);
+        }
+        $st = $states[$t['status']] ?? $states['draft'];
+        $form = function (string $op, string $label, string $cls = '') use ($t): string {
+            return '<form method="post" action="?p=feedback&amp;id=' . e($t['lid']) . '" style="display:inline">' . csrf_field() . '<input type="hidden" name="op" value="' . $op . '"><input type="hidden" name="id" value="' . e($t['lid'])
+                . '"><button class="btn ' . $cls . '" type="submit">' . $label . '</button></form>';
+        };
+        echo '<p><a class="btn" href="?p=feedback">← Все обращения</a></p>';
+        echo '<section class="panel"><div class="fb-meta">' . icon($types[$t['type']][1], $types[$t['type']][2], 26) . '<b>' . $types[$t['type']][0] . '</b><span class="badge ' . $st[0] . '">' . $st[1] . '</span><span class="muted">'
+            . date('d.m.Y H:i', (int) $t['time']) . '</span></div><div class="bubble me">' . nl2br(e($t['text'])) . '</div>';
+        foreach ($t['messages'] as $m) {
+            echo '<div class="bubble ' . ($m['from'] === 'dev' ? 'dev' : 'me') . '"><small>' . ($m['from'] === 'dev' ? 'Разработчик' : 'Вы') . ' · ' . date('d.m.Y H:i', (int) $m['time']) . '</small>' . nl2br(e($m['text'])) . '</div>';
+        }
+        echo '</section>';
+        if (in_array($t['status'], ['draft', 'local'], true)) {
+            $hub = hub_url();
+            echo '<section class="panel"><h2>Что будет отправлено</h2><p>' . ($hub !== '' ? 'Сообщение уйдёт разработчику панели на <span class="mono">' . e((string) parse_url($hub, PHP_URL_HOST)) . '</span>.' : 'Центр обращений ещё не подключён: скачайте пакет и передайте разработчику.')
+                . ' Вместе с текстом отправляются версия панели и название страницы.' . ($t['diag'] ? ' Ниже — диагностика, которую вы приложили. Пароли, токены, ключи и почтовые адреса из неё вырезаны.' : ' Диагностика не приложена.') . '</p>';
+            if ($t['diag']) {
+                echo '<details><summary class="muted" style="cursor:pointer">Показать диагностику целиком (' . number_format(strlen((string) json_encode($t['diag'])) / 1024, 0, ',', ' ') . ' КБ)</summary><pre class="code" style="margin-top:10px">'
+                    . e((string) json_encode($t['diag'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT | JSON_INVALID_UTF8_SUBSTITUTE)) . '</pre></details>';
+            }
+            echo '<div class="fb-actions">' . ($hub !== '' ? $form('send', $t['status'] === 'local' ? 'Повторить отправку' : 'Отправить', 'primary') : '')
+                . '<a class="btn" href="?p=feedback&amp;dl=' . e($t['lid']) . '">Скачать пакет</a>' . $form('delete', 'Удалить', 'danger') . '</div></section>';
+        } else {
+            if ($t['status'] !== 'closed') {
+                echo '<form class="panel form" method="post" action="?p=feedback&amp;id=' . e($t['lid']) . '">' . csrf_field() . '<input type="hidden" name="op" value="reply"><input type="hidden" name="id" value="' . e($t['lid']) . '">'
+                    . '<label>Дополнить или ответить<textarea name="text" rows="3" required></textarea></label><div><button class="btn primary" type="submit">Отправить</button></div></form>';
+            }
+            echo '<div class="fb-actions"><a class="btn" href="?p=feedback&amp;dl=' . e($t['lid']) . '">Скачать пакет</a>' . $form('delete', 'Убрать из списка') . '</div>';
+        }
+        layout($types[$t['type']][0], 'feedback', (string) ob_get_clean());
+        return;
+    }
+
+    /* --- новое обращение --- */
+    $new = (string) ($_GET['new'] ?? ($op === 'prepare' ? ($_POST['type'] ?? '') : ''));
+    if ($new === 'bug' || $new === 'idea') {
+        $bug = $new === 'bug';
+        echo '<p><a class="btn" href="?p=feedback">← Все обращения</a></p><form class="panel form wide" method="post" action="?p=feedback">' . csrf_field()
+            . '<input type="hidden" name="op" value="prepare"><input type="hidden" name="type" value="' . $new . '"><input type="hidden" name="from" value="' . e((string) ($_GET['from'] ?? ($_POST['from'] ?? ''))) . '">'
+            . '<label>' . ($bug ? 'Что пошло не так' : 'Ваша идея') . '<textarea name="text" rows="6" required autofocus placeholder="' . ($bug ? 'Что вы делали, что ожидали увидеть и что получилось. Текст ошибки, если он был.' : 'Что добавить или сделать удобнее и зачем это вам.') . '">'
+            . e((string) ($_POST['text'] ?? '')) . '</textarea></label>'
+            . '<label>Как с вами связаться <span class="muted">необязательно: ответ и так придёт в панель</span><input name="contact" placeholder="почта или Telegram" value="' . e((string) ($_POST['contact'] ?? '')) . '"></label>';
+        if ($admin) {
+            echo '<fieldset><legend>Приложить диагностику</legend>'
+                . '<label class="check"><input type="checkbox" name="inc_diag" value="1"' . ($bug ? ' checked' : '') . '> Сведения о сервере: версии, службы, журнал панели, последние действия</label>'
+                . '<label class="check"><input type="checkbox" name="inc_domains" value="1"' . ($bug ? ' checked' : '') . '> Включить настоящие имена сайтов <span class="muted">без галочки они заменяются на site1, site2…</span></label>'
+                . '<label class="check"><input type="checkbox" name="inc_nginx" value="1"> Конфигурация nginx целиком <span class="muted">нужна, если панель неверно показывает сайты</span></label>'
+                . '<span class="muted">Пароли, токены, ключи и почтовые адреса вырезаются автоматически. Файлы сайтов, базы данных и письма не отправляются никогда. На следующем шаге вы увидите всё, что уйдёт, и сможете отказаться.</span></fieldset>';
+        }
+        echo '<div class="form-foot"><span class="muted">Сначала покажем, что будет отправлено.</span><button class="btn primary" type="submit">Далее</button></div></form>';
+        layout($bug ? 'Сообщить об ошибке' : 'Предложить идею', 'feedback', (string) ob_get_clean(), $bug ? 'Опишите проблему: сообщение уйдёт разработчику панели, ответ придёт сюда же.' : 'Расскажите, чего не хватает: ответ разработчика придёт сюда же.');
+        return;
+    }
+
+    /* --- список --- */
+    echo '<div class="toolbar"><span class="grow"></span><a class="btn primary" href="?p=feedback&amp;new=bug">' . icon('bug', 'rose', 20) . ' Сообщить об ошибке</a><a class="btn" href="?p=feedback&amp;new=idea">' . icon('bulb', 'amber', 20) . ' Предложить идею</a></div>';
+    $all = fb_all();
+    foreach ($all as $k => $t) {
+        if (!empty($t['hub_id']) && $t['status'] !== 'closed' && time() - (int) ($t['polled'] ?? 0) > 120) {
+            fb_poll($all[$k]);
+        }
+    }
+    if (!$all) {
+        echo '<section class="panel"><p class="muted">Обращений пока нет. Если что-то работает не так или чего-то не хватает, напишите: кнопки с жучком и лампочкой есть на каждой странице.</p></section>';
+    } else {
+        echo '<section class="panel"><ul class="fb-list">';
+        foreach ($all as $t) {
+            $st = $states[$t['status']] ?? $states['draft'];
+            echo '<li><a href="?p=feedback&amp;id=' . e($t['lid']) . '"' . (!empty($t['unread']) ? ' class="unread"' : '') . '>' . icon($types[$t['type']][1], $types[$t['type']][2], 24)
+                . '<span class="t">' . e(mb_substr((string) preg_replace('/\s+/', ' ', $t['text']), 0, 100)) . '</span><span class="muted">' . date('d.m.Y', (int) $t['time']) . '</span><span class="badge ' . $st[0] . '">' . $st[1]
+                . (!empty($t['unread']) ? ' · новое' : '') . '</span></a></li>';
+        }
+        echo '</ul></section>';
+    }
+    layout('Обращения', 'feedback', (string) ob_get_clean(), 'Ваши сообщения разработчику панели и его ответы.');
+}

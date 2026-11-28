@@ -906,6 +906,92 @@ function docker_logs(string $id): void
     exit(0);
 }
 
+/* ---------- Диагностический пакет для обращения к разработчику ---------- */
+
+/** Вырезает из текста пароли, токены, ключи и почтовые адреса. */
+function scrub(string $t): string
+{
+    $t = preg_replace('/-----BEGIN [A-Z ]+-----.*?-----END [A-Z ]+-----/s', '[ключ скрыт]', $t) ?? $t;
+    $t = preg_replace('/\b\d{6,12}:[A-Za-z0-9_\-]{30,60}\b/', '[токен скрыт]', $t) ?? $t;
+    $t = preg_replace('~(https?://)[^/@\s]+@~i', '$1[скрыто]@', $t) ?? $t;
+    $t = preg_replace('/([?&](?:t|token|key|csrf|password|pass|secret)=)[^&\s"\']+/i', '$1[скрыто]', $t) ?? $t;
+    $t = preg_replace('/(\b[^\s=:]*(?:password|passwd|secret|token|api[_-]?key|authorization|auth_basic_user_file)[^\s=:]*["\']?[ \t]*[=:]?[ \t]*)[^\n;]+/i', '$1[скрыто]', $t) ?? $t;
+    $t = preg_replace('/[A-Za-z0-9._%+\-]+@([A-Za-z0-9.\-]+\.[a-z]{2,})/i', '***@$1', $t) ?? $t;
+    return $t;
+}
+
+function tail_log(array $cmd, int $max = 12000): string
+{
+    run($cmd, $o);
+    return scrub(mb_substr((string) $o, -$max));
+}
+
+function diag_bundle(array $opt): array
+{
+    $os = preg_match('/^PRETTY_NAME="?([^"\n]+)/m', (string) @file_get_contents('/etc/os-release'), $m) ? $m[1] : PHP_OS;
+    run([NGINX_BIN, '-v'], $nv);
+    $ab = which(['apache2', 'httpd']);
+    $av = '';
+    if ($ab) {
+        run([$ab, '-v'], $av);
+    }
+    $tools = [];
+    foreach (['curl', 'tar', 'git', 'ufw', 'fail2ban-client', 'docker', 'doveadm', 'exim4', 'postqueue', 'proftpd', 'mariadb', 'mysql', 'apt-get', 'yum', 'ss', 'runuser', 'ssh-keygen', 'nvidia-smi'] as $t) {
+        if (which([$t])) {
+            $tools[] = $t;
+        }
+    }
+    $units = [];
+    foreach (['dewiar-panel.service', 'dewiar-metrics.timer', 'dewiar-alerts.timer', 'dewiar-backup.timer'] as $u) {
+        run(['systemctl', 'is-active', $u], $st);
+        $units[$u] = trim((string) $st);
+    }
+    run(['systemctl', 'show', '-p', 'NRestarts', '--value', 'dewiar-panel.service'], $restarts);
+    run(['df', '-hP', '-x', 'tmpfs', '-x', 'devtmpfs', '-x', 'squashfs', '-x', 'overlay'], $df);
+    $d = ['generated' => date('c'), 'panel' => trim((string) @file_get_contents('/opt/dewiar-panel/VERSION')), 'os' => $os, 'kernel' => php_uname('r'), 'php_panel' => PHP_VERSION,
+        'php_ext' => array_values(array_intersect(['mbstring', 'openssl', 'curl', 'zlib', 'posix', 'iconv', 'json'], array_map('strtolower', get_loaded_extensions()))),
+        'nginx' => trim((string) $nv), 'apache' => trim(explode("\n", (string) $av)[0]), 'tools' => $tools, 'units' => $units, 'panel_restarts' => trim((string) $restarts),
+        'acme' => is_executable(ACME), 'disk' => trim((string) $df), 'load' => sys_getloadavg(), 'services' => list_services()];
+
+    $names = [];
+    $rc = run([NGINX_BIN, '-T'], $dump);
+    if (strpos((string) $dump, '# configuration file ') === false) {
+        $d['nginx_error'] = scrub(mb_substr((string) $dump, 0, 3000));
+    } else {
+        $sites = [];
+        foreach (load_sites(true) as $s) {
+            $names = array_merge($names, $s['names']);
+            $sites[] = ['domain' => $s['domain'], 'names' => count($s['names']), 'ssl' => $s['ssl'], 'cert' => $s['cert'] ? basename(dirname($s['cert'])) . '/' . basename($s['cert']) : null,
+                'cert_days' => $s['cert_info'] ? (int) floor(($s['cert_info']['not_after'] - time()) / 86400) : null, 'issuer' => $s['cert_info']['issuer'] ?? null,
+                'root' => $s['root'], 'root_exists' => $s['root'] ? is_dir($s['root']) : false, 'backend' => $s['backend'], 'wildcard' => $s['wildcard'], 'managed' => $s['managed'], 'files' => $s['files']];
+        }
+        $d['sites'] = $sites;
+        $o = site_options();
+        unset($o['domains']);
+        $d['site_options'] = $o;
+        if (!empty($opt['nginx'])) {
+            $d['nginx_config'] = mb_substr(scrub((string) $dump), 0, 300000);
+        }
+    }
+    $d['log_panel'] = tail_log(['journalctl', '-u', 'dewiar-panel', '-n', '150', '--no-pager', '-o', 'short-iso']);
+    $d['log_alerts'] = tail_log(['journalctl', '-u', 'dewiar-alerts', '-n', '25', '--no-pager', '-o', 'short-iso'], 4000);
+    $d['log_backup'] = tail_log(['journalctl', '-u', 'dewiar-backup', '-n', '25', '--no-pager', '-o', 'short-iso'], 4000);
+    if (empty($opt['domains']) && $names) { // имена сайтов заменяются на условные
+        $names = array_values(array_unique($names));
+        usort($names, function ($a, $b) {
+            return strlen($b) <=> strlen($a);
+        });
+        $map = [];
+        foreach ($names as $i => $n) {
+            $map[$n] = 'site' . ($i + 1) . '.example';
+        }
+        $json = strtr((string) json_encode($d, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE), $map);
+        $d = json_decode($json, true) ?: $d;
+        $d['domains_hidden'] = true;
+    }
+    return $d;
+}
+
 /* ---------- Разбор команд ---------- */
 
 function ext_dispatch(string $cmd, array $argv): bool
@@ -915,6 +1001,9 @@ function ext_dispatch(string $cmd, array $argv): bool
     };
     $json = JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE;
     switch ($cmd) {
+        case 'diag-bundle':
+            echo json_encode(diag_bundle(stdin_json()), $json);
+            return true;
         case 'users':
             $u = [];
             foreach (users_read() as $login => $x) {

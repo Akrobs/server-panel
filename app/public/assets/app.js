@@ -35,8 +35,9 @@
     cancel.addEventListener('click', function () {
       dlg.close();
       if (!done) return;
+      // Открываем страницу заново обычным переходом: location.reload() повторно отправил бы только что сохранённую форму.
       if (success && pending.next) location.href = pending.next;
-      else location.reload();
+      else location.replace(location.pathname + location.search);
     });
     ok.addEventListener('click', function () {
       if (!pending) return;
@@ -73,6 +74,14 @@
           done = true;
         });
     });
+  }
+
+  /* Ответы разработчика на обращения: проверяем в фоне, страницу это не задерживает */
+  var fbNew = document.getElementById('fb-new');
+  if (fbNew) {
+    fetch('?p=fbpoll', { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (j) {
+      if (j.unread > 0) { fbNew.hidden = false; fbNew.textContent = 'Ответ разработчика' + (j.unread > 1 ? ': ' + j.unread : ''); }
+    }).catch(function () {});
   }
 
   /* Быстрый поиск: Ctrl+K или кнопка в меню */
