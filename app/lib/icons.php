@@ -24,6 +24,9 @@ const ICONS = [
     'mail' => ['<rect x="6" y="10" width="36" height="28" rx="7"/>', '<rect x="6" y="10" width="36" height="28" rx="7"/><path d="M8.500 15l15.500 12 15.500-12"/>'],
     'dns' => ['<circle cx="24" cy="24" r="17"/>', '<circle cx="24" cy="24" r="17"/><ellipse cx="24" cy="24" rx="7.500" ry="17"/><path d="M7 24h34"/>'],
     'exit' => ['', '<path d="M20 8h-7a5 5 0 0 0-5 5v22a5 5 0 0 0 5 5h7"/><path d="M19 24h21M32 16l8 8-8 8"/>'],
+    'bell' => ['<path d="M12 34h24l-3-5.500V21a9 9 0 0 0-18 0v7.500z"/>', '<path d="M12 34h24l-3-5.500V21a9 9 0 0 0-18 0v7.500z"/><path d="M20 38.500a4 4 0 0 0 8 0"/><path d="M24 8v4"/>'],
+    'cpu' => ['<rect x="11" y="11" width="26" height="26" rx="6"/>', '<rect x="11" y="11" width="26" height="26" rx="6"/><rect x="19" y="19" width="10" height="10" rx="2.500"/><path d="M18 6v5M30 6v5M18 37v5M30 37v5M6 18h5M6 30h5M37 18h5M37 30h5"/>'],
+    'stats' => ['<rect x="8" y="24" width="8" height="16" rx="3"/><rect x="20" y="9" width="8" height="31" rx="3"/><rect x="32" y="17" width="8" height="23" rx="3"/>', '<rect x="8" y="24" width="8" height="16" rx="3"/><rect x="20" y="9" width="8" height="31" rx="3"/><rect x="32" y="17" width="8" height="23" rx="3"/>'],
     'help' => ['<circle cx="24" cy="24" r="17"/>', '<circle cx="24" cy="24" r="17"/><path d="M19 19.500a5 5 0 1 1 7.300 4.400c-1.600.900-2.300 1.900-2.300 3.600"/><path d="M24 33.500h.1"/>'],
 ];
 

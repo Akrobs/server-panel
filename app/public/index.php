@@ -77,6 +77,10 @@ if ($page === 'api') {
         'mail_flush' => ['mail-flush'],
         'mail_clear_frozen' => ['mail-clear-frozen'],
         'panel_update' => ['panel-update'],
+        'panel_check' => ['panel-update-check'],
+        'alerts_find_chat' => ['alerts-find-chat'],
+        'alerts_test' => ['alerts-test'],
+        'alerts_run' => ['alerts-run'],
         'sec_refresh' => ['sec-refresh'],
         'sec_upgrade' => ['sec-upgrade'],
         'sec_http2_off' => ['sec-http2-off'],
@@ -117,6 +121,15 @@ switch ($page) {
     case 'security':
         page_security();
         break;
+    case 'analytics':
+        page_analytics();
+        break;
+    case 'alerts':
+        page_alerts();
+        break;
+    case 'processes':
+        page_processes();
+        break;
     case 'backups':
         page_backups();
         break;
@@ -150,6 +163,7 @@ function render_login(?string $error): void
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Вход — Dewiar Server Panel</title>
+<link rel="icon" href="/assets/favicon.ico" sizes="any">
 <link rel="stylesheet" href="/assets/style.css">
 </head>
 <body class="login-body">
@@ -169,9 +183,10 @@ function layout(string $title, string $active, string $body, string $intro = '')
 {
     $groups = [
         '' => ['overview' => ['Главная', 'home', 'teal']],
-        'Сайты' => ['domains' => ['Сайты и SSL', 'sites', 'blue'], 'dns' => ['DNS', 'dns', 'sky'], 'ftp' => ['FTP', 'ftp', 'amber']],
+        'Сайты' => ['domains' => ['Сайты и SSL', 'sites', 'blue'], 'analytics' => ['Аналитика', 'stats', 'teal'], 'dns' => ['DNS', 'dns', 'sky'], 'ftp' => ['FTP', 'ftp', 'amber']],
         'Данные' => ['databases' => ['Базы данных', 'db', 'violet'], 'backups' => ['Резервные копии', 'backup', 'green']],
-        'Сервер' => ['services' => ['Службы', 'services', 'orange'], 'cron' => ['Планировщик', 'cron', 'blue'], 'mail' => ['Почта', 'mail', 'violet'], 'security' => ['Безопасность', 'shield', 'rose']],
+        'Сервер' => ['services' => ['Службы', 'services', 'orange'], 'cron' => ['Планировщик', 'cron', 'blue'], 'mail' => ['Почта', 'mail', 'violet'],
+            'processes' => ['Процессы', 'cpu', 'sky'], 'alerts' => ['Оповещения', 'bell', 'amber'], 'security' => ['Безопасность', 'shield', 'rose']],
         'Помощь' => ['help' => ['Справка', 'help', 'sky']],
     ];
     ?><!doctype html>
@@ -181,6 +196,7 @@ function layout(string $title, string $active, string $body, string $intro = '')
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="csrf" content="<?= e($_SESSION['csrf']) ?>">
 <title><?= e($title) ?> — Dewiar Server Panel</title>
+<link rel="icon" href="/assets/favicon.ico" sizes="any">
 <link rel="stylesheet" href="/assets/style.css">
 </head>
 <body>
@@ -198,7 +214,7 @@ function layout(string $title, string $active, string $body, string $intro = '')
   <form method="post" action="?p=logout" class="user">
     <input type="hidden" name="csrf" value="<?= e($_SESSION['csrf']) ?>">
     <span class="avatar" aria-hidden="true"><?= e(mb_strtoupper(mb_substr((string) $_SESSION['user'], 0, 1))) ?></span>
-    <span class="user-name"><?= e($_SESSION['user']) ?><small>версия <?= DSP_VERSION ?></small></span>
+    <span class="user-name"><?= e($_SESSION['user']) ?><small><a href="?p=security#panel-update" title="Проверить обновления панели">версия <?= DSP_VERSION ?></a></small></span>
     <button class="btn icon-btn" type="submit" title="Выйти" aria-label="Выйти"><?= icon('exit', 'rose', 20) ?></button>
   </form>
 </aside>
@@ -250,7 +266,7 @@ function page_overview(): void
     $upd = count($sec['data']['updates']['web'] ?? []);
     $down = 0;
     foreach ($services['data'] ?? [] as $sv) {
-        $down += $sv['active'] === 'active' ? 0 : 1;
+        $down += svc_state($sv)[0] === 'bad' ? 1 : 0;
     }
     $h = (int) date('G');
     $hello = $h < 5 ? 'Доброй ночи' : ($h < 12 ? 'Доброе утро' : ($h < 18 ? 'Добрый день' : 'Добрый вечер'));
@@ -265,11 +281,14 @@ function page_overview(): void
         ['?p=ftp', 'ftp', 'amber', 'FTP', 'доступ к файлам', 0, ''],
         ['?p=mail', 'mail', 'violet', 'Почта', 'очередь и ящики', 0, ''],
         ['?p=cron', 'cron', 'blue', 'Планировщик', 'задания cron', 0, ''],
+        ['?p=analytics', 'stats', 'teal', 'Аналитика', 'посещения сайтов', 0, ''],
+        ['?p=processes', 'cpu', 'sky', 'Процессы', 'кто нагружает сервер', 0, ''],
+        ['?p=alerts', 'bell', 'amber', 'Оповещения', 'Telegram', 0, ''],
         ['?p=services', 'services', 'orange', 'Службы', 'перезапуск и статус', $down, 'остановлено'],
         ['?p=services', 'server', 'amber', 'Сервер', 'перезагрузка', 0, ''],
         ['?p=security', 'shield', 'rose', 'Безопасность', 'уязвимости', $secBad + $secWarn, 'требуют внимания'],
         ['?p=security', 'update', 'blue', 'Обновления', 'nginx, Apache, PHP', $upd, 'доступно'],
-        ['#charts', 'chart', 'teal', 'Графики', 'нагрузка за период', 0, ''],
+        ['#charts', 'chart', 'green', 'Графики', 'нагрузка сервера', 0, ''],
         ['?p=help', 'help', 'sky', 'Справка', 'как всё работает', 0, ''],
     ];
 
@@ -289,10 +308,17 @@ function page_overview(): void
     }
     echo '</div>';
 
-    echo '<div class="stats">';
-    echo gauge('Процессор', (float) $cpuNow, 'нагрузка ' . number_format((float) $s['load'][0], 2, ',', '') . ' / ' . $s['cpus'] . ' ядер');
-    echo gauge('Память', $s['mem_total'] ? $s['mem_used'] / $s['mem_total'] : 0, fmt_bytes((float) $s['mem_used']) . ' из ' . fmt_bytes((float) $s['mem_total']));
-    echo gauge('Диск /', $s['disk_total'] ? $s['disk_used'] / $s['disk_total'] : 0, fmt_bytes($s['disk_used']) . ' из ' . fmt_bytes($s['disk_total']));
+    $temp = cpu_temp();
+    $gpus = gpu_stats();
+    echo '<div class="stats gauges">';
+    echo gauge('Процессор', (float) $cpuNow, 'нагрузка ' . number_format((float) $s['load'][0], 2, ',', '') . ' при ' . $s['cpus'] . ' ядрах', $temp !== null ? 'температура ' . $temp . ' °C' : '');
+    echo gauge('Оперативная память', $s['mem_total'] ? $s['mem_used'] / $s['mem_total'] : 0, 'занято ' . fmt_bytes((float) $s['mem_used']) . ' из ' . fmt_bytes((float) $s['mem_total']));
+    echo gauge('Диск (системный раздел)', $s['disk_total'] ? $s['disk_used'] / $s['disk_total'] : 0, 'занято ' . fmt_bytes($s['disk_used']) . ' из ' . fmt_bytes($s['disk_total']));
+    foreach ($gpus as $i => $g) {
+        echo gauge('Видеокарта' . (count($gpus) > 1 ? ' ' . ($i + 1) : '') . ': ' . $g['name'], $g['util'] / 100,
+            'видеопамять ' . fmt_bytes($g['mem_used']) . ' из ' . fmt_bytes($g['mem_total']),
+            trim(($g['temp'] !== null ? $g['temp'] . ' °C' : '') . ($g['power'] !== null ? ' · ' . round($g['power']) . ' Вт' : ''), ' ·'));
+    }
     echo '</div>';
 
     echo '<div class="toolbar" id="charts"><h2 class="grow">Нагрузка за период</h2><div class="seg" role="group" aria-label="Период">';
@@ -301,9 +327,15 @@ function page_overview(): void
     }
     echo '</div></div><div class="charts">';
     echo chart_card('Процессор', $rows, [['col' => 1, 'label' => 'Процессор', 'color' => CHART_C1]], 'pct', $range);
-    echo chart_card('Память', $rows, [['col' => 2, 'label' => 'Память', 'color' => CHART_C1]], 'pct', $range);
+    echo chart_card('Оперативная память', $rows, [['col' => 2, 'label' => 'Память', 'color' => CHART_C1]], 'pct', $range);
     echo chart_card('Средняя нагрузка', $rows, [['col' => 3, 'label' => 'Нагрузка', 'color' => CHART_C1]], 'num', $range);
     echo chart_card('Сеть', $rows, [['col' => 4, 'label' => 'Входящий', 'color' => CHART_C1], ['col' => 5, 'label' => 'Исходящий', 'color' => CHART_C2]], 'rate', $range);
+    if ($last && isset($last[6]) && $last[6] >= 0) {
+        $gr = array_values(array_filter($rows, function ($r) {
+            return isset($r[6]) && $r[6] >= 0;
+        }));
+        echo chart_card('Видеокарта', $gr, [['col' => 6, 'label' => 'Загрузка', 'color' => CHART_C1], ['col' => 7, 'label' => 'Видеопамять', 'color' => CHART_C2]], 'pct', $range);
+    }
     echo '</div><div class="two">';
 
     echo '<section class="panel"><h2>Сертификаты</h2>';
@@ -348,9 +380,8 @@ function page_overview(): void
     } else {
         echo '<ul class="list">';
         foreach ($services['data'] as $sv) {
-            $on = $sv['active'] === 'active';
-            echo '<li><span>' . e(preg_replace('/\.service$/', '', $sv['unit'])) . '</span><span class="badge '
-                . ($on ? 'ok' : 'bad') . '">' . ($on ? 'Работает' : 'Остановлена') . '</span></li>';
+            $ss = svc_state($sv);
+            echo '<li><span>' . e(preg_replace('/\.service$/', '', $sv['unit'])) . '</span><span class="badge ' . $ss[0] . '">' . $ss[1] . '</span></li>';
         }
         echo '</ul>';
     }
@@ -614,10 +645,9 @@ function page_services(): void
     } else {
         echo '<section class="panel"><table><thead><tr><th>Служба</th><th>Состояние</th><th>Автозапуск</th><th></th></tr></thead><tbody>';
         foreach ($services['data'] as $sv) {
-            $on = $sv['active'] === 'active';
+            $ss = svc_state($sv);
             $name = (string) preg_replace('/\.service$/', '', $sv['unit']);
-            echo '<tr><td><b>' . e($name) . '</b></td><td><span class="badge ' . ($on ? 'ok' : 'bad') . '">'
-                . ($on ? 'Работает' : 'Остановлена') . '</span></td><td>' . ($sv['enabled'] === 'enabled' ? 'Включён' : e($sv['enabled'])) . '</td><td class="right">';
+            echo '<tr><td><b>' . e($name) . '</b></td><td><span class="badge ' . $ss[0] . '">' . $ss[1] . '</span></td><td>' . ($sv['enabled'] === 'enabled' ? 'Включён' : e($sv['enabled'])) . '</td><td class="right">';
             if (preg_match('/^(nginx|apache2|httpd|(fp2-)?php[0-9.]*-?fpm)$/', $name)) {
                 echo action_btn('', 'service_reload', $sv['unit'], 'Перечитать конфиг', 'Перечитать конфигурацию ' . $name,
                     'Служба ' . $name . ' применит новые настройки без остановки. Сайты не прерываются.') . ' ';
@@ -640,13 +670,48 @@ function page_help(): void
     ob_start();
     ?>
 <nav class="toc">
-  <a href="#overview">Обзор и графики</a><a href="#ssl">Сайты и SSL</a><a href="#wildcard">Wildcard-сертификаты</a><a href="#newsite">Новый сайт</a>
+  <a href="#update">Обновление панели</a><a href="#overview">Обзор и графики</a><a href="#analytics">Аналитика</a><a href="#alerts">Оповещения</a><a href="#ssl">Сайты и SSL</a><a href="#wildcard">Wildcard-сертификаты</a><a href="#newsite">Новый сайт</a>
   <a href="#editor">Редактор настроек</a><a href="#db">Базы данных</a><a href="#backups">Резервные копии</a><a href="#cron">Планировщик</a><a href="#ftp">FTP</a><a href="#mail">Почта</a><a href="#dnshelp">DNS</a><a href="#services">Службы и сервер</a><a href="#vuln">Уязвимости и обновления</a><a href="#security">Доступ к панели</a><a href="#trouble">Если что-то не работает</a>
 </nav>
 
+<section class="panel help" id="update"><h2>Обновление панели</h2>
+<p>Улучшения выходят новыми версиями. Панель проверяет их сама и сообщает на главной странице, когда версия появилась.</p>
+<ul>
+  <li><b>В панели:</b> раздел «Безопасность», блок «Обновление панели», кнопка «Обновить панель». «Проверить сейчас» узнаёт о новой версии немедленно.</li>
+  <li><b>В терминале сервера:</b> <span class="mono">dewiar-panel update</span></li>
+  <li>Обновление занимает около минуты. Сайты, логин, пароль и все настройки сохраняются.</li>
+  <li>Номер установленной версии показан внизу слева под именем пользователя.</li>
+</ul></section>
+
+<section class="panel help" id="analytics"><h2>Аналитика</h2>
+<ul>
+  <li>Панель читает журналы посещений nginx и показывает запросы, посетителей, трафик и ошибки по каждому сайту за сутки или неделю.</li>
+  <li><b>Посетители</b> считаются по уникальным адресам. Несколько человек за одним роутером видны как один посетитель.</li>
+  <li><b>Боты</b> — поисковые роботы, сканеры и программы. Высокая доля ботов на небольшом сайте — обычное дело.</li>
+  <li><b>Ошибки 5xx</b> означают сбой на стороне сайта. <b>404</b> — запросы несуществующих страниц, часто это сканеры, ищущие уязвимости.</li>
+  <li>Данные берутся из последних 24 МБ журнала каждого сайта. На очень посещаемых сайтах неделя может быть показана не полностью.</li>
+  <li>Счётчики на сайты ставить не нужно, сторонним сервисам ничего не передаётся.</li>
+</ul></section>
+
+<section class="panel help" id="alerts"><h2>Оповещения в Telegram</h2>
+<ol>
+  <li>В Telegram откройте <b>@BotFather</b>, отправьте <span class="mono">/newbot</span>, придумайте имя. В ответ придёт токен.</li>
+  <li>В панели откройте «Оповещения», вставьте токен и нажмите «Сохранить».</li>
+  <li>Откройте своего нового бота в Telegram и нажмите «Запустить».</li>
+  <li>В панели нажмите «Найти мой чат», затем «Проверочное сообщение».</li>
+  <li>Включите оповещения и отметьте нужные события.</li>
+</ol>
+<ul>
+  <li>Проверки идут каждые 5 минут. О каждой проблеме приходит одно сообщение, повтор — только если она не устранена через несколько часов.</li>
+  <li>Когда проблема исчезает (служба поднялась, место освободилось), приходит сообщение «Больше не актуально».</li>
+  <li>Чтобы получать оповещения в группу, добавьте бота в группу, напишите там любое сообщение и нажмите «Найти мой чат».</li>
+  <li>Токен хранится только на вашем сервере и в панели после сохранения не показывается.</li>
+</ul></section>
+
 <section class="panel help" id="overview"><h2>Обзор и графики</h2>
 <ul>
-  <li><b>Кольца</b> показывают, какая часть процессора, памяти и диска занята сейчас. Состояние подписано словами: «В норме» до 75%, «Высоко» до 90%, «Критично» выше.</li>
+  <li><b>Видеокарты</b> NVIDIA показываются автоматически, если на сервере есть <span class="mono">nvidia-smi</span>: загрузка, видеопамять, температура, потребление. Раздел «Процессы» показывает, какие программы нагружают сервер.</li>
+  <li><b>Кольца</b> показывают, какая часть процессора, оперативной памяти и диска занята сейчас. Состояние подписано словами: «В норме» до 75%, «Высоко» до 90%, «Критично» выше.</li>
   <li><b>Графики</b> строятся по замерам раз в минуту, история хранится 7 дней. Период переключается кнопками «1 час», «24 часа», «7 дней». Наведите курсор на график, чтобы увидеть значение в конкретный момент.</li>
   <li><b>Средняя нагрузка</b> сравнивается с числом ядер. Если она долго выше числа ядер, серверу не хватает мощности.</li>
   <li><b>Сертификаты</b>: полоса показывает, сколько доменов в каждом состоянии. В списке ниже только те, которым осталось меньше 30 дней.</li>
@@ -782,7 +847,7 @@ function page_help(): void
 <ul>
   <li>Панель работает по HTTP и рассчитана на доступ из локальной сети. Не открывайте её порт в интернет.</li>
   <li>После 5 неверных паролей вход блокируется на 5 минут.</li>
-  <li>Сменить логин, пароль, адрес или порт: по SSH выполните <span class="mono">dewiar-panel password</span>.</li>
+  <li>Сменить пароль: по SSH выполните <span class="mono">dewiar-panel password</span>. Сменить адрес, порт или логин: <span class="mono">dewiar-panel setup</span>.</li>
 </ul></section>
 
 <section class="panel help" id="trouble"><h2>Если что-то не работает</h2>
@@ -875,21 +940,10 @@ function page_security(): void
         echo sec_card('Apache', $v, $st[0], $st[1], $lines, $btn);
     }
 
-    $fixed = ['8.2' => '8.2.36', '8.3' => '8.3.37', '8.4' => '8.4.28', '8.5' => '8.5.13'];
     foreach ($d['php'] as $p) {
         $v = $p['version'];
-        $br = implode('.', array_slice(explode('.', $v), 0, 2));
-        $lines = ['Выпуск исправлений от 19.11.2026: 8.2.36, 8.3.37, 8.4.28, 8.5.13. Критические ошибки в сессиях и PHP-FPM.', origin_line($p)];
-        if ($p['backport'] || version_compare($br, '8.6', '>=') || (isset($fixed[$br]) && version_compare($v, $fixed[$br], '>='))) {
-            $st = ['ok', 'Исправлена'];
-            $lines[] = $p['backport'] ? 'Исправление перенесено в пакет дистрибутива (есть в журнале изменений).' : 'Версия не ниже исправленной.';
-        } elseif (!isset($fixed[$br])) {
-            $st = ['bad', 'Не поддерживается'];
-            $lines[] = '<b>Ветка ' . e($br) . ' снята с поддержки</b>: разработчики PHP исправлений для неё не выпускают. Переводите сайты на 8.3 или новее.';
-        } else {
-            $st = ['bad', 'Уязвима'];
-            $lines[] = 'Нужна версия ' . $fixed[$br] . ' или новее.';
-        }
+        $st = php_state($p);
+        $lines = ['Выпуск исправлений от 19.11.2026: 8.2.36, 8.3.37, 8.4.28, 8.5.13. Критические ошибки в сессиях и PHP-FPM.', origin_line($p), $st[2]];
         if ($st[0] !== 'ok' && $p['upload_progress']) {
             $lines[] = 'Включён <span class="mono">session.upload_progress.enabled</span>, через него работает одна из атак на сессии. Выключите в php.ini, если сайты его не используют.';
         }
@@ -899,7 +953,7 @@ function page_security(): void
 
     $pu = helper_json_cached(['panel-update-check'], 21600);
     $latest = $pu['data']['latest'] ?? null;
-    echo '<section class="panel" style="margin-top:26px"><h2>Обновление панели</h2>';
+    echo '<section class="panel" id="panel-update" style="margin-top:26px"><h2>Обновление панели</h2>';
     if (!$latest) {
         echo '<p>Установлена версия <b>' . e(DSP_VERSION) . '</b>. <span class="muted">Узнать последнюю версию не удалось: нет доступа к github.com.</span></p>';
     } elseif (version_compare($latest, DSP_VERSION, '>')) {
@@ -909,7 +963,8 @@ function page_security(): void
     } else {
         echo '<p>Установлена версия <b>' . e(DSP_VERSION) . '</b> <span class="badge ok">Последняя</span></p>';
     }
-    echo '<p class="muted">То же самое из терминала: <span class="mono">dewiar-panel update</span></p></section>';
+    echo '<p>' . action_btn('', 'panel_check', '', 'Проверить сейчас', 'Проверить обновления панели', 'Панель узнает номер последней версии на GitHub. Ничего не устанавливается.')
+        . '</p><p class="muted">Панель сама проверяет новые версии раз в 6 часов. Обновить из терминала: <span class="mono">dewiar-panel update</span></p></section>';
 
     echo '<section class="panel"><h2>Обновления пакетов</h2>';
     if (!$d['updates']) {
@@ -1272,4 +1327,211 @@ function page_dns(): void
     }
     echo '</tbody></table></section>';
     layout('DNS', 'dns', (string) ob_get_clean(), 'Как ваши домены видны из интернета. Сами записи меняются у регистратора домена, панель их проверяет. <a href="?p=help#dnshelp">Что означают столбцы</a>');
+}
+
+/* ---------- Аналитика посещений ---------- */
+
+function bar_table(string $title, array $rows, string $empty, bool $mono = true): string
+{
+    $h = '<section class="panel"><h2>' . e($title) . '</h2>';
+    if (!$rows) {
+        return $h . '<p class="muted">' . e($empty) . '</p></section>';
+    }
+    $max = max(1, max(array_column($rows, 1)));
+    $h .= '<table class="bars"><tbody>';
+    foreach ($rows as $r) {
+        $h .= '<tr><td class="' . ($mono ? 'mono' : '') . '">' . e($r[0]) . '</td><td class="num">' . number_format((float) $r[1], 0, ',', ' ')
+            . '</td><td class="barcell"><div class="sizebar wide"><i style="width:' . max(2, (int) round($r[1] / $max * 100)) . '%"></i></div></td></tr>';
+    }
+    return $h . '</tbody></table></section>';
+}
+
+function page_analytics(): void
+{
+    $hours = ($_GET['r'] ?? '') === '7d' ? 168 : 24;
+    $domain = (string) ($_GET['d'] ?? '');
+    $rk = $hours === 168 ? '7d' : '24h';
+    @set_time_limit(180);
+    $res = helper_json_cached(['analytics', $domain !== '' ? $domain : '*', (string) $hours], 300);
+    ob_start();
+    if (isset($res['error'])) {
+        echo '<p class="alert">' . nl2br(e($res['error'])) . '</p>';
+        layout('Аналитика', 'analytics', (string) ob_get_clean());
+        return;
+    }
+    $d = $res['data'];
+    $t = $d['totals'];
+    echo '<div class="toolbar">' . ($domain !== '' ? '<a class="btn" href="?p=analytics&amp;r=' . $rk . '">← Все сайты</a><h2 class="grow">' . e($domain) . '</h2>' : '<span class="muted grow">Данные из журналов nginx, обновляются раз в 5 минут</span>')
+        . '<div class="seg" role="group" aria-label="Период">';
+    foreach (['24h' => '24 часа', '7d' => '7 дней'] as $k => $label) {
+        echo '<a href="?p=analytics&amp;r=' . $k . ($domain !== '' ? '&amp;d=' . e(rawurlencode($domain)) : '') . '"' . ($k === $rk ? ' class="on" aria-current="true"' : '') . '>' . $label . '</a>';
+    }
+    echo '</div></div>';
+    if ($d['bad_sample'] !== '') {
+        echo '<p class="alert">Часть журналов записана в формате, который панель пока не понимает (' . (int) $d['bad_count'] . ' строк). Пришлите разработчику этот пример строки:</p><pre class="code">' . e($d['bad_sample']) . '</pre>';
+    }
+    $hits = max(1, (int) $t['hits']);
+    $tile = function (string $label, string $value, string $note = '') {
+        return '<div class="stat"><div class="stat-label">' . e($label) . '</div><div class="stat-big">' . e($value) . '</div><div class="muted">' . e($note) . '</div></div>';
+    };
+    echo '<div class="stats">'
+        . $tile('Запросов', number_format((float) $t['hits'], 0, ',', ' '), 'в среднем ' . number_format($t['hits'] / $hours, 0, ',', ' ') . ' в час')
+        . $tile('Посетителей', number_format((float) $t['visitors'], 0, ',', ' '), 'уникальных адресов')
+        . $tile('Трафик', fmt_bytes((float) $t['bytes']), 'отдано посетителям')
+        . $tile('Ошибки сервера', number_format((float) $t['e5'], 0, ',', ' '), 'ответы 5xx, ' . number_format(100 * $t['e5'] / $hits, 1, ',', '') . '% запросов')
+        . $tile('Боты', number_format(100 * $t['bots'] / $hits, 0, ',', '') . '%', 'роботы и сканеры')
+        . '</div>';
+    echo '<div class="charts one">' . chart_card('Запросы по часам', $d['series'], [['col' => 1, 'label' => 'Запросы', 'color' => CHART_C1], ['col' => 2, 'label' => 'Ошибки 5xx', 'color' => CHART_C2]], 'int', $hours * 3600, $hours) . '</div>';
+
+    if ($domain === '') {
+        echo '<section class="panel"><h2>Сайты по посещаемости</h2><table class="bars"><thead><tr><th>Сайт</th><th class="num">Запросов</th><th></th><th class="num">Посетителей</th><th class="num">Трафик</th><th class="num">404 и др.</th><th class="num">5xx</th></tr></thead><tbody>';
+        $max = max(1, max(array_column($d['sites'], 'hits') ?: [1]));
+        foreach ($d['sites'] as $s) {
+            echo '<tr><td><a href="?p=analytics&amp;r=' . $rk . '&amp;d=' . e(rawurlencode($s['domain'])) . '"><b>' . e($s['domain']) . '</b></a></td>';
+            if (!$s['log']) {
+                echo '<td colspan="6" class="muted">журнал посещений не найден или отключён</td></tr>';
+                continue;
+            }
+            echo '<td class="num">' . number_format((float) $s['hits'], 0, ',', ' ') . '</td><td class="barcell"><div class="sizebar wide"><i style="width:' . ($s['hits'] ? max(2, (int) round($s['hits'] / $max * 100)) : 0) . '%"></i></div></td>'
+                . '<td class="num">' . number_format((float) $s['visitors'], 0, ',', ' ') . '</td><td class="num">' . e(fmt_bytes((float) $s['bytes'])) . '</td><td class="num">' . number_format((float) $s['e4'], 0, ',', ' ') . '</td>'
+                . '<td class="num">' . ($s['e5'] > 0 ? '<span class="badge ' . ($s['e5'] / max(1, $s['hits']) > 0.02 ? 'bad' : 'warn') . '">' . number_format((float) $s['e5'], 0, ',', ' ') . '</span>' : '0') . '</td></tr>';
+        }
+        echo '</tbody></table></section>';
+    } elseif (!$d['log']) {
+        echo '<section class="panel"><p>Для этого сайта журнал посещений не найден: в настройках nginx он отключён или записывается в необычное место.</p></section>';
+    } else {
+        $st = $d['status'];
+        $names = ['2' => ['ok', 'Успешно (2xx)'], '3' => ['none', 'Перенаправления (3xx)'], '4' => ['warn', 'Ошибки запроса (4xx)'], '5' => ['bad', 'Ошибки сервера (5xx)']];
+        echo '<section class="panel"><h2>Ответы сервера</h2><div class="dist" role="img" aria-label="Распределение ответов по кодам">';
+        foreach ($names as $k => $n) {
+            if (($st[$k] ?? 0) > 0) {
+                echo '<i class="' . $n[0] . '" style="flex:' . (int) $st[$k] . '" title="' . $n[1] . ': ' . (int) $st[$k] . '"></i>';
+            }
+        }
+        echo '</div><div class="legend">';
+        foreach ($names as $k => $n) {
+            echo '<span><i class="sw ' . $n[0] . '"></i>' . $n[1] . ': <b>' . number_format((float) ($st[$k] ?? 0), 0, ',', ' ') . '</b></span>';
+        }
+        echo '</div></section><div class="two">';
+        echo bar_table('Популярные страницы', $d['top_urls'], 'Запросов за период не было.');
+        echo bar_table('Откуда приходят', $d['top_refs'], 'Переходов с других сайтов не было.');
+        echo bar_table('Самые активные адреса', $d['top_ips'], 'Запросов за период не было.');
+        echo bar_table('Не найдено (404)', $d['top_404'], 'Запросов несуществующих страниц не было.');
+        echo '</div>';
+        if ($d['top_5xx']) {
+            echo '<div style="margin-top:24px">' . bar_table('Страницы с ошибками сервера (5xx)', $d['top_5xx'], '') . '</div>';
+        }
+    }
+    layout('Аналитика', 'analytics', (string) ob_get_clean(), 'Посещаемость сайтов по журналам nginx: без счётчиков и сторонних сервисов. <a href="?p=help#analytics">Как читать эти цифры</a>');
+}
+
+/* ---------- Оповещения ---------- */
+
+function page_alerts(): void
+{
+    $labels = [
+        'cert' => ['Истекает сертификат', 'за сколько дней предупреждать', 'дн.'],
+        'disk' => ['Заканчивается место на диске', 'порог заполнения', '%'],
+        'mem' => ['Заканчивается оперативная память', 'порог заполнения, два замера подряд', '%'],
+        'load' => ['Сервер перегружен', 'нагрузка выше числа ядер во столько раз', '×'],
+        'service' => ['Упала служба', 'nginx, Apache, PHP, база данных, почта и другие включённые службы', ''],
+        'queue' => ['Растёт почтовая очередь', 'писем в очереди', 'шт.'],
+        'errors' => ['Сайты отдают ошибки', 'ответов 5xx за 5 минут', 'шт.'],
+        'traffic' => ['Аномальная активность', 'запросов больше обычного во столько раз', '×'],
+        'login' => ['Подбор пароля к панели', 'пять неверных попыток входа подряд', ''],
+        'update' => ['Вышла новая версия панели', 'проверка раз в сутки', ''],
+    ];
+    $result = null;
+    $op = form_post();
+    if ($op === '!csrf') {
+        $result = [1, 'Сессия устарела, обновите страницу'];
+    } elseif ($op === 'save') {
+        $rules = [];
+        foreach ($labels as $k => $l) {
+            $rules[$k] = ['on' => !empty($_POST['on'][$k]), 'value' => (int) ($_POST['value'][$k] ?? 0)];
+        }
+        $result = helper(['alerts-save'], (string) json_encode(['token' => trim((string) ($_POST['token'] ?? '')), 'chat_id' => trim((string) ($_POST['chat_id'] ?? '')),
+            'enabled' => !empty($_POST['enabled']), 'rules' => $rules]));
+    }
+    $res = helper_json(['alerts-get']);
+    ob_start();
+    echo form_result($result);
+    if (isset($res['error'])) {
+        echo '<p class="alert">' . nl2br(e($res['error'])) . '</p>';
+        layout('Оповещения', 'alerts', (string) ob_get_clean());
+        return;
+    }
+    $c = $res['data'];
+    $ready = $c['has_token'] && $c['chat_id'] !== '';
+    echo '<section class="panel help"><h2>Как подключить за две минуты</h2><ol>'
+        . '<li>В Telegram откройте <b>@BotFather</b>, отправьте <span class="mono">/newbot</span> и придумайте боту имя. В ответ придёт токен.</li>'
+        . '<li>Вставьте токен в поле ниже и нажмите «Сохранить».' . ($c['has_token'] ? ' <span class="badge ok">Сделано</span>' : '') . '</li>'
+        . '<li>Откройте своего бота в Telegram и нажмите «Запустить».</li>'
+        . '<li>Нажмите здесь «Найти мой чат».' . ($c['chat_id'] !== '' ? ' <span class="badge ok">Сделано</span>' : '') . '</li>'
+        . '<li>Нажмите «Проверочное сообщение» и включите оповещения.' . ($c['enabled'] ? ' <span class="badge ok">Включены</span>' : '') . '</li></ol><p>'
+        . action_btn($c['has_token'] && $c['chat_id'] === '' ? 'primary' : '', 'alerts_find_chat', '', 'Найти мой чат', 'Найти чат', 'Панель спросит у Telegram, кто последним писал вашему боту, и запомнит этот чат.') . ' '
+        . action_btn($ready && !$c['enabled'] ? 'primary' : '', 'alerts_test', '', 'Проверочное сообщение', 'Отправить проверочное сообщение', 'В ваш Telegram придёт короткое сообщение от панели.') . ' '
+        . action_btn('', 'alerts_run', '', 'Проверить сервер сейчас', 'Проверить сейчас', 'Панель выполнит все включённые проверки и отправит оповещения о новых проблемах.') . '</p></section>';
+
+    echo '<form class="panel form wide" method="post" action="?p=alerts" autocomplete="off">' . csrf_field() . '<input type="hidden" name="op" value="save"><h2>Настройки</h2>';
+    echo '<div class="inline"><label>Токен бота<input name="token" type="password" autocomplete="new-password" placeholder="' . ($c['has_token'] ? 'сохранён, оставьте пустым' : '123456789:AAH…') . '"></label>'
+        . '<label>Номер чата<input name="chat_id" value="' . e($c['chat_id']) . '" placeholder="заполнится кнопкой «Найти мой чат»" inputmode="numeric"></label></div>';
+    echo '<label class="check"><input type="checkbox" name="enabled" value="1"' . ($c['enabled'] ? ' checked' : '') . '> <b>Оповещения включены</b></label>';
+    echo '<table class="rules"><thead><tr><th>Событие</th><th>Порог</th></tr></thead><tbody>';
+    foreach ($labels as $k => $l) {
+        $r = $c['rules'][$k];
+        echo '<tr><td><label class="check"><input type="checkbox" name="on[' . $k . ']" value="1"' . ($r['on'] ? ' checked' : '') . '> <span><b>' . e($l[0]) . '</b><small class="muted">' . e($l[1]) . '</small></span></label></td><td>';
+        if (isset($r['value'])) {
+            echo '<input type="number" name="value[' . $k . ']" value="' . (int) $r['value'] . '" aria-label="' . e($l[0] . ': ' . $l[1]) . '" style="width:100px"> <span class="muted">' . e($l[2]) . '</span>';
+        }
+        echo '</td></tr>';
+    }
+    echo '</tbody></table><div class="form-foot"><span class="muted">Проверки выполняются каждые 5 минут.'
+        . ($c['last'] ? ' Последняя: ' . date('d.m.Y H:i', (int) $c['last']) . '.' : '') . '</span><button class="btn primary" type="submit">Сохранить</button></div></form>';
+
+    if ($c['last_error'] !== '') {
+        echo '<p class="alert">Последнее оповещение не доставлено: ' . e($c['last_error']) . '</p>';
+    }
+    if ($c['active']) {
+        echo '<section class="panel"><h2>Сейчас требует внимания</h2><ul class="list">';
+        foreach ($c['active'] as $a) {
+            echo '<li><span>' . e($a) . '</span><span class="badge warn">Сообщено</span></li>';
+        }
+        echo '</ul></section>';
+    }
+    layout('Оповещения', 'alerts', (string) ob_get_clean(), 'Сообщения в Telegram о проблемах на сервере: истекающие сертификаты, перегрузка, нехватка места, упавшие службы. <a href="?p=help#alerts">Подробнее</a>');
+}
+
+/* ---------- Процессы ---------- */
+
+function page_processes(): void
+{
+    $sort = ($_GET['s'] ?? '') === 'mem' ? 'mem' : 'cpu';
+    $list = proc_list($sort);
+    $gpus = gpu_stats();
+    ob_start();
+    echo '<div class="toolbar"><span class="muted grow">Первые 30 процессов. Процессор показан как средняя загрузка одного ядра за время работы процесса.</span><div class="seg" role="group" aria-label="Сортировка">'
+        . '<a href="?p=processes&amp;s=cpu"' . ($sort === 'cpu' ? ' class="on" aria-current="true"' : '') . '>По процессору</a>'
+        . '<a href="?p=processes&amp;s=mem"' . ($sort === 'mem' ? ' class="on" aria-current="true"' : '') . '>По памяти</a></div><a class="btn" href="?p=processes&amp;s=' . $sort . '">Обновить</a></div>';
+    if ($gpus) {
+        echo '<div class="stats">';
+        foreach ($gpus as $i => $g) {
+            echo gauge('Видеокарта' . (count($gpus) > 1 ? ' ' . ($i + 1) : '') . ': ' . $g['name'], $g['util'] / 100, 'видеопамять ' . fmt_bytes($g['mem_used']) . ' из ' . fmt_bytes($g['mem_total']),
+                trim(($g['temp'] !== null ? $g['temp'] . ' °C' : '') . ($g['power'] !== null ? ' · ' . round($g['power']) . ' Вт' : ''), ' ·'));
+        }
+        echo '</div>';
+    }
+    echo '<section class="panel">';
+    if (!$list) {
+        echo '<p class="muted">Список процессов получить не удалось.</p>';
+    } else {
+        echo '<table class="bars"><thead><tr><th>Процесс</th><th>Пользователь</th><th class="num">Процессор</th><th class="num">Память</th><th class="num">Занимает</th><th class="num">Работает</th></tr></thead><tbody>';
+        foreach ($list as $p) {
+            echo '<tr><td><span class="mono cmd" title="' . e($p['cmd']) . '">' . e(mb_strimwidth($p['cmd'], 0, 90, '…')) . '</span><div class="muted">PID ' . $p['pid'] . '</div></td><td>' . e($p['user']) . '</td>'
+                . '<td class="num">' . number_format($p['cpu'], 1, ',', '') . '%</td><td class="num">' . number_format($p['mem'], 1, ',', '') . '%</td><td class="num">' . e(fmt_bytes($p['rss'])) . '</td><td class="num">' . e(fmt_uptime($p['time'])) . '</td></tr>';
+        }
+        echo '</tbody></table>';
+    }
+    echo '</section>';
+    layout('Процессы', 'processes', (string) ob_get_clean(), 'Какие программы сейчас нагружают процессор и занимают память.');
 }

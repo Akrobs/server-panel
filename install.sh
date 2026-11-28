@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
-# Dewiar Server Panel — установка и обновление. Запускать от root: bash install.sh
+# Dewiar Server Panel — установка и обновление. Запускать от root.
+#   bash install.sh             новая установка без вопросов или обновление
+#   bash install.sh --ask       задать адрес, порт, логин и пароль вручную
+#   bash install.sh --password  сменить пароль администратора
 set -euo pipefail
 
 [ "$(id -u)" = "0" ] || { echo "Запустите от root: sudo bash install.sh"; exit 1; }
@@ -9,8 +12,9 @@ LIB=/usr/local/lib/dewiar-panel
 ETC=/etc/dewiar-panel
 DATA=/var/lib/dewiar-panel
 PUSER=dewiar-panel
+MODE="${1:-}"
 
-echo "== Dewiar Server Panel: установка =="
+echo "== Dewiar Server Panel $(cat "$SRC/VERSION" 2>/dev/null): установка =="
 
 # 1. PHP для самой панели (не зависит от PHP сайтов)
 find_php() {
@@ -24,30 +28,61 @@ find_php() {
   return 1
 }
 PHP="$(find_php)" || { echo "Не найден PHP 7.4+ (cli). Установите, например: apt install php-cli"; exit 1; }
-echo "PHP: $PHP ($("$PHP" -r 'echo PHP_VERSION;'))"
-
 command -v nginx >/dev/null || { echo "nginx не найден — панель рассчитана на сервер с nginx"; exit 1; }
 if ! command -v sudo >/dev/null; then
   echo "Устанавливаю sudo…"
   (apt-get install -y sudo || yum install -y sudo || dnf install -y sudo) >/dev/null
 fi
 
-# 2. Параметры (при обновлении сохраняются)
-if [ -f "$ETC/config.php" ] && [ -f "$ETC/listen" ] && [ "${1:-}" != "--reset" ]; then
-  echo "Найдена существующая установка: обновляю файлы, логин и пароль не меняю."
+gen_pass() { head -c 64 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | cut -c1-16; }
+ask_pass() { # пустой ввод = сгенерировать
+  local p1 p2
+  while :; do
+    read -r -s -p "Новый пароль (Enter — сгенерировать автоматически): " p1; echo >&2
+    if [ -z "$p1" ]; then PPASS="$(gen_pass)"; SHOWPASS=1; return; fi
+    read -r -s -p "Пароль ещё раз: " p2; echo >&2
+    if [ "$p1" = "$p2" ] && [ "${#p1}" -ge 10 ]; then PPASS="$p1"; SHOWPASS=0; return; fi
+    echo "Пароли не совпали или пароль короче 10 символов." >&2
+  done
+}
+write_config() {
+  install -d -m 750 -o root -g "$PUSER" "$ETC"
+  PANEL_LOGIN="$PLOGIN" PANEL_PASS="$PPASS" PANEL_DATA="$DATA" PANEL_CFG="$ETC/config.php" "$PHP" -r '
+    $c = ["login" => getenv("PANEL_LOGIN"), "pass_hash" => password_hash(getenv("PANEL_PASS"), PASSWORD_DEFAULT), "data_dir" => getenv("PANEL_DATA")];
+    file_put_contents(getenv("PANEL_CFG"), "<?php\nreturn " . var_export($c, true) . ";\n");'
+  chown root:"$PUSER" "$ETC/config.php"; chmod 640 "$ETC/config.php"
+}
+
+# Смена пароля — отдельный короткий режим
+if [ "$MODE" = "--password" ]; then
+  [ -f "$ETC/config.php" ] || { echo "Панель ещё не установлена."; exit 1; }
+  PLOGIN="$("$PHP" -r '$c = require "'"$ETC"'/config.php"; echo $c["login"];')"
+  ask_pass; write_config
+  rm -f "$DATA/login-throttle.json"
+  echo "Пароль для входа «$PLOGIN» изменён."
+  [ "$SHOWPASS" = "1" ] && echo "Новый пароль: $PPASS"
+  exit 0
+fi
+
+# 2. Параметры. При обновлении сохраняются, при новой установке подбираются сами.
+SHOWPASS=0
+if [ -f "$ETC/config.php" ] && [ -f "$ETC/listen" ] && [ "$MODE" != "--ask" ]; then
+  echo "Найдена установленная панель: обновляю файлы, логин, пароль и адрес не меняю."
   LISTEN="$(cat "$ETC/listen")"
   NEWCFG=0
 else
-  DEF_IP="$(hostname -I 2>/dev/null | awk '{print $1}')"; DEF_IP="${DEF_IP:-127.0.0.1}"
-  read -r -p "Адрес, на котором откроется панель [$DEF_IP]: " BIND; BIND="${BIND:-$DEF_IP}"
-  read -r -p "Порт [8890]: " PORT; PORT="${PORT:-8890}"
-  read -r -p "Логин администратора [admin]: " PLOGIN; PLOGIN="${PLOGIN:-admin}"
-  while :; do
-    read -r -s -p "Пароль (не короче 10 символов): " PPASS; echo
-    read -r -s -p "Пароль ещё раз: " PPASS2; echo
-    [ "$PPASS" = "$PPASS2" ] && [ "${#PPASS}" -ge 10 ] && break
-    echo "Пароли не совпали или пароль слишком короткий."
-  done
+  BIND="$(hostname -I 2>/dev/null | awk '{print $1}')"; BIND="${BIND:-127.0.0.1}"
+  PORT=37890
+  while ss -ltn 2>/dev/null | awk '{print $4}' | grep -q ":$PORT\$"; do PORT=$((PORT + 1)); done
+  PLOGIN=dewiar
+  if [ "$MODE" = "--ask" ]; then
+    read -r -p "Адрес, на котором откроется панель [$BIND]: " v; BIND="${v:-$BIND}"
+    read -r -p "Порт [$PORT]: " v; PORT="${v:-$PORT}"
+    read -r -p "Логин администратора [$PLOGIN]: " v; PLOGIN="${v:-$PLOGIN}"
+    ask_pass
+  else
+    PPASS="$(gen_pass)"; SHOWPASS=1
+  fi
   LISTEN="$BIND:$PORT"
   NEWCFG=1
 fi
@@ -64,6 +99,7 @@ rm -rf "$APP/public" "$APP/lib"
 cp -r "$SRC/app/public" "$SRC/app/lib" "$APP/"
 cp "$SRC/VERSION" "$APP/VERSION"
 chown -R root:root "$APP"; chmod -R a+rX,go-w "$APP"
+rm -f "$DATA"/cache-*.json
 
 install -m 700 -o root -g root "$SRC/helper/helper.php" "$LIB/helper.php"
 cat > /usr/local/sbin/dewiar-helper <<EOF
@@ -73,29 +109,32 @@ EOF
 chown root:root /usr/local/sbin/dewiar-helper; chmod 700 /usr/local/sbin/dewiar-helper
 
 if [ "$NEWCFG" = "1" ]; then
-  PANEL_LOGIN="$PLOGIN" PANEL_PASS="$PPASS" PANEL_DATA="$DATA" "$PHP" -r '
-    $c = ["login" => getenv("PANEL_LOGIN"), "pass_hash" => password_hash(getenv("PANEL_PASS"), PASSWORD_DEFAULT), "data_dir" => getenv("PANEL_DATA")];
-    file_put_contents("'"$ETC"'/config.php", "<?php\nreturn " . var_export($c, true) . ";\n");'
+  write_config
   echo "$LISTEN" > "$ETC/listen"
 fi
 chown root:"$PUSER" "$ETC/config.php" "$ETC/listen"; chmod 640 "$ETC/config.php" "$ETC/listen"
 
-# Команда dewiar-panel для терминала: обновление, версия, пароль
+# Команда dewiar-panel для терминала
 cat > /usr/local/sbin/dewiar-panel <<'CLI'
 #!/bin/sh
 REPO="dwr-git/dewiar-server-panel"
+SRC="/usr/local/src/dewiar-panel"
 case "${1:-}" in
   update)   curl -fsSL "https://raw.githubusercontent.com/$REPO/main/get.sh" | bash ;;
   version)  cat /opt/dewiar-panel/VERSION ;;
   status)   systemctl status dewiar-panel --no-pager ;;
   restart)  systemctl restart dewiar-panel && echo "Панель перезапущена." ;;
-  password) curl -fsSL "https://raw.githubusercontent.com/$REPO/main/get.sh" | bash -s -- --reset ;;
+  address)  echo "http://$(cat /etc/dewiar-panel/listen)" ;;
+  password) bash "$SRC/install.sh" --password ;;
+  setup)    bash "$SRC/install.sh" --ask ;;
   *) echo "Dewiar Server Panel $(cat /opt/dewiar-panel/VERSION 2>/dev/null)"
      echo "  dewiar-panel update     обновить до последней версии"
      echo "  dewiar-panel version    показать установленную версию"
+     echo "  dewiar-panel address    показать адрес панели"
+     echo "  dewiar-panel password   сменить пароль администратора"
+     echo "  dewiar-panel setup      задать адрес, порт, логин и пароль заново"
      echo "  dewiar-panel status     состояние службы панели"
-     echo "  dewiar-panel restart    перезапустить панель"
-     echo "  dewiar-panel password   сменить логин, пароль, адрес или порт" ;;
+     echo "  dewiar-panel restart    перезапустить панель" ;;
 esac
 CLI
 chown root:root /usr/local/sbin/dewiar-panel; chmod 755 /usr/local/sbin/dewiar-panel
@@ -108,22 +147,19 @@ install -m 440 -o root -g root "$TMP" /etc/sudoers.d/dewiar-panel; rm -f "$TMP"
 
 # 5. acme.sh — клиент Let's Encrypt с автопродлением
 if [ ! -x /root/.acme.sh/acme.sh ]; then
-  LE_MAIL=""
-  if [ -t 0 ]; then read -r -p "E-mail для уведомлений Let's Encrypt: " LE_MAIL; fi
-  echo "Устанавливаю acme.sh…"
+  echo "Устанавливаю acme.sh (сертификаты Let's Encrypt)…"
   T="$(mktemp -d)"
   if curl -fsSL https://github.com/acmesh-official/acme.sh/archive/refs/heads/master.tar.gz | tar xz -C "$T" \
-     && (cd "$T"/acme.sh-master && ./acme.sh --install --home /root/.acme.sh --accountemail "$LE_MAIL" >/dev/null); then
+     && (cd "$T"/acme.sh-master && ./acme.sh --install --home /root/.acme.sh >/dev/null 2>&1); then
     /root/.acme.sh/acme.sh --home /root/.acme.sh --set-default-ca --server letsencrypt >/dev/null
-    echo "acme.sh установлен, автопродление добавлено в cron."
   else
     echo "ВНИМАНИЕ: acme.sh установить не удалось (нужны curl, tar, cron и доступ к github.com)."
-    echo "Панель заработает, но выпуск SSL будет недоступен, пока acme.sh не установлен."
+    echo "Панель заработает, но выпуск SSL будет недоступен. Повторите установку позже."
   fi
   rm -rf "$T"
 fi
 
-# 6. Служба
+# 6. Службы и таймеры
 cat > /etc/systemd/system/dewiar-panel.service <<EOF
 [Unit]
 Description=Dewiar Server Panel
@@ -170,17 +206,51 @@ Nice=10
 IOSchedulingClass=idle
 ExecStart=/usr/local/sbin/dewiar-helper backup-run
 EOF
+cat > /etc/systemd/system/dewiar-alerts.service <<EOF
+[Unit]
+Description=Dewiar Server Panel: проверки для оповещений
+
+[Service]
+Type=oneshot
+Nice=10
+ExecStart=/usr/local/sbin/dewiar-helper alerts-run
+EOF
+cat > /etc/systemd/system/dewiar-alerts.timer <<EOF
+[Unit]
+Description=Dewiar Server Panel: проверки для оповещений каждые 5 минут
+
+[Timer]
+OnCalendar=*:0/5
+AccuracySec=10s
+
+[Install]
+WantedBy=timers.target
+EOF
 systemctl daemon-reload
-systemctl enable --now dewiar-metrics.timer >/dev/null 2>&1
+systemctl enable --now dewiar-metrics.timer dewiar-alerts.timer >/dev/null 2>&1
 systemctl enable dewiar-panel >/dev/null 2>&1
 systemctl restart dewiar-panel
 sleep 1
-if systemctl is-active --quiet dewiar-panel; then
-  echo
-  echo "Готово. Dewiar Server Panel $(cat "$APP/VERSION"): http://$LISTEN"
-  echo "Обновление в будущем: команда dewiar-panel update или кнопка в разделе «Безопасность»."
-  echo "Если включён файрвол, откройте порт только для своей локальной сети."
-else
-  echo "Служба не запустилась. Журнал: journalctl -u dewiar-panel -n 30"
+if ! systemctl is-active --quiet dewiar-panel; then
+  echo "Служба панели не запустилась. Журнал: journalctl -u dewiar-panel -n 30"
   exit 1
 fi
+
+echo
+echo "=============================================================="
+if [ "$NEWCFG" = "1" ]; then echo "  Dewiar Server Panel $(cat "$APP/VERSION") установлена"; else echo "  Dewiar Server Panel обновлена до версии $(cat "$APP/VERSION")"; fi
+echo "  Адрес:   http://$LISTEN"
+if [ "$NEWCFG" = "1" ]; then
+  echo "  Логин:   $PLOGIN"
+  [ "$SHOWPASS" = "1" ] && echo "  Пароль:  $PPASS"
+fi
+echo "=============================================================="
+if [ "$NEWCFG" = "1" ]; then
+  [ "$SHOWPASS" = "1" ] && echo "Сохраните пароль: он показан один раз. Сменить: dewiar-panel password"
+  case "${LISTEN%%:*}" in
+    10.*|192.168.*|172.1[6-9].*|172.2[0-9].*|172.3[01].*|127.*) ;;
+    *) echo "ВНИМАНИЕ: адрес панели доступен из интернета, а панель работает по HTTP."
+       echo "Закройте порт ${LISTEN##*:} файрволом для всех, кроме своих адресов." ;;
+  esac
+fi
+echo "Обновление: кнопка в разделе «Безопасность» или команда dewiar-panel update"

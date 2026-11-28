@@ -234,6 +234,8 @@ function load_sites(bool $withCerts = true): array
         $cert = null;
         $key = null;
         $listens = [];
+        $vars = [];
+        $alog = null;
         foreach ($srv[1] as $d) {
             if ($d['c'] !== null) {
                 continue;
@@ -256,6 +258,10 @@ function load_sites(bool $withCerts = true): array
                 $cert = $d['a'][0];
             } elseif ($d['n'] === 'ssl_certificate_key' && isset($d['a'][0])) {
                 $key = $d['a'][0];
+            } elseif ($d['n'] === 'set' && isset($d['a'][1]) && $d['a'][0] !== '' && $d['a'][0][0] === '$') {
+                $vars[$d['a'][0]] = $d['a'][1]; // FastPanel пишет: set $root_path /var/www/...; root $root_path;
+            } elseif ($d['n'] === 'access_log' && isset($d['a'][0]) && $d['a'][0] !== 'off' && $alog === null) {
+                $alog = $d['a'][0];
             }
         }
         if (!$names) {
@@ -263,6 +269,20 @@ function load_sites(bool $withCerts = true): array
         }
         if ($root === null) {
             $root = first_deep($srv[1], 'root');
+        }
+        if ($alog === null) {
+            $alog = first_deep($srv[1], 'access_log');
+        }
+        uksort($vars, function ($a, $b) {
+            return strlen($b) <=> strlen($a);
+        });
+        foreach (['root', 'cert', 'key', 'alog'] as $v) {
+            for ($pass = 0; $pass < 3 && $$v !== null && strpos($$v, '$') !== false && $vars; $pass++) {
+                $$v = strtr($$v, $vars);
+            }
+        }
+        if ($alog === 'off' || ($alog !== null && ($alog[0] !== '/' || strpos($alog, '$') !== false))) {
+            $alog = null;
         }
         $backend = first_deep($srv[1], 'fastcgi_pass') ?? first_deep($srv[1], 'proxy_pass');
         $primary = $names[0];
@@ -274,7 +294,7 @@ function load_sites(bool $withCerts = true): array
         }
         if (!isset($sites[$primary])) {
             $sites[$primary] = ['domain' => $primary, 'names' => [], 'ssl' => false, 'root' => null,
-                'cert' => null, 'key' => null, 'backend' => null, 'files' => [], 'listens' => []];
+                'cert' => null, 'key' => null, 'backend' => null, 'files' => [], 'listens' => [], 'access_log' => null];
         }
         $s = &$sites[$primary];
         $s['names'] = array_values(array_unique(array_merge($s['names'], $names)));
@@ -283,6 +303,7 @@ function load_sites(bool $withCerts = true): array
         $s['cert'] = $s['cert'] ?? $cert;
         $s['key'] = $s['key'] ?? $key;
         $s['backend'] = $s['backend'] ?? $backend;
+        $s['access_log'] = $s['access_log'] ?? $alog;
         $s['listens'] = array_merge($s['listens'], $listens);
         if (!in_array($file, $s['files'], true)) {
             $s['files'][] = $file;
@@ -301,7 +322,7 @@ function load_sites(bool $withCerts = true): array
             $s['php_ver'] = $meta['php_ver'] ?? null;
             $st = @json_decode((string) @file_get_contents(DNS_STATE . '/' . $s['domain'] . '.json'), true);
             $s['dns_pending'] = is_array($st) ? $st['records'] : null;
-            unset($s['listens']);
+            unset($s['listens'], $s['access_log']);
         }
         unset($s);
     }
@@ -1144,10 +1165,10 @@ function security_report(): array
     $seen = [];
     foreach ($bins as $bin => $unit) {
         run([$bin, '-v'], $o);
-        if (!preg_match('/PHP (\d+\.\d+\.\d+)/', (string) $o, $m) || isset($seen[$m[1] . ($unit ? 'f' : 'c')])) {
+        if (!preg_match('/PHP (\d+\.\d+\.\d+)/', (string) $o, $m) || isset($seen[$m[1]])) {
             continue;
         }
-        $seen[$m[1] . ($unit ? 'f' : 'c')] = true;
+        $seen[$m[1]] = true;
         run([$bin, '-i'], $info);
         $pkg = pkg_of($bin);
         $r['php'][] = ['version' => $m[1], 'unit' => $unit, 'bin' => $bin, 'pkg' => $pkg, 'origin' => pkg_origin($pkg),
@@ -1723,6 +1744,417 @@ function mail_clear_frozen(): void
     exit(0);
 }
 
+/* ---------- Аналитика посещений по журналам nginx ---------- */
+
+const LOG_RE  = '/^(\S+) \S+ \S+ \[([^\]]+)\] "([A-Z]+) (\S+)[^"]*" (\d{3}) (\d+|-)(?: "([^"]*)" "([^"]*)")?/';
+const BOT_RE  = '/bot|crawl|spider|slurp|curl|wget|python|scrapy|headless|monitor|uptime|scan/i';
+
+function log_time(string $s): int
+{
+    static $cache = [];
+    $k = substr($s, 0, 17); // дд/Мес/гггг:ЧЧ:ММ
+    if (!isset($cache[$k])) {
+        if (count($cache) > 20000) {
+            $cache = [];
+        }
+        $dt = DateTime::createFromFormat('d/M/Y:H:i:s O', $s);
+        $cache[$k] = $dt ? $dt->getTimestamp() - (int) substr($s, 18, 2) : 0;
+    }
+    return $cache[$k] ? $cache[$k] + (int) substr($s, 18, 2) : 0;
+}
+
+/** Читает хвост журнала и вызывает $fn для каждой записи новее $since. Возвращает [разобрано, не разобрано, пример]. */
+function log_iter(string $path, int $since, int $tail, callable $fn): array
+{
+    $ok = 0;
+    $bad = 0;
+    $sample = '';
+    $h = @fopen($path, 'r');
+    if (!$h) {
+        return [0, 0, ''];
+    }
+    $size = (int) (fstat($h)['size'] ?? 0);
+    if ($size > $tail) {
+        fseek($h, $size - $tail);
+        fgets($h);
+    }
+    while (($line = fgets($h)) !== false) {
+        if (!preg_match(LOG_RE, $line, $m)) {
+            $bad++;
+            if ($sample === '') {
+                $sample = substr(trim($line), 0, 300);
+            }
+            continue;
+        }
+        $ts = log_time($m[2]);
+        if ($ts < $since) {
+            continue;
+        }
+        $ok++;
+        $fn($m[1], $ts, $m[4], (int) $m[5], $m[6] === '-' ? 0 : (int) $m[6], $m[7] ?? '', $m[8] ?? '');
+    }
+    fclose($h);
+    return [$ok, $bad, $sample];
+}
+
+function top_n(array $counts, int $n = 10): array
+{
+    arsort($counts);
+    $out = [];
+    foreach (array_slice($counts, 0, $n, true) as $k => $v) {
+        $out[] = [(string) $k, $v];
+    }
+    return $out;
+}
+
+function analytics(string $domain, int $hours): array
+{
+    $hours = $hours === 168 ? 168 : 24;
+    $start = (int) (floor((time() - $hours * 3600) / 3600) * 3600) + 3600;
+    $sites = load_sites(false);
+    $detail = $domain !== '*';
+    if ($detail && !isset($sites[$domain])) {
+        fail('Сайт не найден');
+    }
+    $series = array_fill(0, $hours, [0, 0]);
+    $summary = [];
+    $tot = ['hits' => 0, 'bytes' => 0, 'e4' => 0, 'e5' => 0, 'bots' => 0];
+    $allIps = [];
+    $status = [2 => 0, 3 => 0, 4 => 0, 5 => 0];
+    $urls = [];
+    $ips = [];
+    $refs = [];
+    $nf = [];
+    $err = [];
+    $badSample = '';
+    $badCount = 0;
+    $seenLogs = [];
+    foreach ($detail ? [$domain => $sites[$domain]] : $sites as $d => $s) {
+        $log = $s['access_log'];
+        $row = ['domain' => $d, 'hits' => 0, 'visitors' => 0, 'bytes' => 0, 'e4' => 0, 'e5' => 0, 'bots' => 0, 'log' => false];
+        if ($log && !isset($seenLogs[$log])) {
+            $seenLogs[$log] = true;
+            $siteIps = [];
+            foreach ([$log . '.1', $log] as $file) {
+                if (!is_file($file) || ($file !== $log && filemtime($file) < $start)) {
+                    continue;
+                }
+                $row['log'] = true;
+                $r = log_iter($file, $start, 25165824, function ($ip, $ts, $url, $st, $bytes, $ref, $ua) use (&$row, &$siteIps, &$series, &$status, &$urls, &$ips, &$refs, &$nf, &$err, $start, $hours, $detail, $d) {
+                    $row['hits']++;
+                    $row['bytes'] += $bytes;
+                    $siteIps[$ip] = true;
+                    $b = (int) (($ts - $start) / 3600);
+                    if ($b >= 0 && $b < $hours) {
+                        $series[$b][0]++;
+                        if ($st >= 500) {
+                            $series[$b][1]++;
+                        }
+                    }
+                    if ($st >= 500) {
+                        $row['e5']++;
+                    } elseif ($st >= 400) {
+                        $row['e4']++;
+                    }
+                    if ($ua !== '' && preg_match(BOT_RE, $ua)) {
+                        $row['bots']++;
+                    }
+                    if (!$detail) {
+                        return;
+                    }
+                    $cls = (int) ($st / 100);
+                    if (isset($status[$cls])) {
+                        $status[$cls]++;
+                    }
+                    $u = substr((string) strtok($url, '?'), 0, 120);
+                    $urls[$u] = ($urls[$u] ?? 0) + 1;
+                    $ips[$ip] = ($ips[$ip] ?? 0) + 1;
+                    if ($st === 404) {
+                        $nf[$u] = ($nf[$u] ?? 0) + 1;
+                    } elseif ($st >= 500) {
+                        $err[$u] = ($err[$u] ?? 0) + 1;
+                    }
+                    $host = $ref !== '' && $ref !== '-' ? (string) parse_url($ref, PHP_URL_HOST) : '';
+                    if ($host !== '' && $host !== $d && $host !== "www.$d") {
+                        $refs[$host] = ($refs[$host] ?? 0) + 1;
+                    }
+                    foreach ([&$urls, &$ips, &$refs, &$nf] as &$arr) { // не даём таблицам разрастаться
+                        if (count($arr) > 60000) {
+                            arsort($arr);
+                            $arr = array_slice($arr, 0, 20000, true);
+                        }
+                    }
+                });
+                if ($r[1] > $r[0] && $r[2] !== '') {
+                    $badSample = $r[2];
+                    $badCount += $r[1];
+                }
+            }
+            $row['visitors'] = count($siteIps);
+            $allIps += $siteIps;
+        }
+        foreach (['hits', 'bytes', 'e4', 'e5', 'bots'] as $k) {
+            $tot[$k] += $row[$k];
+        }
+        $summary[] = $row;
+    }
+    usort($summary, function ($a, $b) {
+        return $b['hits'] <=> $a['hits'];
+    });
+    $pts = [];
+    foreach ($series as $i => $v) {
+        $pts[] = [$start + $i * 3600 + 1800, $v[0], $v[1]];
+    }
+    $out = ['hours' => $hours, 'start' => $start, 'totals' => $tot + ['visitors' => count($allIps)], 'series' => $pts,
+        'bad_sample' => $badSample, 'bad_count' => $badCount];
+    if ($detail) {
+        $out += ['domain' => $domain, 'log' => $summary[0]['log'], 'status' => $status, 'top_urls' => top_n($urls), 'top_ips' => top_n($ips),
+            'top_refs' => top_n($refs), 'top_404' => top_n($nf), 'top_5xx' => top_n($err)];
+    } else {
+        $out['sites'] = $summary;
+    }
+    return $out;
+}
+
+/* ---------- Оповещения в Telegram ---------- */
+
+const ALERT_CFG   = '/etc/dewiar-panel/alerts.json';
+const ALERT_STATE = '/etc/dewiar-panel/alerts-state.json';
+const THROTTLE    = '/var/lib/dewiar-panel/login-throttle.json';
+const ALERT_RULES = [
+    'cert' => ['on' => true, 'value' => 14, 'min' => 1, 'max' => 60],
+    'disk' => ['on' => true, 'value' => 90, 'min' => 50, 'max' => 99],
+    'mem' => ['on' => true, 'value' => 92, 'min' => 50, 'max' => 99],
+    'load' => ['on' => true, 'value' => 2, 'min' => 1, 'max' => 20],
+    'service' => ['on' => true],
+    'queue' => ['on' => true, 'value' => 200, 'min' => 10, 'max' => 100000],
+    'errors' => ['on' => true, 'value' => 50, 'min' => 5, 'max' => 100000],
+    'traffic' => ['on' => true, 'value' => 5, 'min' => 2, 'max' => 100],
+    'login' => ['on' => true],
+    'update' => ['on' => true],
+];
+
+function alerts_cfg(): array
+{
+    $c = json_decode((string) @file_get_contents(ALERT_CFG), true);
+    $c = (is_array($c) ? $c : []) + ['enabled' => false, 'token' => '', 'chat_id' => '', 'rules' => []];
+    foreach (ALERT_RULES as $k => $def) {
+        $r = ($c['rules'][$k] ?? []) + $def;
+        $c['rules'][$k] = ['on' => (bool) $r['on']] + (isset($def['value']) ? ['value' => (int) $r['value']] : []);
+    }
+    return $c;
+}
+
+function tg_call(string $token, string $method, array $params): array
+{
+    $ctx = stream_context_create(['http' => ['method' => 'POST', 'timeout' => 12, 'ignore_errors' => true,
+        'header' => "Content-Type: application/x-www-form-urlencoded\r\n", 'content' => http_build_query($params)]]);
+    $raw = @file_get_contents("https://api.telegram.org/bot$token/$method", false, $ctx);
+    $d = json_decode((string) $raw, true);
+    if (!is_array($d)) {
+        return [false, 'Нет связи с api.telegram.org. Проверьте, что сервер может выходить в интернет и Telegram не заблокирован.'];
+    }
+    return [!empty($d['ok']), !empty($d['ok']) ? ($d['result'] ?? []) : (string) ($d['description'] ?? 'ошибка Telegram')];
+}
+
+function alerts_save(): void
+{
+    $in = json_decode((string) stream_get_contents(STDIN), true) ?: [];
+    $c = alerts_cfg();
+    $token = trim((string) ($in['token'] ?? ''));
+    if ($token !== '') {
+        if (!preg_match('/^\d{6,12}:[A-Za-z0-9_\-]{30,60}$/', $token)) {
+            fail('Токен бота выглядит неверно. Скопируйте его целиком из сообщения @BotFather, пример: 123456789:AAH...');
+        }
+        $c['token'] = $token;
+    }
+    $chat = trim((string) ($in['chat_id'] ?? $c['chat_id']));
+    if ($chat !== '' && !preg_match('/^-?\d{4,16}$/', $chat)) {
+        fail('Номер чата состоит только из цифр (у групп начинается с минуса).');
+    }
+    $c['chat_id'] = $chat;
+    $c['enabled'] = !empty($in['enabled']);
+    foreach (ALERT_RULES as $k => $def) {
+        $c['rules'][$k]['on'] = !empty($in['rules'][$k]['on']);
+        if (isset($def['value'])) {
+            $c['rules'][$k]['value'] = max($def['min'], min($def['max'], (int) ($in['rules'][$k]['value'] ?? $def['value'])));
+        }
+    }
+    if ($c['enabled'] && ($c['token'] === '' || $c['chat_id'] === '')) {
+        fail('Чтобы включить оповещения, укажите токен бота и номер чата.');
+    }
+    file_put_contents(ALERT_CFG, json_encode($c));
+    chmod(ALERT_CFG, 0600);
+    echo $c['enabled'] ? "Настройки сохранены. Проверки выполняются каждые 5 минут.\n" : "Настройки сохранены. Оповещения выключены.\n";
+    exit(0);
+}
+
+function alerts_find_chat(): void
+{
+    $c = alerts_cfg();
+    if ($c['token'] === '') {
+        fail('Сначала сохраните токен бота.');
+    }
+    [$ok, $res] = tg_call($c['token'], 'getUpdates', ['limit' => 20]);
+    if (!$ok) {
+        fail('Telegram ответил: ' . (is_string($res) ? $res : 'ошибка'));
+    }
+    $chat = null;
+    foreach (is_array($res) ? $res : [] as $u) {
+        $m = $u['message'] ?? ($u['channel_post'] ?? ($u['my_chat_member'] ?? null));
+        if (isset($m['chat']['id'])) {
+            $chat = $m['chat'];
+        }
+    }
+    if (!$chat) {
+        fail("Бот пока не получил ни одного сообщения.\nОткройте вашего бота в Telegram, нажмите «Запустить» (или напишите ему любое слово) и повторите.");
+    }
+    $c['chat_id'] = (string) $chat['id'];
+    file_put_contents(ALERT_CFG, json_encode($c));
+    chmod(ALERT_CFG, 0600);
+    echo 'Чат найден: ', (string) ($chat['title'] ?? trim(($chat['first_name'] ?? '') . ' ' . ($chat['last_name'] ?? ''))), ' (', $chat['id'], ").\nНомер чата сохранён. Нажмите «Отправить проверочное сообщение».\n";
+    exit(0);
+}
+
+function alerts_send(string $text): array
+{
+    $c = alerts_cfg();
+    if ($c['token'] === '' || $c['chat_id'] === '') {
+        return [false, 'Не заданы токен бота и номер чата.'];
+    }
+    return tg_call($c['token'], 'sendMessage', ['chat_id' => $c['chat_id'], 'text' => $text, 'disable_web_page_preview' => 'true']);
+}
+
+function alerts_run(): void
+{
+    $c = alerts_cfg();
+    if (!$c['enabled']) {
+        exit(0);
+    }
+    $r = $c['rules'];
+    $st = json_decode((string) @file_get_contents(ALERT_STATE), true);
+    $st = (is_array($st) ? $st : []) + ['keys' => [], 'mem' => 0, 'base' => 0];
+    $now = time();
+    $active = []; // ключ => [текст, через сколько секунд напомнить, сообщать ли о восстановлении]
+    $sites = load_sites(true);
+
+    if ($r['cert']['on']) {
+        foreach ($sites as $s) {
+            if (!$s['cert_info']) {
+                continue;
+            }
+            $days = (int) floor(($s['cert_info']['not_after'] - $now) / 86400);
+            if ($days <= $r['cert']['value']) {
+                $active['cert:' . $s['domain']] = [$days < 0 ? "Сертификат {$s['domain']} истёк" : ($days === 0 ? "Сертификат {$s['domain']} истекает сегодня" : "Сертификат {$s['domain']} истекает через $days дн."), $days <= 3 ? 86400 : 3 * 86400, false];
+            }
+        }
+    }
+    if ($r['disk']['on']) {
+        run(['df', '-P', '-x', 'tmpfs', '-x', 'devtmpfs', '-x', 'squashfs', '-x', 'overlay'], $o);
+        foreach (array_slice(explode("\n", trim((string) $o)), 1) as $line) {
+            $col = preg_split('/\s+/', $line);
+            $pct = (int) ($col[4] ?? 0);
+            if (isset($col[5]) && $pct >= $r['disk']['value']) {
+                $active['disk:' . $col[5]] = ["Диск {$col[5]} заполнен на $pct%", 86400, true];
+            }
+        }
+    }
+    $mem = [];
+    foreach (@file('/proc/meminfo') ?: [] as $line) {
+        if (preg_match('/^(\w+):\s+(\d+)/', $line, $m)) {
+            $mem[$m[1]] = (int) $m[2];
+        }
+    }
+    $memPct = !empty($mem['MemTotal']) ? (int) round(100 * (1 - ($mem['MemAvailable'] ?? 0) / $mem['MemTotal'])) : 0;
+    $st['mem'] = $memPct >= $r['mem']['value'] ? $st['mem'] + 1 : 0;
+    if ($r['mem']['on'] && $st['mem'] >= 2) { // два замера подряд, чтобы не шуметь на коротких всплесках
+        $active['mem'] = ["Оперативная память занята на $memPct%", 6 * 3600, true];
+    }
+    $load = sys_getloadavg() ?: [0, 0, 0];
+    $cpus = max(1, preg_match_all('/^processor\s*:/m', (string) @file_get_contents('/proc/cpuinfo')));
+    if ($r['load']['on'] && $load[1] >= $cpus * $r['load']['value']) {
+        $active['load'] = ['Сервер перегружен: нагрузка ' . number_format($load[1], 1, ',', '') . " при $cpus ядрах", 3 * 3600, true];
+    }
+    if ($r['service']['on']) {
+        foreach (list_services() as $sv) {
+            if ($sv['enabled'] === 'enabled' && !in_array($sv['active'], ['active', 'activating', 'reloading'], true)) {
+                $active['service:' . $sv['unit']] = ['Служба ' . preg_replace('/\.service$/', '', $sv['unit']) . ' не работает', 6 * 3600, true];
+            }
+        }
+    }
+    if ($r['queue']['on'] && ($exim = which(['exim4', 'exim']))) {
+        run([$exim, '-bpc'], $o);
+        if ((int) trim((string) $o) >= $r['queue']['value']) {
+            $active['queue'] = ['В почтовой очереди ' . (int) trim((string) $o) . ' писем: возможна рассылка спама или проблемы с доставкой', 6 * 3600, true];
+        }
+    }
+    if ($r['errors']['on'] || $r['traffic']['on']) {
+        $hits = 0;
+        $e5 = 0;
+        $seen = [];
+        foreach (load_sites(false) as $s) {
+            $log = $s['access_log'] ?? null;
+            if ($log && !isset($seen[$log])) {
+                $seen[$log] = true;
+                log_iter($log, $now - 300, 2097152, function ($ip, $ts, $url, $stt) use (&$hits, &$e5) {
+                    $hits++;
+                    $e5 += $stt >= 500 ? 1 : 0;
+                });
+            }
+        }
+        if ($r['errors']['on'] && $e5 >= $r['errors']['value']) {
+            $active['errors'] = ["Сайты отдают ошибки: $e5 ответов 5xx за 5 минут", 3600, false];
+        }
+        if ($r['traffic']['on'] && $st['base'] > 0 && $hits >= 300 && $hits >= $st['base'] * $r['traffic']['value']) {
+            $active['traffic'] = ["Аномальная активность: $hits запросов за 5 минут, обычно около " . (int) round($st['base']), 3600, false];
+        }
+        $st['base'] = $st['base'] > 0 ? 0.9 * $st['base'] + 0.1 * $hits : $hits;
+    }
+    if ($r['login']['on']) {
+        $t = json_decode((string) @file_get_contents(THROTTLE), true);
+        if (is_array($t) && ($t['until'] ?? 0) > $now) {
+            $active['login'] = ['Пять неверных попыток входа в панель подряд, вход заблокирован на 5 минут', 3600, false];
+        }
+    }
+    if ($r['update']['on'] && (int) date('G') === 10 && (int) date('i') < 5) {
+        $cur = trim((string) @file_get_contents('/opt/dewiar-panel/VERSION'));
+        run(['curl', '-fsSL', '-m', '8', 'https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/VERSION'], $o);
+        $latest = trim((string) $o);
+        if (preg_match('/^\d+\.\d+\.\d+$/', $latest) && $cur !== '' && version_compare($latest, $cur, '>')) {
+            $active["update:$latest"] = ["Вышла новая версия панели: $latest (установлена $cur). Обновление: раздел «Безопасность»", 7 * 86400, false];
+        }
+    }
+
+    $lines = [];
+    $keysBefore = $st['keys'];
+    foreach ($active as $k => $a) {
+        if (!isset($st['keys'][$k]) || $now - $st['keys'][$k]['t'] >= $a[1]) {
+            $lines[] = '⚠️ ' . $a[0];
+            $st['keys'][$k] = ['t' => $now, 'text' => $a[0], 'rec' => $a[2]];
+        }
+    }
+    foreach ($st['keys'] as $k => $v) {
+        if (!isset($active[$k])) {
+            if (!empty($v['rec'])) {
+                $lines[] = '✅ Больше не актуально: ' . $v['text'];
+            }
+            unset($st['keys'][$k]);
+        }
+    }
+    $st['last'] = $now;
+    if ($lines) {
+        [$ok, $res] = alerts_send('🖥 ' . gethostname() . "\n" . implode("\n", $lines));
+        $st['last_error'] = $ok ? '' : (string) (is_string($res) ? $res : 'ошибка отправки');
+        if (!$ok) { // не доставлено: оставляем прежний список, чтобы повторить при следующей проверке
+            $st['keys'] = $keysBefore;
+        }
+    }
+    file_put_contents(ALERT_STATE, json_encode($st));
+    chmod(ALERT_STATE, 0600);
+    echo $lines ? implode("\n", $lines) . "\n" : "Новых событий нет.\n";
+    exit(0);
+}
+
 /* ---------- Точка входа ---------- */
 
 $cmd = $argv[1] ?? '';
@@ -1846,6 +2278,28 @@ switch ($cmd) {
         $rc = run(['systemd-run', '--no-block', '--collect', '--unit', 'dewiar-panel-update-' . time(), '/usr/local/sbin/dewiar-panel', 'update'], $o);
         echo $rc === 0 ? "Обновление запущено. Панель перезапустится сама, обновите страницу через минуту.\n" : "Не удалось запустить обновление:\n$o\n";
         exit($rc === 0 ? 0 : 1);
+    case 'analytics':
+        echo json_encode(analytics((string) ($argv[2] ?? '*'), (int) ($argv[3] ?? 24)), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
+        break;
+    case 'alerts-get':
+        $c = alerts_cfg();
+        $st = json_decode((string) @file_get_contents(ALERT_STATE), true) ?: [];
+        echo json_encode(['enabled' => $c['enabled'], 'has_token' => $c['token'] !== '', 'chat_id' => $c['chat_id'], 'rules' => $c['rules'],
+            'last' => $st['last'] ?? 0, 'last_error' => $st['last_error'] ?? '', 'active' => array_column($st['keys'] ?? [], 'text')], JSON_UNESCAPED_UNICODE);
+        break;
+    case 'alerts-save':
+        alerts_save();
+        break;
+    case 'alerts-find-chat':
+        alerts_find_chat();
+        break;
+    case 'alerts-test':
+        [$ok, $res] = alerts_send('🖥 ' . gethostname() . "\n✅ Проверочное сообщение от Dewiar Server Panel. Оповещения настроены верно.");
+        echo $ok ? "Сообщение отправлено. Проверьте Telegram.\n" : 'Не удалось отправить: ' . (is_string($res) ? $res : 'ошибка') . "\n";
+        exit($ok ? 0 : 1);
+    case 'alerts-run':
+        alerts_run();
+        break;
     case 'service-reload':
         service_reload((string) ($argv[2] ?? ''));
         break;

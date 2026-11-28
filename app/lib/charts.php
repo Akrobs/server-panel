@@ -68,6 +68,9 @@ function fmt_unit(float $v, string $unit): string
     if ($unit === 'rate') {
         return fmt_rate($v);
     }
+    if ($unit === 'int') {
+        return number_format($v, 0, ',', ' ');
+    }
     return number_format($v, $v < 10 ? 1 : 0, ',', '');
 }
 
@@ -99,12 +102,22 @@ function nice_max(float $m, string $unit): float
  * Карточка с графиком.
  * $series: [['col' => индекс в строке метрик, 'label' => подпись, 'color' => цвет], ...]
  */
-function chart_card(string $title, array $rows, array $series, string $unit, int $range): string
+function chart_card(string $title, array $rows, array $series, string $unit, int $range, int $buckets = 120): string
 {
     $to = time();
     $from = $to - $range;
     $cols = array_column($series, 'col');
-    $pts = bucketize($rows, $from, $to, 120, $cols);
+    $pts = bucketize($rows, $from, $to, $buckets, $cols);
+    if (count($pts) < 2 && count($rows) >= 2) { // данных пока мало для усреднения: рисуем сами замеры
+        $pts = [];
+        foreach (array_slice($rows, -300) as $r) {
+            $p = [(int) $r[0]];
+            foreach ($cols as $c) {
+                $p[] = $r[$c];
+            }
+            $pts[] = $p;
+        }
+    }
     $h = '<section class="panel chart"><header><h2>' . e($title) . '</h2>';
     if ($pts) {
         $last = end($pts);
@@ -123,7 +136,7 @@ function chart_card(string $title, array $rows, array $series, string $unit, int
         $h .= '</div>';
     }
     if (count($pts) < 2) {
-        return $h . '<p class="muted chart-empty">Данные накапливаются. График появится через несколько минут после установки.</p></section>';
+        return $h . '<p class="muted chart-empty">Данные накапливаются: замеры делаются раз в минуту. График появится через 2–3 минуты.</p></section>';
     }
 
     $W = 640;
@@ -145,7 +158,7 @@ function chart_card(string $title, array $rows, array $series, string $unit, int
     $Y = function ($v) use ($max, $y0, $y1) {
         return round($y1 - min(1, $v / $max) * ($y1 - $y0), 1);
     };
-    $gap = ($to - $from) / 120 * 2.5; // разрыв линии, если данных не было
+    $gap = max(150, ($to - $from) / $buckets * 2.5); // разрыв линии, если данных не было
     $svg = '';
     foreach ([0, 0.5, 1] as $f) {
         $y = $Y($max * $f);

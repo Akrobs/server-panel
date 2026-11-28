@@ -41,6 +41,14 @@ $mem = $s['mem_total'] ? 100 * $s['mem_used'] / $s['mem_total'] : 0;
 
 $row = [$now, round(max(0, min(100, $cpu)), 1), round($mem, 1), round((float) $s['load'][0], 2),
     round(max(0, $rx - $prev['rx']) / $dt), round(max(0, $tx - $prev['tx']) / $dt)];
+$gpus = gpu_stats(); // столбцы 6 и 7: средняя загрузка видеокарт и занятая видеопамять, -1 если карт нет
+if ($gpus) {
+    $row[] = round(array_sum(array_column($gpus, 'util')) / count($gpus), 1);
+    $row[] = round(100 * array_sum(array_column($gpus, 'mem_used')) / max(1, array_sum(array_column($gpus, 'mem_total'))), 1);
+} else {
+    $row[] = -1;
+    $row[] = -1;
+}
 file_put_contents($csv, implode(',', $row) . "\n", FILE_APPEND | LOCK_EX);
 
 if (filesize($csv) > 600000) { // храним около 7 суток

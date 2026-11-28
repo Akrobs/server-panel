@@ -27,16 +27,14 @@ tar xzf "$TMP/src.tgz" --strip-components=1 -C "$TMP/src"
 [ -f "$TMP/src/install.sh" ] || { echo "Загруженный архив повреждён, установка отменена."; exit 1; }
 rm -rf "$SRC"; mkdir -p "$(dirname "$SRC")"; mv "$TMP/src" "$SRC"; chmod 700 "$SRC"
 
-# Скрипт пришёл через конвейер, поэтому вопросы установщика читаем с терминала.
-# При обновлении вопросов нет, и терминал не нужен (так панель обновляет сама себя).
+# Новая установка и обновление вопросов не задают. Терминал нужен только режимам --ask и --password.
 if [ -t 0 ]; then
   bash "$SRC/install.sh" "$@"
-elif [ -f /etc/dewiar-panel/config.php ] && [ "${1:-}" != "--reset" ]; then
+elif [ "${1:-}" != "--ask" ] && [ "${1:-}" != "--password" ]; then
   bash "$SRC/install.sh" "$@" </dev/null
 elif { : </dev/tty; } 2>/dev/null; then
   bash "$SRC/install.sh" "$@" </dev/tty
 else
-  echo "Файлы загружены в $SRC, но терминал для вопросов установщика недоступен."
-  echo "Запустите установку вручную: bash $SRC/install.sh"
+  echo "Для этого режима нужен терминал. Запустите: bash $SRC/install.sh $*"
   exit 1
 fi

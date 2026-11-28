@@ -88,6 +88,7 @@
   function fmt(v, unit) {
     if (unit === 'pct') return Math.round(v) + '%';
     if (unit === 'rate') return fmtRate(v);
+    if (unit === 'int') return Math.round(v).toLocaleString('ru-RU');
     return (v < 10 ? v.toFixed(2) : v.toFixed(1)).replace('.', ',');
   }
   function two(n) { return (n < 10 ? '0' : '') + n; }

@@ -81,6 +81,108 @@ function cache_clear(): void
     }
 }
 
+/** Состояние версии PHP относительно исправлений от 19.11.2026: [класс, подпись, пояснение]. */
+function php_state(array $p): array
+{
+    $fixed = ['8.2' => '8.2.36', '8.3' => '8.3.37', '8.4' => '8.4.28', '8.5' => '8.5.13'];
+    $v = $p['version'];
+    $br = implode('.', array_slice(explode('.', $v), 0, 2));
+    if ($p['backport']) {
+        return ['ok', 'Исправлена', 'Исправление перенесено в пакет дистрибутива (есть в журнале изменений).'];
+    }
+    if (version_compare($br, '8.6', '>=') || (isset($fixed[$br]) && version_compare($v, $fixed[$br], '>='))) {
+        return ['ok', 'Исправлена', 'Версия не ниже исправленной.'];
+    }
+    if (preg_match('/ubuntu\.com|debian\.org/i', (string) ($p['origin'] ?? ''))) {
+        return ['warn', 'Проверьте обновления', 'Пакет сопровождает дистрибутив: исправления он получает без смены номера версии. Упоминания этой уязвимости в журнале пакета пока нет. Нажмите «Проверить обновления» ниже и установите их, когда появятся.'];
+    }
+    if (!isset($fixed[$br])) {
+        return ['bad', 'Не поддерживается', '<b>Ветка ' . e($br) . ' снята с поддержки</b>: разработчики PHP исправлений для неё не выпускают. Переводите сайты на 8.3 или новее.'];
+    }
+    return ['bad', 'Уязвима', 'Нужна версия ' . $fixed[$br] . ' или новее.'];
+}
+
+/** Состояние службы: [класс, подпись]. Выключенная намеренно служба не считается неисправной. */
+function svc_state(array $sv): array
+{
+    if (in_array($sv['active'], ['active', 'activating', 'reloading'], true)) {
+        return ['ok', 'Работает'];
+    }
+    return $sv['enabled'] === 'enabled' ? ['bad', 'Остановлена'] : ['none', 'Выключена'];
+}
+
+function run_plain(array $cmd): string
+{
+    $p = @proc_open($cmd, [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes);
+    if (!is_resource($p)) {
+        return '';
+    }
+    $out = (string) stream_get_contents($pipes[1]);
+    fclose($pipes[1]);
+    proc_close($p);
+    return $out;
+}
+
+/** Видеокарты NVIDIA через nvidia-smi: загрузка, память, температура. Пустой список, если карт нет. */
+function gpu_stats(): array
+{
+    $bin = null;
+    foreach (['/usr/bin/nvidia-smi', '/usr/local/bin/nvidia-smi'] as $b) {
+        if (is_executable($b)) {
+            $bin = $b;
+            break;
+        }
+    }
+    if (!$bin) {
+        return [];
+    }
+    $out = run_plain([$bin, '--query-gpu=name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw', '--format=csv,noheader,nounits']);
+    $gpus = [];
+    foreach (explode("\n", trim($out)) as $line) {
+        $c = array_map('trim', explode(',', $line));
+        if (count($c) >= 5 && is_numeric($c[3]) && (float) $c[3] > 0) {
+            $gpus[] = ['name' => $c[0], 'util' => (float) $c[1], 'mem_used' => (float) $c[2] * 1048576, 'mem_total' => (float) $c[3] * 1048576,
+                'temp' => is_numeric($c[4]) ? (int) $c[4] : null, 'power' => is_numeric($c[5] ?? '') ? (float) $c[5] : null];
+        }
+    }
+    return $gpus;
+}
+
+/** Температура процессора в градусах, если датчик доступен. */
+function cpu_temp(): ?int
+{
+    foreach (glob('/sys/class/hwmon/hwmon*') ?: [] as $h) {
+        $name = trim((string) @file_get_contents("$h/name"));
+        if (in_array($name, ['coretemp', 'k10temp', 'zenpower', 'cpu_thermal'], true) && is_readable("$h/temp1_input")) {
+            return (int) round((int) file_get_contents("$h/temp1_input") / 1000);
+        }
+    }
+    foreach (glob('/sys/class/thermal/thermal_zone*') ?: [] as $z) {
+        $type = trim((string) @file_get_contents("$z/type"));
+        if (in_array($type, ['x86_pkg_temp', 'cpu-thermal', 'cpu_thermal', 'acpitz'], true) && is_readable("$z/temp")) {
+            $t = (int) round((int) file_get_contents("$z/temp") / 1000);
+            if ($t > 0 && $t < 130) {
+                return $t;
+            }
+        }
+    }
+    return null;
+}
+
+/** Самые прожорливые процессы. */
+function proc_list(string $sort): array
+{
+    $out = run_plain(['ps', '-eo', 'pid,user:20,pcpu,pmem,rss,etimes,args', '--sort=' . ($sort === 'mem' ? '-rss' : '-pcpu'), '--no-headers']);
+    $res = [];
+    foreach (array_slice(explode("\n", trim($out)), 0, 30) as $line) {
+        $c = preg_split('/\s+/', trim($line), 7);
+        if (count($c) === 7) {
+            $res[] = ['pid' => (int) $c[0], 'user' => $c[1], 'cpu' => (float) $c[2], 'mem' => (float) $c[3], 'rss' => (float) $c[4] * 1024, 'time' => (int) $c[5], 'cmd' => $c[6]];
+        }
+    }
+    return $res;
+}
+
 /** Сколько компонентов (nginx, Apache, PHP) требуют внимания: [критично, предупреждение]. */
 function security_counts(array $d): array
 {
@@ -98,12 +200,10 @@ function security_counts(array $d): array
             $a['http2'] ? $bad++ : $warn++;
         }
     }
-    $fixed = ['8.2' => '8.2.36', '8.3' => '8.3.37', '8.4' => '8.4.28', '8.5' => '8.5.13'];
     foreach ($d['php'] ?? [] as $p) {
-        $br = implode('.', array_slice(explode('.', $p['version']), 0, 2));
-        if (!$p['backport'] && version_compare($br, '8.6', '<') && !(isset($fixed[$br]) && version_compare($p['version'], $fixed[$br], '>='))) {
-            $bad++;
-        }
+        $st = php_state($p)[0];
+        $bad += $st === 'bad' ? 1 : 0;
+        $warn += $st === 'warn' ? 1 : 0;
     }
     return [$bad, $warn];
 }
