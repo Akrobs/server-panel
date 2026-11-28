@@ -163,19 +163,28 @@ if ($view === 'settings') {
                 @opcache_invalidate(hub_dir() . '/config.php', true);
             }
             $msg = '<p class="ok">Сохранено.</p>';
-            if (!empty($_POST['test']) && $c['tg_token'] !== '' && $c['tg_chat'] !== '') {
-                $ctx = stream_context_create(['http' => ['method' => 'POST', 'timeout' => 8, 'ignore_errors' => true, 'header' => "Content-Type: application/x-www-form-urlencoded\r\n",
-                    'content' => http_build_query(['chat_id' => $c['tg_chat'], 'text' => '✅ Dewiar Hub: уведомления о новых обращениях подключены.'])]]);
-                $r = json_decode((string) @file_get_contents('https://api.telegram.org/bot' . $c['tg_token'] . '/sendMessage', false, $ctx), true);
-                $msg .= !empty($r['ok']) ? '<p class="ok">Проверочное сообщение отправлено в Telegram.</p>' : '<p class="alert">Telegram не принял сообщение: ' . hub_h($r['description'] ?? 'нет связи') . '</p>';
+            if (!empty($_POST['test'])) {
+                if ($c['tg_token'] === '' || $c['tg_chat'] === '') {
+                    $msg .= '<p class="alert">Проверочное сообщение не отправлено: нужны и токен бота, и номер чата.</p>';
+                } else {
+                    [$ok, $err] = hub_tg((string) $c['tg_token'], (string) $c['tg_chat'], '✅ Dewiar Hub: уведомления о новых обращениях подключены.');
+                    $msg .= $ok ? '<p class="ok">Проверочное сообщение отправлено в Telegram.</p>' : '<p class="alert">' . hub_h($err) . '</p>';
+                    if ($ok) {
+                        @unlink(hub_dir() . '/notify.php');
+                    }
+                }
             }
         }
+    }
+    $ne = hub_data_read(hub_dir() . '/notify.php');
+    if ($ne && $msg === '') {
+        $msg = '<p class="alert">Последнее уведомление (' . date('d.m H:i', (int) $ne['time']) . ') не доставлено. ' . hub_h($ne['error']) . '</p>';
     }
     hub_page('Настройки', $msg . '<form class="panel form narrow" method="post" action="index.php?v=settings" autocomplete="off">' . $csrf
         . '<h2>Уведомления в Telegram</h2><p class="muted">О каждом новом обращении и ответе пользователя придёт сообщение.</p>'
         . '<label>Токен бота<input name="tg_token" placeholder="' . ($c['tg_token'] !== '' ? 'сохранён, оставьте пустым' : '123456789:AAH…') . '"></label>'
         . '<label>Номер чата<input name="tg_chat" value="' . hub_h($c['tg_chat']) . '" inputmode="numeric"></label>'
-        . '<label class="check"><input type="checkbox" name="test" value="1"> Отправить проверочное сообщение</label>'
+        . '<label class="check"><input type="checkbox" name="test" value="1" checked> Отправить проверочное сообщение</label>'
         . (HUB_SITE_AUTH ? '<p class="muted">Вход в центр идёт через вход сайта: сюда попадает только суперадминистратор. Отдельного пароля нет.</p>'
             : '<h2>Пароль</h2><label>Новый пароль<input type="password" name="new_password" minlength="10" autocomplete="new-password" placeholder="оставьте пустым, чтобы не менять"></label>')
         . '<button class="btn primary" type="submit">Сохранить</button></form>'
@@ -254,7 +263,9 @@ $list = array_filter($all, function ($x) use ($ft, $fs) {
 $link = function (string $t, string $s, string $label) use ($ft, $fs): string {
     return '<a href="index.php?t=' . $t . '&amp;s=' . $s . '"' . ($t === $ft && $s === $fs ? ' class="on"' : '') . '>' . $label . '</a>';
 };
-$b = '<div class="bar"><div class="seg">' . $link('', 'open', 'Открытые') . $link('bug', 'open', 'Ошибки: ' . $cnt['bug']) . $link('idea', 'open', 'Идеи: ' . $cnt['idea']) . $link('', 'new', 'Ждут ответа: ' . $cnt['new']) . $link('', 'all', 'Все') . '</div>'
+$ne = hub_data_read(hub_dir() . '/notify.php');
+$b = ($ne ? '<p class="alert">Уведомление в Telegram (' . date('d.m H:i', (int) $ne['time']) . ') не доставлено. ' . hub_h($ne['error']) . ' <a href="index.php?v=settings">Настройки</a></p>' : '')
+    . '<div class="bar"><div class="seg">' . $link('', 'open', 'Открытые') . $link('bug', 'open', 'Ошибки: ' . $cnt['bug']) . $link('idea', 'open', 'Идеи: ' . $cnt['idea']) . $link('', 'new', 'Ждут ответа: ' . $cnt['new']) . $link('', 'all', 'Все') . '</div>'
     . ($cnt['new'] ? '<a class="btn" href="index.php?dl=new">Скачать все, ждущие ответа</a>' : '') . '</div>';
 if (!$list) {
     $b .= '<section class="panel"><p class="muted">Обращений нет.</p></section>';

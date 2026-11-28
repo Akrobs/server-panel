@@ -146,16 +146,68 @@ function hub_client_addr(): string
 }
 
 /** Сообщение владельцу в Telegram о новом обращении (если настроено). */
+/**
+ * Отправка сообщения в Telegram. Возвращает [успех, пояснение].
+ * Сначала через расширение curl строго по IPv4 (на серверах с неработающим IPv6 обычный запрос зависает),
+ * затем обычным запросом PHP.
+ */
+function hub_tg(string $token, string $chat, string $text): array
+{
+    $url = 'https://api.telegram.org/bot' . $token . '/sendMessage';
+    $post = http_build_query(['chat_id' => $chat, 'text' => $text, 'disable_web_page_preview' => 'true']);
+    $raw = false;
+    $why = '';
+    if (function_exists('curl_init')) {
+        $ch = curl_init($url);
+        curl_setopt_array($ch, [CURLOPT_POST => true, CURLOPT_POSTFIELDS => $post, CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 12, CURLOPT_CONNECTTIMEOUT => 8, CURLOPT_IPRESOLVE => CURL_IPRESOLVE_V4]);
+        $raw = curl_exec($ch);
+        $why = $raw === false ? curl_error($ch) : '';
+        curl_close($ch);
+    }
+    if ($raw === false && ini_get('allow_url_fopen')) {
+        foreach ([[], ['socket' => ['bindto' => '0:0']]] as $extra) {
+            $ctx = stream_context_create(['http' => ['method' => 'POST', 'timeout' => 10, 'ignore_errors' => true,
+                'header' => "Content-Type: application/x-www-form-urlencoded\r\n", 'content' => $post]] + $extra);
+            $raw = @file_get_contents($url, false, $ctx);
+            if ($raw !== false) {
+                break;
+            }
+        }
+    }
+    $d = json_decode((string) $raw, true);
+    if (!is_array($d)) {
+        if (!function_exists('curl_init') && !ini_get('allow_url_fopen')) {
+            return [false, 'На сервере сайта выключены и расширение curl, и allow_url_fopen: PHP не может обращаться к другим сайтам.'];
+        }
+        return [false, 'Сервер сайта не смог связаться с api.telegram.org' . ($why !== '' ? ' (' . $why . ')' : '') . '. Проверьте, что с этого сервера Telegram доступен.'];
+    }
+    if (!empty($d['ok'])) {
+        return [true, ''];
+    }
+    $desc = (string) ($d['description'] ?? 'ошибка');
+    if (stripos($desc, 'unauthorized') !== false || stripos($desc, 'not found') === 0) {
+        return [false, 'Telegram не принял токен бота. Скопируйте его заново из сообщения @BotFather целиком.'];
+    }
+    if (stripos($desc, 'chat not found') !== false || stripos($desc, 'initiate conversation') !== false || stripos($desc, 'blocked by the user') !== false) {
+        return [false, 'Этот бот ещё не может вам писать. Откройте именно этого бота в Telegram, нажмите «Запустить» (или напишите ему любое слово) и повторите. Номер чата у каждого бота свой только для групп; для личного чата он совпадает с вашим номером.'];
+    }
+    return [false, 'Telegram ответил: ' . $desc];
+}
+
+/** Уведомление о новом обращении. Ошибка запоминается и показывается в кабинете. */
 function hub_notify(string $text): void
 {
     $c = hub_cfg();
     if ($c['tg_token'] === '' || $c['tg_chat'] === '') {
         return;
     }
-    $ctx = stream_context_create(['http' => ['method' => 'POST', 'timeout' => 8, 'ignore_errors' => true,
-        'header' => "Content-Type: application/x-www-form-urlencoded\r\n",
-        'content' => http_build_query(['chat_id' => $c['tg_chat'], 'text' => $text, 'disable_web_page_preview' => 'true'])]]);
-    @file_get_contents('https://api.telegram.org/bot' . $c['tg_token'] . '/sendMessage', false, $ctx);
+    [$ok, $err] = hub_tg((string) $c['tg_token'], (string) $c['tg_chat'], $text);
+    $f = hub_dir() . '/notify.php';
+    if (!$ok) {
+        hub_data_write($f, ['time' => time(), 'error' => $err]);
+    } elseif (is_file($f)) {
+        @unlink($f);
+    }
 }
 
 function hub_clean_text($v, int $max): string
