@@ -30,26 +30,26 @@ if ($action === 'submit') {
     if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
         out(['ok' => false, 'error' => 'Нужен POST'], 405);
     }
-    if (!rate_ok(client_addr())) {
+    if (!hub_rate_ok(hub_client_addr())) {
         out(['ok' => false, 'error' => 'Слишком много обращений за час, попробуйте позже'], 429);
     }
     $type = ($in['type'] ?? '') === 'idea' ? 'idea' : 'bug';
-    $text = clean_text($in['text'] ?? '', 6000);
+    $text = hub_clean_text($in['text'] ?? '', 6000);
     if (mb_strlen($text) < 5) {
         out(['ok' => false, 'error' => 'Опишите подробнее'], 400);
     }
     $t = ['id' => bin2hex(random_bytes(6)), 'key' => bin2hex(random_bytes(16)), 'type' => $type, 'text' => $text,
-        'contact' => clean_text($in['contact'] ?? '', 200), 'page' => clean_text($in['page'] ?? '', 200),
-        'version' => clean_text($in['version'] ?? '', 20), 'install' => preg_replace('/[^a-f0-9]/', '', (string) ($in['install'] ?? '')),
+        'contact' => hub_clean_text($in['contact'] ?? '', 200), 'page' => hub_clean_text($in['page'] ?? '', 200),
+        'version' => hub_clean_text($in['version'] ?? '', 20), 'install' => preg_replace('/[^a-f0-9]/', '', (string) ($in['install'] ?? '')),
         'diag' => is_array($in['diag'] ?? null) ? $in['diag'] : null, 'created' => time(), 'status' => 'new',
-        'messages' => [], 'unread' => true, 'from' => substr(sha1(client_addr()), 0, 10)];
-    ticket_save($t);
+        'messages' => [], 'unread' => true, 'from' => substr(sha1(hub_client_addr()), 0, 10)];
+    hub_ticket_save($t);
     hub_notify(($type === 'bug' ? '🐞 Ошибка' : '💡 Идея') . ' · панель ' . $t['version'] . "\n" . mb_substr($text, 0, 500));
     out(['ok' => true, 'id' => $t['id'], 'key' => $t['key']]);
 }
 
 // Дальше нужен номер обращения и его секретный ключ: их знает только панель, которая его создала.
-$t = ticket_load((string) ($_GET['id'] ?? ''));
+$t = hub_ticket_load((string) ($_GET['id'] ?? ''));
 if (!$t || !hash_equals((string) $t['key'], (string) ($_GET['key'] ?? ''))) {
     out(['ok' => false, 'error' => 'Обращение не найдено'], 404);
 }
@@ -59,10 +59,10 @@ if ($action === 'thread') {
 }
 
 if ($action === 'reply') {
-    if (!rate_ok(client_addr(), 30)) {
+    if (!hub_rate_ok(hub_client_addr(), 30)) {
         out(['ok' => false, 'error' => 'Слишком много сообщений за час'], 429);
     }
-    $text = clean_text($in['text'] ?? '', 6000);
+    $text = hub_clean_text($in['text'] ?? '', 6000);
     if (mb_strlen($text) < 2) {
         out(['ok' => false, 'error' => 'Пустое сообщение'], 400);
     }
@@ -72,7 +72,7 @@ if ($action === 'reply') {
     $t['messages'][] = ['from' => 'user', 'text' => $text, 'time' => time()];
     $t['status'] = 'new';
     $t['unread'] = true;
-    ticket_save($t);
+    hub_ticket_save($t);
     hub_notify('💬 Ответ пользователя по обращению ' . $t['id'] . "\n" . mb_substr($text, 0, 500));
     out(['ok' => true]);
 }

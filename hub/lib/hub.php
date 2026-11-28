@@ -8,7 +8,7 @@
 declare(strict_types=1);
 
 const HUB_VERSION = '1.0';
-const GUARD = "<?php exit; __halt_compiler();\n"; // всё, что ниже этой строки, сервер не выполняет и не разбирает
+const HUB_GUARD = "<?php exit; __halt_compiler();\n"; // всё, что ниже этой строки, сервер не выполняет и не разбирает
 
 if (!function_exists('mb_substr')) { // на хостинге может не быть расширения mbstring
     function mb_substr($s, $start, $len = null) { return $len === null ? substr($s, $start) : substr($s, $start, $len); }
@@ -21,23 +21,23 @@ function hub_dir(): string
 }
 
 /** Чтение и запись файла данных с защитной первой строкой. */
-function data_read(string $file): ?array
+function hub_data_read(string $file): ?array
 {
     $raw = @file_get_contents($file);
     if ($raw === false) {
         return null;
     }
-    $d = json_decode(substr($raw, strlen(GUARD)), true);
+    $d = json_decode(substr($raw, strlen(HUB_GUARD)), true);
     return is_array($d) ? $d : null;
 }
 
-function data_write(string $file, array $d): void
+function hub_data_write(string $file, array $d): void
 {
     $dir = dirname($file);
     if (!is_dir($dir)) {
         mkdir($dir, 0750, true);
     }
-    file_put_contents($file, GUARD . json_encode($d, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE), LOCK_EX);
+    file_put_contents($file, HUB_GUARD . json_encode($d, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE), LOCK_EX);
 }
 
 /** Первый запуск: создаём каталог данных и пароль администратора. Пароль кладётся в файл, который виден только по FTP. */
@@ -65,7 +65,7 @@ function hub_init(): bool
         $pass .= $abc[random_int(0, strlen($abc) - 1)];
     }
     file_put_contents("$dir/config.php", "<?php\nreturn " . var_export(['admin_hash' => password_hash($pass, PASSWORD_DEFAULT), 'tg_token' => '', 'tg_chat' => ''], true) . ";\n", LOCK_EX);
-    file_put_contents("$dir/ADMIN-PASSWORD.php", GUARD . "Пароль администратора центра обращений: $pass\nПосле первого входа удалите этот файл.\n");
+    file_put_contents("$dir/ADMIN-PASSWORD.php", HUB_GUARD . "Пароль администратора центра обращений: $pass\nПосле первого входа удалите этот файл.\n");
     @chmod($dir, 0750);
     @chmod("$dir/ADMIN-PASSWORD.php", 0640);
     return true;
@@ -85,33 +85,33 @@ function hub_cfg(): array
     return $c;
 }
 
-function h($s): string
+function hub_h($s): string
 {
     return htmlspecialchars((string) $s, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 }
 
-function ticket_path(string $id): ?string
+function hub_ticket_path(string $id): ?string
 {
     return preg_match('/^[a-f0-9]{12}$/', $id) ? hub_dir() . "/tickets/$id.php" : null;
 }
 
-function ticket_load(string $id): ?array
+function hub_ticket_load(string $id): ?array
 {
-    $p = ticket_path($id);
-    return $p ? data_read($p) : null;
+    $p = hub_ticket_path($id);
+    return $p ? hub_data_read($p) : null;
 }
 
-function ticket_save(array $t): void
+function hub_ticket_save(array $t): void
 {
     $t['updated'] = time();
-    data_write(hub_dir() . "/tickets/{$t['id']}.php", $t);
+    hub_data_write(hub_dir() . "/tickets/{$t['id']}.php", $t);
 }
 
-function tickets_all(): array
+function hub_tickets_all(): array
 {
     $out = [];
     foreach (glob(hub_dir() . '/tickets/*.php') ?: [] as $f) {
-        $t = data_read($f);
+        $t = hub_data_read($f);
         if (is_array($t)) {
             unset($t['diag']); // в списке диагностика не нужна
             $out[] = $t;
@@ -124,22 +124,22 @@ function tickets_all(): array
 }
 
 /** Не больше $max обращений в час с одного адреса. */
-function rate_ok(string $ip, int $max = 15): bool
+function hub_rate_ok(string $ip, int $max = 15): bool
 {
     $f = hub_dir() . '/rate/' . sha1($ip) . '.php';
     $now = time();
-    $hits = array_values(array_filter(data_read($f) ?? [], function ($t) use ($now) {
+    $hits = array_values(array_filter(hub_data_read($f) ?? [], function ($t) use ($now) {
         return $now - $t < 3600;
     }));
     if (count($hits) >= $max) {
         return false;
     }
     $hits[] = $now;
-    data_write($f, $hits);
+    hub_data_write($f, $hits);
     return true;
 }
 
-function client_addr(): string
+function hub_client_addr(): string
 {
     $ip = (string) ($_SERVER['HTTP_X_REAL_IP'] ?? ($_SERVER['REMOTE_ADDR'] ?? ''));
     return filter_var($ip, FILTER_VALIDATE_IP) ? $ip : '0.0.0.0';
@@ -158,7 +158,7 @@ function hub_notify(string $text): void
     @file_get_contents('https://api.telegram.org/bot' . $c['tg_token'] . '/sendMessage', false, $ctx);
 }
 
-function clean_text($v, int $max): string
+function hub_clean_text($v, int $max): string
 {
     $s = is_string($v) ? $v : '';
     $s = preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F]/', '', $s) ?? '';
