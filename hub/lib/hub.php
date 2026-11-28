@@ -50,7 +50,7 @@ function hub_init(): bool
         @chmod($dir, 0750);
         @chmod("$dir/ADMIN-PASSWORD.php", 0640);
     }
-    if (is_file("$dir/config.php")) {
+    if (is_file("$dir/settings.php") || is_file("$dir/config.php")) {
         return false;
     }
     if (!is_dir($dir) && !@mkdir($dir, 0750, true)) {
@@ -64,25 +64,67 @@ function hub_init(): bool
     for ($i = 0; $i < 18; $i++) {
         $pass .= $abc[random_int(0, strlen($abc) - 1)];
     }
-    file_put_contents("$dir/config.php", "<?php\nreturn " . var_export(['admin_hash' => password_hash($pass, PASSWORD_DEFAULT), 'tg_token' => '', 'tg_chat' => ''], true) . ";\n", LOCK_EX);
+    hub_data_write("$dir/settings.php", ['admin_hash' => password_hash($pass, PASSWORD_DEFAULT), 'tg_token' => '', 'tg_chat' => '', 'tg_bot' => '', 'secret' => bin2hex(random_bytes(32))]);
     file_put_contents("$dir/ADMIN-PASSWORD.php", HUB_GUARD . "Пароль администратора центра обращений: $pass\nПосле первого входа удалите этот файл.\n");
     @chmod($dir, 0750);
     @chmod("$dir/ADMIN-PASSWORD.php", 0640);
     return true;
 }
 
-function hub_cfg(): array
+/**
+ * Настройки центра. Хранятся как данные, а не как подключаемый PHP-файл: так их не затрагивает кеш
+ * кода PHP (opcache), из-за которого сохранённое могло не применяться.
+ */
+function hub_cfg(bool $fresh = false): array
 {
     static $c = null;
-    if ($c === null) {
-        $f = hub_dir() . '/config.php';
-        if (function_exists('opcache_invalidate')) {
-            @opcache_invalidate($f, true);
+    if ($c === null || $fresh) {
+        $dir = hub_dir();
+        $c = hub_data_read("$dir/settings.php");
+        if ($c === null) { // переход с прежнего формата
+            $c = is_file("$dir/config.php") ? (array) (include "$dir/config.php") : [];
+            if ($c) {
+                hub_data_write("$dir/settings.php", $c);
+            }
         }
-        $c = is_file($f) ? (require $f) : [];
-        $c += ['admin_hash' => '', 'tg_token' => '', 'tg_chat' => ''];
+        $c += ['admin_hash' => '', 'tg_token' => '', 'tg_chat' => '', 'tg_bot' => '', 'secret' => ''];
     }
     return $c;
+}
+
+function hub_cfg_save(array $c): void
+{
+    hub_data_write(hub_dir() . '/settings.php', $c);
+    hub_cfg(true);
+}
+
+/** Секрет центра: им подписываются формы кабинета. */
+function hub_secret(): string
+{
+    $c = hub_cfg();
+    if (strlen((string) $c['secret']) < 32) {
+        $c['secret'] = bin2hex(random_bytes(32));
+        hub_cfg_save($c);
+    }
+    return (string) $c['secret'];
+}
+
+/**
+ * Защита форм от подделки запросов. Подпись не хранится в сессии: на некоторых сайтах сессия между
+ * запросами не сохраняется, и форма молча не принималась.
+ */
+function hub_csrf_token(string $who, int $back = 0): string
+{
+    return hash_hmac('sha256', 'form|' . $who . '|' . date('Y-m-d', time() - $back), hub_secret());
+}
+
+function hub_csrf_ok(string $who, string $given): bool
+{
+    $origin = (string) ($_SERVER['HTTP_ORIGIN'] ?? '');
+    if ($origin !== '' && strcasecmp((string) parse_url($origin, PHP_URL_HOST), (string) preg_replace('/:\d+$/', '', (string) ($_SERVER['HTTP_HOST'] ?? ''))) !== 0) {
+        return false; // форму отправили с другого сайта
+    }
+    return $given !== '' && (hash_equals(hub_csrf_token($who), $given) || hash_equals(hub_csrf_token($who, 86400), $given));
 }
 
 function hub_h($s): string

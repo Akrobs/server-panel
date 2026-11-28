@@ -24,12 +24,13 @@ if ($siteAuth === null) {
     @unlink(hub_dir() . '/ADMIN-PASSWORD.php'); // отдельный пароль в этом режиме не используется
 }
 define('HUB_SITE_AUTH', $siteAuth !== null);
-if (empty($_SESSION['hub_csrf'])) {
-    $_SESSION['hub_csrf'] = bin2hex(random_bytes(24));
-}
+// Кому выдана форма: в режиме входа через сайт — пользователю сайта, иначе — сессии кабинета.
+$who = HUB_SITE_AUTH ? 'site:' . (function_exists('getCurrentUser') ? (string) (getCurrentUser()['id'] ?? '') : '') : 'own:' . (empty($_SESSION['hub_admin']) ? 'guest' : session_id());
 $post = ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST';
-$csrfOk = $post && hash_equals($_SESSION['hub_csrf'], (string) ($_POST['csrf'] ?? ''));
-$csrf = '<input type="hidden" name="csrf" value="' . hub_h($_SESSION['hub_csrf']) . '">';
+$csrfOk = $post && hub_csrf_ok($who, (string) ($_POST['csrf'] ?? ''));
+define('HUB_CSRF', hub_csrf_token($who));
+define('HUB_FORM_REJECTED', $post && !$csrfOk);
+$csrf = '<input type="hidden" name="csrf" value="' . HUB_CSRF . '">';
 
 function hub_page(string $title, string $body, bool $nav = true): void
 {
@@ -48,10 +49,11 @@ function hub_page(string $title, string $body, bool $nav = true): void
   <a class="brand" href="index.php"><svg class="mark" viewBox="4 4 24 24" aria-hidden="true"><rect x="4" y="4" width="24" height="24" rx="5.5" fill="#141414"/><path fill="#fff" d="M8.500 8.500H14.800V12.500H12.500V19.700H19.700V12.500H17.500V8.500H23.500V23.500H8.500Z"/></svg> Dewiar Hub</a>
   <?php if ($nav): ?><nav><a href="index.php">Обращения</a><a href="index.php?v=settings">Настройки</a>
   <?php if (HUB_SITE_AUTH): ?><a class="btn" href="/dashboard">← На сайт</a><?php else: ?>
-  <form method="post" action="index.php?v=logout"><input type="hidden" name="csrf" value="<?= hub_h($_SESSION['hub_csrf']) ?>"><button class="btn" type="submit">Выйти</button></form><?php endif; ?></nav><?php endif; ?>
+  <form method="post" action="index.php?v=logout"><input type="hidden" name="csrf" value="<?= HUB_CSRF ?>"><button class="btn" type="submit">Выйти</button></form><?php endif; ?></nav><?php endif; ?>
 </header>
 <main>
 <h1><?= hub_h($title) ?></h1>
+<?php if (HUB_FORM_REJECTED && $nav): ?><p class="alert">Форма не принята: страница устарела. Обновите страницу и повторите.</p><?php endif; ?>
 <?= $body ?>
 </main>
 </body>
@@ -88,7 +90,6 @@ if (!HUB_SITE_AUTH && empty($_SESSION['hub_admin'])) {
         } elseif (password_verify((string) ($_POST['password'] ?? ''), (string) hub_cfg()['admin_hash'])) {
             session_regenerate_id(true);
             $_SESSION['hub_admin'] = true;
-            $_SESSION['hub_csrf'] = bin2hex(random_bytes(24));
             header('Location: index.php');
             exit;
         } else {
@@ -139,13 +140,8 @@ if (isset($_GET['dl'])) {
 
 if ($view === 'settings') {
     $msg = '';
-    $c = hub_cfg() + ['tg_bot' => ''];
-    $save = function (array $c): void {
-        file_put_contents(hub_dir() . '/config.php', "<?php\nreturn " . var_export($c, true) . ";\n", LOCK_EX);
-        if (function_exists('opcache_invalidate')) {
-            @opcache_invalidate(hub_dir() . '/config.php', true);
-        }
-    };
+    $c = hub_cfg();
+    $save = 'hub_cfg_save';
     if ($csrfOk && ($_POST['op'] ?? '') === 'off') {
         $c['tg_token'] = $c['tg_chat'] = $c['tg_bot'] = '';
         $save($c);
