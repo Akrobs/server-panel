@@ -139,40 +139,73 @@ if (isset($_GET['dl'])) {
 
 if ($view === 'settings') {
     $msg = '';
-    $c = hub_cfg();
-    if ($csrfOk) {
+    $c = hub_cfg() + ['tg_bot' => ''];
+    $save = function (array $c): void {
+        file_put_contents(hub_dir() . '/config.php', "<?php\nreturn " . var_export($c, true) . ";\n", LOCK_EX);
+        if (function_exists('opcache_invalidate')) {
+            @opcache_invalidate(hub_dir() . '/config.php', true);
+        }
+    };
+    if ($csrfOk && ($_POST['op'] ?? '') === 'off') {
+        $c['tg_token'] = $c['tg_chat'] = $c['tg_bot'] = '';
+        $save($c);
+        @unlink(hub_dir() . '/notify.php');
+        $msg = '<p class="ok">Уведомления в Telegram отключены.</p>';
+    } elseif ($csrfOk) {
         $tok = trim((string) ($_POST['tg_token'] ?? ''));
         $chat = trim((string) ($_POST['tg_chat'] ?? ''));
         $np = (string) ($_POST['new_password'] ?? '');
+        $steps = [];
         if ($tok !== '' && !preg_match('/^\d{6,12}:[A-Za-z0-9_\-]{30,60}$/', $tok)) {
-            $msg = '<p class="alert">Токен бота выглядит неверно.</p>';
+            $msg = '<p class="alert">Токен бота выглядит неверно. Он состоит из цифр, двоеточия и длинной строки букв: 123456789:AAH… Скопируйте его целиком из сообщения @BotFather.</p>';
         } elseif ($chat !== '' && !preg_match('/^-?\d{4,16}$/', $chat)) {
-            $msg = '<p class="alert">Номер чата состоит только из цифр.</p>';
+            $msg = '<p class="alert">Номер чата состоит только из цифр. Можно оставить поле пустым: центр найдёт чат сам.</p>';
         } elseif (!HUB_SITE_AUTH && $np !== '' && strlen($np) < 10) {
             $msg = '<p class="alert">Новый пароль должен быть не короче 10 символов.</p>';
         } else {
-            if ($tok !== '') {
-                $c['tg_token'] = $tok;
-            }
-            $c['tg_chat'] = $chat;
             if ($np !== '' && !HUB_SITE_AUTH) {
                 $c['admin_hash'] = password_hash($np, PASSWORD_DEFAULT);
+                $steps[] = ['ok', 'Пароль изменён.'];
             }
-            file_put_contents(hub_dir() . '/config.php', "<?php\nreturn " . var_export($c, true) . ";\n", LOCK_EX);
-            if (function_exists('opcache_invalidate')) {
-                @opcache_invalidate(hub_dir() . '/config.php', true);
-            }
-            $msg = '<p class="ok">Сохранено.</p>';
-            if (!empty($_POST['test'])) {
-                if ($c['tg_token'] === '' || $c['tg_chat'] === '') {
-                    $msg .= '<p class="alert">Проверочное сообщение не отправлено: нужны и токен бота, и номер чата.</p>';
+            $token = $tok !== '' ? $tok : (string) $c['tg_token'];
+            if ($token !== '') { // проверяем по шагам и говорим, на каком остановились
+                [$ok, $me] = hub_tg_call($token, 'getMe', []);
+                if (!$ok) {
+                    $steps[] = ['alert', 'Шаг 1, проверка токена: ' . $me];
                 } else {
-                    [$ok, $err] = hub_tg((string) $c['tg_token'], (string) $c['tg_chat'], '✅ Dewiar Hub: уведомления о новых обращениях подключены.');
-                    $msg .= $ok ? '<p class="ok">Проверочное сообщение отправлено в Telegram.</p>' : '<p class="alert">' . hub_h($err) . '</p>';
-                    if ($ok) {
-                        @unlink(hub_dir() . '/notify.php');
+                    $bot = (string) ($me['username'] ?? '');
+                    if ($tok !== '' && $tok !== $c['tg_token'] && $chat === '') {
+                        $c['tg_chat'] = ''; // новый бот: чат ищем заново
+                    }
+                    $c['tg_token'] = $token;
+                    $c['tg_bot'] = $bot;
+                    $steps[] = ['ok', 'Шаг 1: токен верный, бот @' . $bot . '.'];
+                    if ($chat !== '') {
+                        $c['tg_chat'] = $chat;
+                    }
+                    if ($c['tg_chat'] === '') {
+                        [$found, $name] = hub_tg_find_chat($token);
+                        if ($found !== '') {
+                            $c['tg_chat'] = $found;
+                            $steps[] = ['ok', 'Шаг 2: чат найден — ' . ($name !== '' ? $name . ', ' : '') . $found . '.'];
+                        } else {
+                            $steps[] = ['alert', 'Шаг 2: ' . ($name !== '' ? $name : 'бот @' . $bot . ' пока не получил ни одного сообщения. Откройте его в Telegram (t.me/' . $bot . '), нажмите «Запустить» и нажмите здесь «Подключить» ещё раз.')];
+                        }
+                    }
+                    if ($c['tg_chat'] !== '') {
+                        [$ok, $err] = hub_tg($token, (string) $c['tg_chat'], '✅ Dewiar Hub: уведомления о новых обращениях подключены.');
+                        $steps[] = $ok ? ['ok', 'Шаг 3: проверочное сообщение отправлено. Посмотрите чат с @' . $bot . '.'] : ['alert', 'Шаг 3, отправка в чат ' . $c['tg_chat'] . ': ' . $err];
+                        if ($ok) {
+                            @unlink(hub_dir() . '/notify.php');
+                        }
                     }
                 }
+            } elseif ($np === '') {
+                $steps[] = ['alert', 'Вставьте токен бота.'];
+            }
+            $save($c);
+            foreach ($steps as $st) {
+                $msg .= '<p class="' . $st[0] . '">' . hub_h($st[1]) . '</p>';
             }
         }
     }
@@ -180,15 +213,18 @@ if ($view === 'settings') {
     if ($ne && $msg === '') {
         $msg = '<p class="alert">Последнее уведомление (' . date('d.m H:i', (int) $ne['time']) . ') не доставлено. ' . hub_h($ne['error']) . '</p>';
     }
+    $on = $c['tg_token'] !== '' && $c['tg_chat'] !== '';
     hub_page('Настройки', $msg . '<form class="panel form narrow" method="post" action="index.php?v=settings" autocomplete="off">' . $csrf
-        . '<h2>Уведомления в Telegram</h2><p class="muted">О каждом новом обращении и ответе пользователя придёт сообщение.</p>'
+        . '<h2>Уведомления в Telegram</h2>'
+        . ($on ? '<p><span class="badge ok">Подключено</span> ' . ($c['tg_bot'] !== '' ? 'бот @' . hub_h($c['tg_bot']) . ', ' : '') . 'чат ' . hub_h($c['tg_chat']) . '</p>'
+            : '<ol class="steps"><li>В Telegram у <b>@BotFather</b> создайте бота командой /newbot и скопируйте токен.</li><li>Откройте созданного бота и нажмите <b>«Запустить»</b>.</li><li>Вставьте токен сюда и нажмите «Подключить».</li></ol>')
         . '<label>Токен бота<input name="tg_token" placeholder="' . ($c['tg_token'] !== '' ? 'сохранён, оставьте пустым' : '123456789:AAH…') . '"></label>'
-        . '<label>Номер чата<input name="tg_chat" value="' . hub_h($c['tg_chat']) . '" inputmode="numeric"></label>'
-        . '<label class="check"><input type="checkbox" name="test" value="1" checked> Отправить проверочное сообщение</label>'
-        . (HUB_SITE_AUTH ? '<p class="muted">Вход в центр идёт через вход сайта: сюда попадает только суперадминистратор. Отдельного пароля нет.</p>'
-            : '<h2>Пароль</h2><label>Новый пароль<input type="password" name="new_password" minlength="10" autocomplete="new-password" placeholder="оставьте пустым, чтобы не менять"></label>')
-        . '<button class="btn primary" type="submit">Сохранить</button></form>'
-        . (is_file(hub_dir() . '/ADMIN-PASSWORD.php') ? '<p class="alert">Файл data/ADMIN-PASSWORD.php с первым паролем всё ещё лежит на сервере. Удалите его.</p>' : ''));
+        . '<label>Номер чата <span class="muted">необязательно: центр найдёт его сам</span><input name="tg_chat" value="' . hub_h($c['tg_chat']) . '" inputmode="numeric"></label>'
+        . (HUB_SITE_AUTH ? '' : '<h2>Пароль</h2><label>Новый пароль<input type="password" name="new_password" minlength="10" autocomplete="new-password" placeholder="оставьте пустым, чтобы не менять"></label>')
+        . '<div class="row"><button class="btn primary" type="submit">' . ($on ? 'Проверить и сохранить' : 'Подключить') . '</button>'
+        . ($on ? '<button class="btn" type="submit" name="op" value="off">Отключить</button>' : '') . '</div>'
+        . (HUB_SITE_AUTH ? '<p class="muted">Вход в центр идёт через вход сайта: сюда попадает только суперадминистратор.</p>' : '') . '</form>'
+        . (!HUB_SITE_AUTH && is_file(hub_dir() . '/ADMIN-PASSWORD.php') ? '<p class="alert">Файл data/ADMIN-PASSWORD.php с первым паролем всё ещё лежит на сервере. Удалите его.</p>' : ''));
 }
 
 /* ---------- Одно обращение ---------- */

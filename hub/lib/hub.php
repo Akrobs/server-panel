@@ -147,14 +147,14 @@ function hub_client_addr(): string
 
 /** Сообщение владельцу в Telegram о новом обращении (если настроено). */
 /**
- * Отправка сообщения в Telegram. Возвращает [успех, пояснение].
+ * Запрос к Telegram. Возвращает [успех, результат или текст ошибки].
  * Сначала через расширение curl строго по IPv4 (на серверах с неработающим IPv6 обычный запрос зависает),
  * затем обычным запросом PHP.
  */
-function hub_tg(string $token, string $chat, string $text): array
+function hub_tg_call(string $token, string $method, array $params): array
 {
-    $url = 'https://api.telegram.org/bot' . $token . '/sendMessage';
-    $post = http_build_query(['chat_id' => $chat, 'text' => $text, 'disable_web_page_preview' => 'true']);
+    $url = 'https://api.telegram.org/bot' . $token . '/' . $method;
+    $post = http_build_query($params);
     $raw = false;
     $why = '';
     if (function_exists('curl_init')) {
@@ -182,16 +182,46 @@ function hub_tg(string $token, string $chat, string $text): array
         return [false, 'Сервер сайта не смог связаться с api.telegram.org' . ($why !== '' ? ' (' . $why . ')' : '') . '. Проверьте, что с этого сервера Telegram доступен.'];
     }
     if (!empty($d['ok'])) {
-        return [true, ''];
+        return [true, $d['result'] ?? []];
     }
     $desc = (string) ($d['description'] ?? 'ошибка');
     if (stripos($desc, 'unauthorized') !== false || stripos($desc, 'not found') === 0) {
         return [false, 'Telegram не принял токен бота. Скопируйте его заново из сообщения @BotFather целиком.'];
     }
     if (stripos($desc, 'chat not found') !== false || stripos($desc, 'initiate conversation') !== false || stripos($desc, 'blocked by the user') !== false) {
-        return [false, 'Этот бот ещё не может вам писать. Откройте именно этого бота в Telegram, нажмите «Запустить» (или напишите ему любое слово) и повторите. Номер чата у каждого бота свой только для групп; для личного чата он совпадает с вашим номером.'];
+        return [false, 'Этот бот ещё не может вам писать. Откройте именно этого бота в Telegram, нажмите «Запустить» (или напишите ему любое слово) и повторите.'];
     }
     return [false, 'Telegram ответил: ' . $desc];
+}
+
+function hub_tg(string $token, string $chat, string $text): array
+{
+    [$ok, $res] = hub_tg_call($token, 'sendMessage', ['chat_id' => $chat, 'text' => $text, 'disable_web_page_preview' => 'true']);
+    return [$ok, $ok ? '' : (string) $res];
+}
+
+/** Ищет чат, из которого последним писали боту. Возвращает [номер чата или '', имя или текст ошибки]. */
+function hub_tg_find_chat(string $token): array
+{
+    [$ok, $res] = hub_tg_call($token, 'getUpdates', ['limit' => 50]);
+    if (!$ok && stripos((string) $res, 'webhook') !== false) { // бот раньше использовался другой программой
+        hub_tg_call($token, 'deleteWebhook', []);
+        [$ok, $res] = hub_tg_call($token, 'getUpdates', ['limit' => 50]);
+    }
+    if (!$ok) {
+        return ['', (string) $res];
+    }
+    $chat = null;
+    foreach ((array) $res as $u) {
+        $m = $u['message'] ?? ($u['channel_post'] ?? ($u['my_chat_member'] ?? null));
+        if (isset($m['chat']['id'])) {
+            $chat = $m['chat'];
+        }
+    }
+    if (!$chat) {
+        return ['', ''];
+    }
+    return [(string) $chat['id'], (string) ($chat['title'] ?? trim(($chat['first_name'] ?? '') . ' ' . ($chat['last_name'] ?? '')))];
 }
 
 /** Уведомление о новом обращении. Ошибка запоминается и показывается в кабинете. */
