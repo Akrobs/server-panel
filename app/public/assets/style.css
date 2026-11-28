@@ -348,7 +348,9 @@ dialog pre { box-shadow: var(--down); border-radius: 14px; padding: 12px; max-he
 .ai-msg ul, .ai-msg ol { margin: 4px 0 8px; padding-left: 22px; } .ai-msg h4 { margin: 10px 0 4px; font-size: 1rem; }
 .ai-msg code { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: .86em; padding: 1px 6px; border-radius: 6px; box-shadow: var(--down); }
 .ai-msg.me { align-self: flex-end; max-width: 78%; padding: 11px 16px; border-radius: 18px 18px 4px 18px; color: #fff; background: linear-gradient(135deg, var(--ai-a), #5a43c9); box-shadow: 0 6px 16px rgba(108, 80, 230, .28); }
-.ai-msg.bot { padding: 14px 18px; border-radius: 4px 18px 18px 18px; box-shadow: var(--up-sm); border-left: 3px solid transparent; border-image: linear-gradient(var(--ai-a), var(--ai-b)) 1; border-image-slice: 0 0 0 1; }
+.ai-msg.bot { position: relative; padding: 14px 18px 14px 22px; border-radius: 18px; box-shadow: var(--up-sm); }
+.ai-msg.bot::before { content: ''; position: absolute; left: 8px; top: 14px; bottom: 14px; width: 3px; border-radius: 3px; background: linear-gradient(var(--ai-a), var(--ai-b)); }
+.ai-msg.bot.thinking { padding: 10px 16px; } .ai-msg.bot.thinking::before { display: none; }
 .ai-msg.note { align-self: center; color: var(--muted); font-size: .9rem; padding: 8px 14px; border-radius: 12px; box-shadow: var(--down); }
 .ai-msg.note.bad { color: var(--bad); background: var(--bad-bg); box-shadow: none; white-space: pre-wrap; }
 .ai-code, .ai-cmd, .ai-out { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: .82rem; white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
@@ -383,7 +385,19 @@ dialog pre { box-shadow: var(--down); border-radius: 14px; padding: 12px; max-he
 .ai-chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-top: 14px; }
 .ai-chip { font: inherit; font-size: .9rem; padding: 9px 15px; border: 0; border-radius: 99px; background: var(--bg); color: var(--text); box-shadow: var(--up-sm); cursor: pointer; }
 .ai-chip:hover { color: var(--ai-a); } .ai-chip:active { box-shadow: var(--down); }
-.ai-input { position: sticky; bottom: 18px; margin-top: auto; display: flex; gap: 10px; align-items: flex-end; padding: 10px; border-radius: 22px; background: var(--bg); box-shadow: var(--up), 0 0 0 1px rgba(124, 92, 240, .18); }
+.ai-input { position: sticky; bottom: 18px; margin-top: auto; display: flex; flex-direction: column; gap: 8px; padding: 10px; border-radius: 22px; background: var(--bg); box-shadow: var(--up), 0 0 0 1px rgba(124, 92, 240, .18); }
+.ai-input-row { display: flex; gap: 10px; align-items: flex-end; }
+.ai-input.drop { box-shadow: var(--up), 0 0 0 2px var(--ai-b); }
+.ai-attach { color: var(--muted); box-shadow: none; flex: none; } .ai-attach:hover { color: var(--ai-a); }
+.ai-files { display: flex; flex-wrap: wrap; gap: 8px; padding: 2px 4px 0; }
+.ai-pend { display: inline-flex; align-items: center; gap: 8px; max-width: 280px; padding: 5px 6px 5px 10px; border-radius: 12px; box-shadow: var(--down); font-size: .84rem; }
+.ai-pend.img { padding-left: 5px; } .ai-pend img { width: 34px; height: 34px; object-fit: cover; border-radius: 8px; }
+.ai-pend span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-pend button { border: 0; background: none; cursor: pointer; font-size: 1.1rem; line-height: 1; color: var(--muted); padding: 2px 6px; border-radius: 8px; } .ai-pend button:hover { color: var(--bad); }
+.ai-pend.wait { color: var(--muted); padding: 9px 12px; }
+.ai-atts { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; justify-content: flex-end; align-items: flex-end; }
+.ai-att.img img { display: block; max-width: 200px; max-height: 140px; border-radius: 12px; background: #fff; }
+.ai-att.doc { display: inline-block; padding: 5px 11px; border-radius: 10px; background: rgba(255, 255, 255, .18); font-size: .84rem; }
 .ai-input:focus-within { box-shadow: var(--up), 0 0 0 2px var(--ai-a); }
 .ai-input textarea { flex: 1; resize: none; box-shadow: none; background: transparent; padding: 9px 10px; max-height: 180px; }
 .ai-input textarea:focus-visible { outline: none; }
@@ -399,3 +413,4 @@ dialog pre { box-shadow: var(--down); border-radius: 14px; padding: 12px; max-he
 @media (prefers-reduced-motion: reduce) { .ai-orb, .ai-dots i, .ai-msg { animation: none; } }
 @media (max-width: 700px) { .ai-msg.me { max-width: 92%; } .ai-hero { flex-direction: column; text-align: center; } }
 .ai-msg { scroll-margin-bottom: 120px; }
+.ai-att.doc { order: 2; }

@@ -68,7 +68,16 @@
     el.scrollIntoView({ block: 'end', behavior: 'smooth' });
     return el;
   }
-  function addUser(t) { add('me', '<p>' + esc(t).replace(/\n/g, '<br>') + '</p>'); }
+  function filesHtml(files) {
+    return (files || []).map(function (f) {
+      return f.kind === 'image'
+        ? '<a class="ai-att img" href="?p=ai&amp;do=file&amp;id=' + esc(f.id) + '" target="_blank" rel="noopener"><img src="?p=ai&amp;do=file&amp;id=' + esc(f.id) + '" alt="' + esc(f.name) + '"></a>'
+        : '<span class="ai-att doc">' + esc(f.name) + '</span>';
+    }).join('');
+  }
+  function addUser(t, files) {
+    add('me', (files && files.length ? '<div class="ai-atts">' + filesHtml(files) + '</div>' : '') + '<p>' + esc(t).replace(/\n/g, '<br>') + '</p>');
+  }
   function addBot(t) { if (t) add('bot', md(t)); }
   function addNote(t, bad) { add('note' + (bad ? ' bad' : ''), '<p>' + esc(t) + '</p>'); }
 
@@ -149,15 +158,89 @@
     else input.focus();
   }
 
+  /* ---------- Вложения ---------- */
+  var pending = [];      // загруженные, но ещё не отправленные файлы
+  var uploading = 0;
+  var filesBox = document.getElementById('ai-files');
+  var fileInput = document.getElementById('ai-file');
+
+  function drawPending() {
+    filesBox.hidden = !pending.length && !uploading;
+    filesBox.innerHTML = pending.map(function (f, i) {
+      return '<span class="ai-pend' + (f.kind === 'image' ? ' img' : '') + '">' + (f.kind === 'image' ? '<img src="?p=ai&amp;do=file&amp;id=' + esc(f.id) + '" alt="">' : '')
+        + '<span>' + esc(f.name) + (f.kind === 'doc' ? ' · ' + Math.max(1, Math.round(f.chars / 1000)) + ' тыс. знаков' : '') + '</span>'
+        + '<button type="button" data-i="' + i + '" aria-label="Убрать ' + esc(f.name) + '">×</button></span>';
+    }).join('') + (uploading ? '<span class="ai-pend wait">Загружаю…</span>' : '');
+    filesBox.querySelectorAll('button').forEach(function (b) {
+      b.addEventListener('click', function () { pending.splice(+b.dataset.i, 1); drawPending(); });
+    });
+  }
+
+  /* Большие фотографии уменьшаем до 1600 точек по длинной стороне: модели этого достаточно, а запрос легче */
+  function shrink(file) {
+    return new Promise(function (resolve) {
+      if (!/^image\/(jpeg|png|webp)$/.test(file.type) || !window.createImageBitmap) return resolve(file);
+      createImageBitmap(file).then(function (bmp) {
+        var k = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
+        if (k === 1 && file.size < 900000) return resolve(file);
+        var c = document.createElement('canvas');
+        c.width = Math.round(bmp.width * k);
+        c.height = Math.round(bmp.height * k);
+        var g = c.getContext('2d');
+        g.fillStyle = '#fff';
+        g.fillRect(0, 0, c.width, c.height);
+        g.drawImage(bmp, 0, 0, c.width, c.height);
+        c.toBlob(function (b) { resolve(b || file); }, 'image/jpeg', 0.88);
+      }).catch(function () { resolve(file); });
+    });
+  }
+
+  function upload(file) {
+    if (pending.length + uploading >= 8) { addNote('К одному сообщению можно прикрепить до 8 файлов.', true); return; }
+    var name = file.name || ('снимок-' + new Date().toISOString().slice(11, 19).replace(/:/g, '-') + '.png');
+    uploading++;
+    drawPending();
+    shrink(file).then(function (body) {
+      return fetch('?p=ai&do=upload&name=' + encodeURIComponent(name), { method: 'POST', headers: { 'X-CSRF': csrf, 'Content-Type': 'application/octet-stream' }, body: body });
+    }).then(function (r) { return r.json(); })
+      .catch(function () { return { error: 'Не удалось загрузить «' + name + '». Проверьте соединение.' }; })
+      .then(function (res) {
+        uploading--;
+        if (res.file) pending.push(res.file);
+        else addNote(res.error || 'Файл не принят.', true);
+        drawPending();
+      });
+  }
+  function uploadAll(list) { Array.prototype.forEach.call(list || [], upload); }
+
+  document.getElementById('ai-attach').addEventListener('click', function () { fileInput.click(); });
+  fileInput.addEventListener('change', function () { uploadAll(fileInput.files); fileInput.value = ''; });
+  input.addEventListener('paste', function (ev) { // снимок экрана или файл из буфера обмена
+    var files = (ev.clipboardData || {}).files;
+    if (files && files.length) { ev.preventDefault(); uploadAll(files); }
+  });
+  var chatBox = document.getElementById('ai-chat');
+  ['dragenter', 'dragover'].forEach(function (n) {
+    chatBox.addEventListener(n, function (ev) { if (ev.dataTransfer && Array.prototype.indexOf.call(ev.dataTransfer.types, 'Files') !== -1) { ev.preventDefault(); form.classList.add('drop'); } });
+  });
+  ['dragleave', 'drop'].forEach(function (n) { chatBox.addEventListener(n, function () { form.classList.remove('drop'); }); });
+  chatBox.addEventListener('drop', function (ev) { if (ev.dataTransfer && ev.dataTransfer.files.length) { ev.preventDefault(); uploadAll(ev.dataTransfer.files); } });
+
   function send(text) {
     text = text.trim();
-    if (!text || busy) return;
+    if (busy) return;
+    if (uploading) { addNote('Подождите, файл ещё загружается.'); return; }
+    if (!text && !pending.length) return;
+    if (!text) text = 'Посмотри вложение.';
+    var files = pending;
+    pending = [];
+    drawPending();
     log.querySelectorAll('.ai-msg.ask').forEach(function (el) { el.remove(); });
-    addUser(text);
+    addUser(text, files);
     input.value = '';
     input.style.height = '';
     steps = 0;
-    call('send', { text: text }, function (res) {
+    call('send', { text: text, files: files.map(function (f) { return f.id; }) }, function (res) {
       if (res.error) { addNote(res.error, true); return; }
       next();
     });
@@ -173,7 +256,7 @@
   /* Показ сохранённого диалога */
   if (data.chat) {
     data.chat.messages.forEach(function (m) {
-      if (m.role === 'user') addUser(m.content);
+      if (m.role === 'user') addUser(m.content, m.files);
       else if (m.role === 'assistant') addBot(String(m.content).replace(/```run[ \t]*\r?\n[\s\S]*?```/g, '').trim());
       else if (m.state === 'ran') addRan(m);
       else if (m.state === 'denied') addDenied(m.cmd);

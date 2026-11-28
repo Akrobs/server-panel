@@ -331,16 +331,28 @@ function ai_chat(): void
         return;
     }
     $msgs = [];
+    $hasImages = false;
     foreach ((array) ($in['messages'] ?? []) as $m) { // роли должны чередоваться: соседние сообщения одной роли склеиваем
         $role = ($m['role'] ?? '') === 'assistant' ? 'assistant' : 'user';
         $text = (string) ($m['content'] ?? '');
-        if ($text === '') {
+        $images = [];
+        foreach (array_slice((array) ($m['images'] ?? []), 0, 6) as $im) {
+            if ($role === 'user' && in_array($im['mime'] ?? '', ['image/jpeg', 'image/png', 'image/webp', 'image/gif'], true) && is_string($im['data'] ?? null) && strlen($im['data']) >= 100 && strlen($im['data']) <= 9000000
+                && strspn($im['data'], 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=') === strlen($im['data'])) {
+                $images[] = ['mime' => $im['mime'], 'data' => $im['data']];
+            }
+        }
+        if ($text === '' && !$images) {
             continue;
         }
+        $hasImages = $hasImages || (bool) $images;
         if ($msgs && $msgs[count($msgs) - 1]['role'] === $role) {
-            $msgs[count($msgs) - 1]['content'] .= "\n\n" . $text;
+            $last = &$msgs[count($msgs) - 1];
+            $last['content'] = trim($last['content'] . "\n\n" . $text);
+            $last['images'] = array_merge($last['images'], $images);
+            unset($last);
         } else {
-            $msgs[] = ['role' => $role, 'content' => $text];
+            $msgs[] = ['role' => $role, 'content' => $text, 'images' => $images];
         }
     }
     while ($msgs && $msgs[0]['role'] !== 'user') {
@@ -350,8 +362,22 @@ function ai_chat(): void
         echo json_encode(['ok' => false, 'error' => 'Пустой вопрос.'], $json);
         return;
     }
+    $anthropic = AI_PROVIDERS[$c['provider']][2] === 'anthropic';
+    foreach ($msgs as $i => $m) { // сообщение с изображениями передаётся частями: у каждого поставщика свой вид
+        if (!$m['images']) {
+            $msgs[$i] = ['role' => $m['role'], 'content' => $m['content']];
+            continue;
+        }
+        $parts = [];
+        foreach ($m['images'] as $im) {
+            $parts[] = $anthropic ? ['type' => 'image', 'source' => ['type' => 'base64', 'media_type' => $im['mime'], 'data' => $im['data']]]
+                : ['type' => 'image_url', 'image_url' => ['url' => 'data:' . $im['mime'] . ';base64,' . $im['data']]];
+        }
+        $textPart = ['type' => 'text', 'text' => $m['content'] !== '' ? $m['content'] : 'Посмотри изображение.'];
+        $msgs[$i] = ['role' => $m['role'], 'content' => $anthropic ? array_merge($parts, [$textPart]) : array_merge([$textPart], $parts)];
+    }
     $system = ai_system_prompt((bool) $c['exec']);
-    if (AI_PROVIDERS[$c['provider']][2] === 'anthropic') {
+    if ($anthropic) {
         $url = $c['base'] . '/messages';
         $body = ['model' => $c['model'], 'max_tokens' => 4096, 'system' => $system, 'messages' => $msgs];
     } else {
@@ -365,7 +391,8 @@ function ai_chat(): void
     }
     $d = json_decode($resp, true);
     if ($code !== 200 || !is_array($d)) {
-        echo json_encode(['ok' => false, 'error' => ai_error($code, $resp)], $json);
+        echo json_encode(['ok' => false, 'error' => ai_error($code, $resp) . ($hasImages && $code >= 400 && $code < 500 && $code !== 401 && $code !== 402 && $code !== 429
+            ? "\nВ сообщении есть изображение. Возможно, выбранная модель не умеет их читать: выберите другую модель или уберите изображение." : '')], $json);
         return;
     }
     $text = '';

@@ -188,7 +188,7 @@ After=network.target
 User=$PUSER
 Group=$PUSER
 Environment=PHP_CLI_SERVER_WORKERS=4
-ExecStart=$PHP -d disable_functions= -d open_basedir= -d display_errors=0 -d log_errors=1 -S $LISTEN -t $APP/public $APP/public/router.php
+ExecStart=$PHP -d disable_functions= -d open_basedir= -d display_errors=0 -d log_errors=1 -d post_max_size=32M -d memory_limit=256M -S $LISTEN -t $APP/public $APP/public/router.php
 Restart=always
 RestartSec=2
 

@@ -38,6 +38,11 @@ function ai_chat_new(): array
 function ai_chat_list(): array
 {
     $out = [];
+    foreach (glob(ai_file_dir() . '/*') ?: [] as $f) {
+        if (time() - filemtime($f) > 60 * 86400) {
+            @unlink($f);
+        }
+    }
     foreach (glob(ai_dir() . '/*.json') ?: [] as $f) {
         if (time() - filemtime($f) > 60 * 86400) {
             @unlink($f);
@@ -54,24 +59,163 @@ function ai_chat_list(): array
     return array_slice($out, 0, 30);
 }
 
+/* ---------- Вложения: изображения, PDF, Word, текстовые файлы ---------- */
+
+function ai_file_dir(): string
+{
+    $d = ai_dir() . '/files';
+    if (!is_dir($d)) {
+        @mkdir($d, 0700, true);
+    }
+    return $d;
+}
+
+function ai_file_meta(string $id): ?array
+{
+    if (!preg_match('/^[a-f0-9]{16}$/', $id)) {
+        return null;
+    }
+    $m = json_decode((string) @file_get_contents(ai_file_dir() . "/$id.json"), true);
+    return is_array($m) && ($m['user'] ?? '') === (string) $_SESSION['user'] ? $m : null;
+}
+
+/** Запуск внешней программы от имени панели (не root): разбор чужих файлов не должен идти с правами администратора. */
+function ai_tool(array $cmd, ?string &$out): int
+{
+    $p = @proc_open(array_merge(['timeout', '40'], $cmd), [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes);
+    if (!is_resource($p)) {
+        $out = '';
+        return 127;
+    }
+    $out = (string) stream_get_contents($pipes[1], 8000000);
+    fclose($pipes[1]);
+    return proc_close($p);
+}
+
+/** Текст из файла Word (.docx): это архив, текст лежит в word/document.xml. */
+function ai_docx_text(string $file): ?string
+{
+    $xml = null;
+    if (class_exists('ZipArchive')) {
+        $z = new ZipArchive();
+        if ($z->open($file) === true) {
+            $x = $z->getFromName('word/document.xml');
+            $xml = $x === false ? null : $x;
+            $z->close();
+        }
+    }
+    if ($xml === null && ai_tool(['unzip', '-p', $file, 'word/document.xml'], $o) === 0) {
+        $xml = $o;
+    }
+    if ($xml === null || $xml === '') {
+        return null;
+    }
+    $xml = preg_replace(['~<w:tab[^>]*/>~', '~<w:br[^>]*/>~', '~</w:p>~', '~</w:tc>~'], ["\t", "\n", "\n", "\t"], $xml);
+    return html_entity_decode(strip_tags((string) $xml), ENT_QUOTES | ENT_XML1, 'UTF-8');
+}
+
+/** Приём одного файла. Тело запроса — сам файл, имя передаётся в адресе. */
+function ai_upload(): void
+{
+    $name = mb_substr((string) preg_replace('~[\x00-\x1f/\\\\<>:"|?*]~u', '', basename((string) ($_GET['name'] ?? 'файл'))), 0, 120) ?: 'файл';
+    $data = (string) file_get_contents('php://input', false, null, 0, 20 * 1048576 + 1);
+    if ($data === '') {
+        ai_json(['error' => "Файл «{$name}» не получен. Возможно, он слишком большой: до 20 МБ."]);
+        return;
+    }
+    if (strlen($data) > 20 * 1048576) {
+        ai_json(['error' => "Файл «{$name}» больше 20 МБ."]);
+        return;
+    }
+    $ext = strtolower(pathinfo($name, PATHINFO_EXTENSION));
+    $id = bin2hex(random_bytes(8));
+    $meta = ['id' => $id, 'user' => (string) $_SESSION['user'], 'name' => $name, 'time' => time()];
+    $img = @getimagesizefromstring($data);
+    if ($img && in_array($img['mime'], ['image/jpeg', 'image/png', 'image/webp', 'image/gif'], true)) {
+        if (strlen($data) > 6 * 1048576) {
+            ai_json(['error' => "Изображение «{$name}» больше 6 МБ. Уменьшите его и повторите."]);
+            return;
+        }
+        file_put_contents(ai_file_dir() . "/$id.bin", $data);
+        $meta += ['kind' => 'image', 'mime' => $img['mime']];
+    } else {
+        $text = null;
+        $tmp = ai_file_dir() . "/$id.tmp";
+        if (strncmp($data, '%PDF', 4) === 0) {
+            file_put_contents($tmp, $data);
+            $rc = ai_tool(['pdftotext', '-layout', '-q', '-enc', 'UTF-8', $tmp, '-'], $text);
+            @unlink($tmp);
+            if ($rc === 127 || ($rc !== 0 && trim((string) $text) === '')) {
+                ai_json(['error' => $rc === 127 || !is_executable('/usr/bin/pdftotext') ? "Чтобы читать PDF, на сервере нужна программа pdftotext. Попросите помощника: «установи poppler-utils» — или выполните: apt install poppler-utils"
+                    : "Не удалось прочитать PDF «{$name}»: файл повреждён или защищён паролем."]);
+                return;
+            }
+            if (trim((string) $text) === '') {
+                ai_json(['error' => "В PDF «{$name}» нет текста: это скан. Прикрепите страницы как изображения."]);
+                return;
+            }
+        } elseif (strncmp($data, "PK\x03\x04", 4) === 0 && $ext === 'docx') {
+            file_put_contents($tmp, $data);
+            $text = ai_docx_text($tmp);
+            @unlink($tmp);
+            if ($text === null) {
+                ai_json(['error' => "Не удалось прочитать «{$name}». Нужна программа unzip (apt install unzip) или файл повреждён."]);
+                return;
+            }
+        } elseif ($ext === 'doc' || $ext === 'xls' || $ext === 'xlsx' || $ext === 'pptx' || strncmp($data, "PK\x03\x04", 4) === 0 || strncmp($data, "\xD0\xCF\x11\xE0", 4) === 0) {
+            ai_json(['error' => "Формат файла «{$name}» не поддерживается. Подходят изображения, PDF, Word (.docx) и текстовые файлы. Старый .doc сохраните как .docx."]);
+            return;
+        } else {
+            if (strlen($data) > 3 * 1048576 || strpos(substr($data, 0, 8000), "\0") !== false) {
+                ai_json(['error' => "Файл «{$name}» не похож на текстовый или больше 3 МБ. Подходят изображения, PDF, Word (.docx) и текстовые файлы."]);
+                return;
+            }
+            $text = mb_check_encoding($data, 'UTF-8') ? $data : (string) @iconv('CP1251', 'UTF-8//IGNORE', $data);
+        }
+        $text = trim((string) preg_replace("~[ \t]+\n~", "\n", (string) preg_replace("~\n{4,}~", "\n\n\n", str_replace("\r", '', (string) $text))));
+        $full = mb_strlen($text);
+        if ($full > 60000) {
+            $text = mb_substr($text, 0, 60000) . "\n[… файл обрезан: показано 60 000 символов из $full …]";
+        }
+        $meta += ['kind' => 'doc', 'chars' => $full, 'text' => $text];
+    }
+    file_put_contents(ai_file_dir() . "/$id.json", json_encode($meta, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE), LOCK_EX);
+    ai_json(['file' => ['id' => $id, 'kind' => $meta['kind'], 'name' => $name, 'chars' => $meta['chars'] ?? 0]]);
+}
+
 /** Сообщения в том виде, в каком их получает модель. Старые длинные выводы команд сокращаются. */
 function ai_for_model(array $chat): array
 {
     $out = [];
-    $budget = 90000;
-    foreach (array_reverse($chat['messages']) as $m) {
+    $budget = 170000;
+    $imagesGiven = false;
+    foreach (array_reverse($chat['messages']) as $age => $m) {
         $text = (string) $m['content'];
+        $images = [];
         if ($m['role'] === 'tool') {
             $body = $budget < 30000 && mb_strlen($text) > 600 ? mb_substr($text, 0, 500) . "\n[вывод сокращён]" : $text;
             $text = ($m['state'] ?? '') === 'denied' ? "Пользователь отклонил команду:\n{$m['cmd']}\nНе повторяй её. Предложи другой путь или спроси, что не так."
                 : (($m['state'] ?? '') === 'disabled' ? 'Команда не выполнена: выполнение команд выключено в настройках помощника.'
                     : "Результат команды (код завершения {$m['rc']}):\n```\n$body\n```");
         }
+        foreach ((array) ($m['files'] ?? []) as $f) {
+            $meta = ai_file_meta((string) $f['id']);
+            if (!$meta) {
+                $text .= "\n\n[Вложение «{$f['name']}» больше не доступно]";
+            } elseif ($meta['kind'] === 'doc') {
+                $text .= "\n\n[Содержимое файла «{$meta['name']}»]\n```\n" . ($budget > 40000 ? $meta['text'] : mb_substr($meta['text'], 0, 1500) . "\n[файл сокращён]") . "\n```";
+            } elseif (!$imagesGiven && $age < 10) { // изображение идёт с каждым запросом, поэтому отправляем только недавние
+                $images[] = ['mime' => $meta['mime'], 'data' => base64_encode((string) @file_get_contents(ai_file_dir() . "/{$meta['id']}.bin"))];
+            } else {
+                $text .= "\n\n[Изображение «{$meta['name']}» было показано раньше]";
+            }
+        }
+        $imagesGiven = $imagesGiven || (bool) $images;
         $budget -= mb_strlen($text);
         if ($budget < 0 && $out) {
             break;
         }
-        $out[] = ['role' => $m['role'] === 'assistant' ? 'assistant' : 'user', 'content' => $text];
+        $out[] = ['role' => $m['role'] === 'assistant' ? 'assistant' : 'user', 'content' => $text] + ($images ? ['images' => $images] : []);
     }
     return array_reverse($out);
 }
@@ -106,17 +250,42 @@ function ai_run(array &$chat, string $cmd, bool $confirmed): array
 /** Запросы страницы диалога. */
 function ai_api(string $do): void
 {
+    if ($do === 'file') { // показ прикреплённого изображения его владельцу
+        $meta = ai_file_meta((string) ($_GET['id'] ?? ''));
+        if (!$meta || $meta['kind'] !== 'image') {
+            http_response_code(404);
+            return;
+        }
+        header('Content-Type: ' . $meta['mime']);
+        header('X-Content-Type-Options: nosniff');
+        header('Cache-Control: private, max-age=86400');
+        readfile(ai_file_dir() . "/{$meta['id']}.bin");
+        return;
+    }
     if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST' || !csrf_ok()) {
         http_response_code(403);
         ai_json(['error' => 'Сессия устарела. Обновите страницу.']);
         return;
     }
-    $in = json_decode((string) file_get_contents('php://input'), true) ?: [];
     session_write_close(); // долгий запрос к модели не должен задерживать остальные страницы панели
+    if ($do === 'upload') {
+        ai_upload();
+        return;
+    }
+    $in = json_decode((string) file_get_contents('php://input'), true) ?: [];
     $chat = ai_chat_load((string) ($in['chat'] ?? '')) ?? ai_chat_new();
 
     if ($do === 'send') {
         $text = trim((string) ($in['text'] ?? ''));
+        $files = [];
+        foreach (array_slice((array) ($in['files'] ?? []), 0, 8) as $fid) {
+            if ($meta = ai_file_meta((string) $fid)) {
+                $files[] = ['id' => $meta['id'], 'kind' => $meta['kind'], 'name' => $meta['name']];
+            }
+        }
+        if ($text === '' && $files) {
+            $text = 'Посмотри вложение.';
+        }
         if ($text === '' || mb_strlen($text) > 8000) {
             ai_json(['error' => $text === '' ? 'Напишите вопрос.' : 'Сообщение слишком длинное.']);
             return;
@@ -128,7 +297,7 @@ function ai_api(string $do): void
         if ($chat['title'] === '') {
             $chat['title'] = mb_substr((string) preg_replace('/\s+/', ' ', $text), 0, 70);
         }
-        $chat['messages'][] = ['role' => 'user', 'content' => $text];
+        $chat['messages'][] = ['role' => 'user', 'content' => $text] + ($files ? ['files' => $files] : []);
         ai_chat_save($chat);
         ai_json(['chat' => $chat['id'], 'more' => true]);
         return;
@@ -238,8 +407,12 @@ function page_ai(): void
             : ['Как ускорить сайт на WordPress?', 'Как настроить SPF и DKIM для почты?', 'Как защитить SSH от подбора паролей?'] as $q) {
             echo '<button type="button" class="ai-chip">' . e($q) . '</button>';
         }
-        echo '</div></div><form class="ai-input" id="ai-form"><textarea id="ai-text" rows="1" placeholder="Спросите или поручите: «почему сайт shop.example.com отдаёт 502?»" aria-label="Сообщение помощнику"></textarea>'
-            . '<button class="btn primary" type="submit" id="ai-send">Отправить</button></form></section>';
+        echo '</div></div><form class="ai-input" id="ai-form"><div class="ai-files" id="ai-files" hidden></div><div class="ai-input-row">'
+            . '<button type="button" class="btn icon-btn ai-attach" id="ai-attach" title="Прикрепить файл: изображение, PDF, Word, текст" aria-label="Прикрепить файл">'
+            . '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11.500l-8.200 8.200a5.200 5.200 0 0 1-7.400-7.400l8.700-8.700a3.500 3.500 0 0 1 5 5l-8.700 8.600a1.800 1.800 0 0 1-2.500-2.500l7.900-7.900"/></svg></button>'
+            . '<input type="file" id="ai-file" multiple hidden accept="image/*,.pdf,.docx,.txt,.log,.md,.csv,.json,.conf,.cnf,.ini,.yml,.yaml,.xml,.sql,.php,.js,.css,.html,.sh,.py,.env.example">'
+            . '<textarea id="ai-text" rows="1" placeholder="Спросите или поручите. Можно вставить снимок экрана или прикрепить файл" aria-label="Сообщение помощнику"></textarea>'
+            . '<button class="btn primary" type="submit" id="ai-send">Отправить</button></div></form></section>';
         echo '<script type="application/json" id="ai-data">' . json_encode($data, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_INVALID_UTF8_SUBSTITUTE) . '</script><script src="/assets/ai.js"></script>';
         layout('ИИ-помощник', 'ai', (string) ob_get_clean());
         return;
