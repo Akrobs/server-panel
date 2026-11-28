@@ -521,6 +521,11 @@ function ai_exec(): void
 function ai_dispatch(string $cmd): bool
 {
     switch ($cmd) {
+        case 'usage-info': // общие сведения для автора панели: числа и признаки, без имён сайтов
+            $al = alerts_cfg();
+            $ai = ai_cfg();
+            echo json_encode(['sites' => count(load_sites(false)), 'ai' => $ai['provider'] !== '' && $ai['model'] !== '', 'tg' => !empty($al['enabled'])]);
+            return true;
         case 'ai-get':
             ai_get();
             return true;

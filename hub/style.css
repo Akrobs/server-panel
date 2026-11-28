@@ -63,3 +63,24 @@ pre { box-shadow: var(--down); border-radius: 14px; padding: 14px; overflow: aut
 .lic-row:first-child { border-top: 0; }
 .lic-row form { margin: 0; }
 .lic-row .btn.danger { margin-left: 0; }
+main { max-width: 1180px; }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 18px; margin-bottom: 24px; }
+.stat { border-radius: 18px; box-shadow: var(--up-sm); padding: 16px 18px; display: flex; flex-direction: column; gap: 2px; }
+.stat b { font-size: 1.9rem; letter-spacing: -.03em; line-height: 1.1; } .stat span { font-size: .9rem; } .stat small { color: var(--muted); font-size: .76rem; }
+.map-panel { background: #121829; box-shadow: 0 14px 34px rgba(18, 24, 41, .35); padding: 18px 18px 14px; }
+.map-panel .muted { color: #8d9bb8; margin: 8px 4px 0; font-size: .8rem; }
+.world { display: block; width: 100%; height: auto; }
+.world .land { fill: #232c46; stroke: #33405f; stroke-width: .6; }
+.world .pt circle { fill: #2dd4bf; } .world .pt .halo { fill: #2dd4bf; opacity: .22; animation: pulse 2.6s ease-in-out infinite; transform-origin: center; transform-box: fill-box; }
+.world .pt.off circle { fill: #6b7896; } .world .pt.off .halo { animation: none; opacity: .15; }
+.world .pt text { fill: #06231f; font-size: 9px; font-weight: 800; text-anchor: middle; pointer-events: none; }
+@keyframes pulse { 0%, 100% { transform: scale(1); opacity: .22; } 50% { transform: scale(1.5); opacity: .05; } }
+@media (prefers-reduced-motion: reduce) { .world .pt .halo { animation: none; } }
+.cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 24px; } .cols .panel { margin-bottom: 24px; }
+.bar-row { display: grid; grid-template-columns: minmax(90px, 1fr) 2fr auto; gap: 10px; align-items: center; padding: 5px 0; font-size: .92rem; }
+.bar-row span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .bar-row i { height: 8px; border-radius: 8px; box-shadow: var(--down); overflow: hidden; }
+.bar-row i b { display: block; height: 100%; min-width: 4px; border-radius: 8px; background: var(--accent); } .bar-row em { font-style: normal; font-weight: 650; min-width: 22px; text-align: right; }
+.scroll { overflow-x: auto; } table.dev { width: 100%; border-collapse: collapse; font-size: .9rem; }
+table.dev th, table.dev td { text-align: left; vertical-align: top; padding: 9px 10px; border-top: 1px solid #d8dee7; white-space: nowrap; }
+table.dev thead th { border-top: 0; color: var(--muted); font-size: .8rem; font-weight: 600; } table.dev small { display: block; color: var(--muted); font-size: .78rem; }
+table.dev tr.off td { opacity: .6; }

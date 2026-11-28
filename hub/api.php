@@ -26,48 +26,71 @@ if ($action === 'ping') {
     out(['ok' => true, 'hub' => HUB_VERSION]);
 }
 
-if ($action === 'license_request') { // заявка на лицензию прямо из панели
+if ($action === 'license_request') { // панель получает лицензию: сама при первом запуске или по кнопке
     if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
         out(['ok' => false, 'error' => 'Нужен POST'], 405);
     }
     $install = substr((string) preg_replace('/[^a-f0-9]/', '', (string) ($in['install'] ?? '')), 0, 16);
-    $owner = hub_clean_text($in['name'] ?? '', 120);
-    $contact = hub_clean_text($in['contact'] ?? '', 160);
-    if (strlen($install) !== 16 || mb_strlen($owner) < 2 || mb_strlen($contact) < 4) {
-        out(['ok' => false, 'error' => 'Укажите, кто вы, и как с вами связаться.'], 400);
+    if (strlen($install) !== 16) {
+        out(['ok' => false, 'error' => 'Нет номера установки.'], 400);
     }
+    $info = hub_device_info($in['info'] ?? ['version' => $in['version'] ?? '']);
+    $lock = hub_lock();
     $all = hub_licenses();
-    foreach ($all as $key => $lic) { // с одного сервера — одна заявка: повторный запрос возвращает прежний ключ
+    foreach ($all as $key => $lic) { // с одного сервера — одна лицензия: повторный запрос возвращает прежний ключ
         if (($lic['install'] ?? '') === $install) {
             out(['ok' => true, 'key' => $key, 'status' => hub_license_status($lic), 'owner' => (string) $lic['owner'], 'expires' => (string) $lic['expires']]);
         }
     }
-    if (!hub_rate_ok('licreq:' . hub_client_addr(), 5)) {
-        out(['ok' => false, 'error' => 'Слишком много заявок с вашего адреса. Повторите через час.'], 429);
+    if (!hub_rate_ok('licreq:' . hub_client_addr(), 6)) {
+        out(['ok' => false, 'error' => 'Слишком много запросов с вашего адреса. Повторите через час.'], 429);
     }
     $auto = !empty(hub_cfg()['lic_auto']);
-    $purpose = ($in['purpose'] ?? '') === 'clients' ? 'clients' : 'own';
+    $owner = hub_clean_text($in['name'] ?? '', 120);
     $key = hub_license_new_key();
-    $all = [$key => ['owner' => $owner, 'contact' => $contact, 'purpose' => $purpose, 'note' => hub_clean_text($in['comment'] ?? '', 500), 'expires' => '', 'revoked' => false, 'paused' => false,
-        'pending' => !$auto, 'source' => 'request', 'install' => $install, 'created' => time(), 'seen' => [$install => ['time' => time(), 'version' => hub_clean_text($in['version'] ?? '', 20)]]]] + $all;
+    $all = [$key => ['owner' => $owner, 'contact' => hub_clean_text($in['contact'] ?? '', 160), 'purpose' => ($in['purpose'] ?? '') === 'clients' ? 'clients' : (($in['purpose'] ?? '') === 'own' ? 'own' : ''),
+        'note' => hub_clean_text($in['comment'] ?? '', 500), 'expires' => '', 'revoked' => false, 'paused' => false, 'pending' => !$auto, 'source' => 'request', 'install' => $install, 'created' => time(),
+        'seen' => [$install => ['time' => time(), 'first' => time()] + $info]]] + $all;
     hub_licenses_save($all);
-    hub_notify('🔑 Заявка на лицензию ' . ($auto ? '(одобрена автоматически)' : '(ждёт вашего одобрения)') . "\n" . $owner . "\n" . $contact . "\n"
-        . ($purpose === 'clients' ? 'Назначение: услуги клиентам' : 'Назначение: свои сайты') . ($all[$key]['note'] !== '' ? "\n" . $all[$key]['note'] : ''));
+    $place = hub_tz_place($info['tz']);
+    hub_notify('🖥 Новая установка панели ' . $info['version'] . ($auto ? '' : ' (лицензия ждёт вашего одобрения)') . "\n" . ($owner !== '' ? $owner . "\n" : '')
+        . trim(($place ? hub_country($place[0]) . ', ' : '') . $info['tz'] . ' · ' . $info['os'], ' ·') . "\nСайтов: " . $info['sites'] . "\nВсего установок: " . count($all));
     out(['ok' => true, 'key' => $key, 'status' => $auto ? 'active' : 'pending', 'owner' => $owner, 'expires' => '']);
 }
 
-if ($action === 'license') { // панель с введённым ключом раз в сутки спрашивает, действует ли он
+if ($action === 'license_profile') { // владелец сервера представился: имя и контакт
+    $key = strtoupper(trim((string) ($in['key'] ?? '')));
+    $lock = hub_lock();
+    $all = hub_licenses();
+    $install = substr((string) preg_replace('/[^a-f0-9]/', '', (string) ($in['install'] ?? '')), 0, 16);
+    $owner = hub_clean_text($in['name'] ?? '', 120);
+    if (!isset($all[$key]) || ($all[$key]['install'] ?? '') !== $install || mb_strlen($owner) < 2 || !hub_rate_ok('licprof:' . hub_client_addr(), 10)) {
+        out(['ok' => false, 'error' => 'Не удалось сохранить. Проверьте имя и повторите.'], 400);
+    }
+    $all[$key]['owner'] = $owner;
+    $all[$key]['contact'] = hub_clean_text($in['contact'] ?? '', 160);
+    $all[$key]['purpose'] = ($in['purpose'] ?? '') === 'clients' ? 'clients' : 'own';
+    $all[$key]['note'] = hub_clean_text($in['comment'] ?? '', 500);
+    hub_licenses_save($all);
+    hub_notify("👤 Владелец панели представился\n" . $owner . "\n" . $all[$key]['contact'] . "\n" . ($all[$key]['purpose'] === 'clients' ? 'Назначение: услуги клиентам' : 'Назначение: свои сайты')
+        . ($all[$key]['note'] !== '' ? "\n" . $all[$key]['note'] : ''));
+    out(['ok' => true, 'owner' => $owner]);
+}
+
+if ($action === 'license') { // панель раз в сутки спрашивает, действует ли ключ, и сообщает общие сведения о сервере
     if (!hub_rate_ok('lic:' . hub_client_addr(), 120)) {
         out(['ok' => false, 'error' => 'Слишком много запросов'], 429);
     }
     $key = strtoupper(trim((string) ($in['key'] ?? '')));
+    $lock = hub_lock();
     $all = hub_licenses();
     if (!preg_match('/^DWR(-[A-Z2-9]{5}){4}$/', $key) || !isset($all[$key])) {
         out(['ok' => true, 'status' => 'unknown']);
     }
     $install = substr((string) preg_replace('/[^a-f0-9]/', '', (string) ($in['install'] ?? '')), 0, 16);
-    if ($install !== '') { // запоминаем, на скольких серверах стоит ключ; хранится не больше 50 записей
-        $all[$key]['seen'][$install] = ['time' => time(), 'version' => hub_clean_text($in['version'] ?? '', 20)];
+    if ($install !== '') { // на одном ключе хранится не больше 50 серверов
+        $first = (int) ($all[$key]['seen'][$install]['first'] ?? time());
+        $all[$key]['seen'][$install] = ['time' => time(), 'first' => $first] + hub_device_info($in['info'] ?? ['version' => $in['version'] ?? '']);
         if (count($all[$key]['seen']) > 50) {
             uasort($all[$key]['seen'], function ($a, $b) {
                 return $b['time'] <=> $a['time'];

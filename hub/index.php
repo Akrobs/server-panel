@@ -47,7 +47,7 @@ function hub_page(string $title, string $body, bool $nav = true): void
 <body>
 <header class="top">
   <a class="brand" href="index.php"><svg class="mark" viewBox="4 4 24 24" aria-hidden="true"><rect x="4" y="4" width="24" height="24" rx="5.5" fill="#141414"/><path fill="#fff" d="M8.500 8.500H14.800V12.500H12.500V19.700H19.700V12.500H17.500V8.500H23.500V23.500H8.500Z"/></svg> Dewiar Hub</a>
-  <?php if ($nav): ?><nav><a href="index.php">Обращения</a><a href="index.php?v=licenses">Лицензии</a><a href="index.php?v=settings">Настройки</a>
+  <?php if ($nav): ?><nav><a href="index.php">Обращения</a><a href="index.php?v=devices">Устройства</a><a href="index.php?v=licenses">Лицензии</a><a href="index.php?v=settings">Настройки</a>
   <?php if (HUB_SITE_AUTH): ?><a class="btn" href="/dashboard">← На сайт</a><?php else: ?>
   <form method="post" action="index.php?v=logout"><input type="hidden" name="csrf" value="<?= HUB_CSRF ?>"><button class="btn" type="submit">Выйти</button></form><?php endif; ?></nav><?php endif; ?>
 </header>
@@ -136,6 +136,91 @@ if (isset($_GET['dl'])) {
     exit;
 }
 
+/* ---------- Устройства: карта и сводка по установкам панели ---------- */
+
+if ($view === 'devices') {
+    $dev = hub_devices();
+    $now = time();
+    $active = function (array $d) use ($now): bool {
+        return $now - (int) $d['time'] < 3 * 86400; // панель отмечается раз в сутки
+    };
+    $cnt = ['all' => count($dev), 'active' => 0, 'new' => 0, 'ai' => 0, 'tg' => 0, 'sites' => 0];
+    $byCountry = $byVersion = $byOs = $points = [];
+    foreach ($dev as $d) {
+        $on = $active($d);
+        $cnt['active'] += $on ? 1 : 0;
+        $cnt['new'] += $now - (int) $d['first'] < 30 * 86400 ? 1 : 0;
+        $cnt['ai'] += $on && $d['ai'] ? 1 : 0;
+        $cnt['tg'] += $on && $d['tg'] ? 1 : 0;
+        $cnt['sites'] += $on ? (int) $d['sites'] : 0;
+        $place = hub_tz_place((string) $d['tz']);
+        $country = $place ? hub_country($place[0]) : 'Не определено';
+        $byCountry[$country] = ($byCountry[$country] ?? 0) + 1;
+        $byVersion[$d['version'] ?: '?'] = ($byVersion[$d['version'] ?: '?'] ?? 0) + 1;
+        $os = trim((string) preg_replace('~\s*\(.*$|\s+LTS$|GNU/Linux\s*~', '', (string) $d['os'])) ?: '?';
+        $byOs[$os] = ($byOs[$os] ?? 0) + 1;
+        if ($place) {
+            $k = $d['tz'];
+            $points[$k] = $points[$k] ?? ['lat' => $place[1], 'lon' => $place[2], 'n' => 0, 'on' => 0, 'name' => str_replace('_', ' ', substr((string) strrchr('/' . $k, '/'), 1)) . ', ' . $country];
+            $points[$k]['n']++;
+            $points[$k]['on'] += $on ? 1 : 0;
+        }
+    }
+    arsort($byCountry);
+    uksort($byVersion, 'version_compare');
+    $byVersion = array_reverse($byVersion, true);
+    arsort($byOs);
+    $tile = function (string $label, $value, string $sub = ''): string {
+        return '<div class="stat"><b>' . hub_h((string) $value) . '</b><span>' . hub_h($label) . '</span>' . ($sub !== '' ? '<small>' . hub_h($sub) . '</small>' : '') . '</div>';
+    };
+    $b = '<div class="stats">' . $tile('установок всего', $cnt['all']) . $tile('на связи', $cnt['active'], 'отмечались за 3 дня') . $tile('новых за 30 дней', $cnt['new'])
+        . $tile('сайтов под управлением', $cnt['sites'], 'на серверах на связи') . $tile('с ИИ-помощником', $cnt['ai']) . $tile('с оповещениями', $cnt['tg']) . '</div>';
+
+    $map = require __DIR__ . '/lib/worldmap.php';
+    $svg = '<svg class="world" viewBox="0 ' . $map['top'] . ' ' . $map['w'] . ' ' . $map['h'] . '" role="img" aria-label="Карта установок панели"><path class="land" d="' . $map['d'] . '"/>';
+    uasort($points, function ($a, $b) {
+        return $b['n'] <=> $a['n'];
+    });
+    foreach ($points as $pt) {
+        $x = round(($pt['lon'] + 180) / 360 * $map['w'], 1);
+        $y = round((90 - $pt['lat']) / 180 * $map['full'], 1);
+        $r = round(min(22, 4 + 3 * sqrt($pt['n'])), 1);
+        $svg .= '<g class="pt' . ($pt['on'] ? '' : ' off') . '"><circle class="halo" cx="' . $x . '" cy="' . $y . '" r="' . ($r + 5) . '"/><circle cx="' . $x . '" cy="' . $y . '" r="' . $r . '"/>'
+            . ($pt['n'] > 1 ? '<text x="' . $x . '" y="' . ($y + 3.5) . '">' . $pt['n'] . '</text>' : '') . '<title>' . hub_h($pt['name'] . ': установок ' . $pt['n'] . ', на связи ' . $pt['on']) . '</title></g>';
+    }
+    $b .= '<section class="panel map-panel">' . $svg . '</svg><p class="muted">Точка стоит в городе часового пояса сервера, а не по его адресу: адреса серверов центр не хранит. Яркие точки на связи, серые давно не отмечались.</p></section>';
+
+    $bars = function (string $title, array $rows) use ($cnt): string {
+        $h = '<section class="panel"><h2>' . $title . '</h2>';
+        foreach (array_slice($rows, 0, 8, true) as $name => $n) {
+            $h .= '<div class="bar-row"><span>' . hub_h((string) $name) . '</span><i><b style="width:' . round(100 * $n / max(1, $cnt['all'])) . '%"></b></i><em>' . $n . '</em></div>';
+        }
+        return $h . ($rows ? '' : '<p class="muted">Пока нет данных.</p>') . '</section>';
+    };
+    $b .= '<div class="cols">' . $bars('Страны', $byCountry) . $bars('Версии панели', $byVersion) . $bars('Системы', $byOs) . '</div>';
+
+    $names = ['active' => ['ok', 'Действует'], 'revoked' => ['bad', 'Заблокирована'], 'expired' => ['warn', 'Истекла'], 'paused' => ['warn', 'Приостановлена'], 'pending' => ['info', 'Ждёт одобрения']];
+    $b .= '<section class="panel"><h2>Устройства</h2>';
+    if (!$dev) {
+        $b .= '<p class="muted">Установок пока нет. Панель появляется здесь при первом запуске.</p>';
+    } else {
+        $b .= '<div class="scroll"><table class="dev"><thead><tr><th>Владелец</th><th>Где</th><th>Панель</th><th>Система</th><th>Сайтов</th><th>Включено</th><th>Первый запуск</th><th>На связи</th><th>Лицензия</th></tr></thead><tbody>';
+        foreach (array_slice($dev, 0, 500) as $d) {
+            $place = hub_tz_place((string) $d['tz']);
+            $st = $names[$d['status']];
+            $b .= '<tr' . ($active($d) ? '' : ' class="off"') . '><td><a href="index.php?v=licenses#k' . substr(md5($d['key']), 0, 8) . '"><b>' . hub_h($d['owner'] !== '' ? $d['owner'] : 'не представился') . '</b></a>'
+                . ($d['contact'] !== '' ? '<small>' . hub_h($d['contact']) . '</small>' : '') . '<small class="mono">' . hub_h(substr($d['install'], 0, 8)) . '</small></td>'
+                . '<td>' . ($place ? hub_h(hub_country($place[0])) . '<small>' . hub_h((string) $d['tz']) . '</small>' : '<span class="muted">—</span>') . '</td>'
+                . '<td>' . hub_h($d['version'] ?: '?') . '</td><td>' . hub_h(trim((string) preg_replace('~\s*\(.*$|\s+LTS$|GNU/Linux\s*~', '', (string) $d['os'])) ?: '?') . ($d['php'] !== '' ? '<small>PHP ' . hub_h($d['php']) . '</small>' : '') . '</td><td>' . (int) $d['sites'] . '</td>'
+                . '<td>' . ($d['ai'] ? '<span class="badge info">ИИ</span> ' : '') . ($d['tg'] ? '<span class="badge info">Telegram</span>' : '') . (!$d['ai'] && !$d['tg'] ? '<span class="muted">—</span>' : '') . '</td>'
+                . '<td>' . date('d.m.Y', (int) $d['first']) . '</td><td>' . ($active($d) ? date('d.m H:i', (int) $d['time']) : '<span class="muted">' . date('d.m.Y', (int) $d['time']) . '</span>') . '</td>'
+                . '<td><span class="badge ' . $st[0] . '">' . $st[1] . '</span></td></tr>';
+        }
+        $b .= '</tbody></table></div>' . (count($dev) > 500 ? '<p class="muted">Показаны 500 последних из ' . count($dev) . '.</p>' : '');
+    }
+    hub_page('Устройства', $b . '</section><p class="muted">Панель сообщает о себе раз в сутки: версия, система, версия PHP, часовой пояс, число сайтов и включены ли ИИ-помощник и оповещения. Имена сайтов, адреса и содержимое серверов не передаются. Управление лицензией устройства — по ссылке в столбце «Владелец».</p>');
+}
+
 /* ---------- Лицензии: выдать, отозвать, вернуть ---------- */
 
 if ($view === 'licenses') {
@@ -197,7 +282,7 @@ if ($view === 'licenses') {
             $btn = function (string $op, string $label, string $cls = '') use ($csrf, $key): string {
                 return '<form method="post" action="index.php?v=licenses">' . $csrf . '<input type="hidden" name="key" value="' . hub_h($key) . '"><button class="btn ' . $cls . '" type="submit" name="op" value="' . $op . '">' . $label . '</button></form>';
             };
-            $b .= '<div class="lic-row"><div><b>' . hub_h($lic['owner']) . '</b> <span class="badge ' . $st[0] . '">' . $st[1] . '</span><div class="mono">' . hub_h($key) . '</div><div class="muted">'
+            $b .= '<div class="lic-row" id="k' . substr(md5($key), 0, 8) . '"><div><b>' . hub_h($lic['owner'] !== '' ? $lic['owner'] : 'Владелец не представился') . '</b> <span class="badge ' . $st[0] . '">' . $st[1] . '</span><div class="mono">' . hub_h($key) . '</div><div class="muted">'
                 . 'выдана ' . date('d.m.Y', (int) $lic['created']) . ' · ' . ($lic['expires'] !== '' ? 'до ' . date('d.m.Y', (int) strtotime($lic['expires'])) : 'бессрочно')
                 . ' · серверов: ' . count($seen) . ($last ? ' · последняя проверка ' . date('d.m.Y H:i', $last) : ' · панель ещё не обращалась')
                 . (($lic['source'] ?? '') === 'request' ? '<br>Заявка из панели · ' . (($lic['purpose'] ?? '') === 'clients' ? 'услуги клиентам' : 'свои сайты') . ' · связь: ' . hub_h($lic['contact'] ?? '') : '')

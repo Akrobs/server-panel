@@ -22,15 +22,63 @@ function license_save(array $l): void
     @file_put_contents(license_file(), json_encode($l, JSON_UNESCAPED_UNICODE), LOCK_EX);
 }
 
-/** Спрашивает у центра, действует ли ключ. Если центр недоступен, прежний ответ остаётся в силе. */
-function license_check(bool $force = false): array
+/** Часовой пояс сервера: по нему автор видит страну на карте установок. Адрес сервера не передаётся и не хранится. */
+function server_timezone(): string
+{
+    $tz = trim((string) @file_get_contents('/etc/timezone'));
+    if ($tz === '' && is_link('/etc/localtime') && preg_match('~zoneinfo/(.+)$~', (string) @readlink('/etc/localtime'), $m)) {
+        $tz = $m[1];
+    }
+    return preg_match('~^[A-Za-z_]+(/[A-Za-z0-9_+\-]+){0,2}$~', $tz) ? $tz : date_default_timezone_get();
+}
+
+/** Что панель сообщает автору: общие сведения, без имён сайтов, адресов и содержимого. */
+function license_info(): array
+{
+    $u = helper_json_cached(['usage-info'], 21600)['data'] ?? [];
+    return ['version' => DSP_VERSION, 'os' => preg_match('/^PRETTY_NAME="?([^"\n]+)/m', (string) @file_get_contents('/etc/os-release'), $m) ? $m[1] : PHP_OS,
+        'php' => PHP_MAJOR_VERSION . '.' . PHP_MINOR_VERSION, 'tz' => server_timezone(), 'sites' => (int) ($u['sites'] ?? 0), 'ai' => !empty($u['ai']), 'tg' => !empty($u['tg'])];
+}
+
+function license_off_flag(): string
+{
+    return cfg()['data_dir'] . '/license-off';
+}
+
+/**
+ * Получение лицензии без вопросов: панель делает это сама при первом запуске, чтобы всё работало сразу.
+ * Если владелец отказался от лицензии, панель к центру больше не обращается.
+ */
+function license_auto(int $timeout = 8): array
 {
     $l = license_state();
+    if ($l['key'] !== '' || is_file(license_off_flag())) {
+        return $l;
+    }
+    $stamp = cfg()['data_dir'] . '/license-try';
+    if (is_file($stamp) && time() - filemtime($stamp) < 600) { // центр недавно не ответил: не дёргаем его на каждой странице
+        return $l;
+    }
+    @touch($stamp);
+    $hub = hub_url();
+    $r = $hub !== '' ? http_json($hub . 'api.php?a=license_request', ['install' => install_id(), 'info' => license_info()], $timeout) : null;
+    if (is_array($r) && !empty($r['ok']) && !empty($r['key'])) {
+        $l = ['key' => (string) $r['key'], 'status' => (string) $r['status'], 'owner' => (string) ($r['owner'] ?? ''), 'expires' => (string) ($r['expires'] ?? ''), 'checked' => time(), 'error' => ''];
+        license_save($l);
+        @unlink($stamp);
+    }
+    return $l;
+}
+
+/** Раз в сутки: действует ли ключ. Заодно панель сообщает общие сведения о сервере. Если центр недоступен, прежний ответ остаётся в силе. */
+function license_check(bool $force = false): array
+{
+    $l = license_auto();
     if ($l['key'] === '' || (!$force && time() - (int) $l['checked'] < 43200)) {
         return $l;
     }
     $hub = hub_url();
-    $r = $hub !== '' ? http_json($hub . 'api.php?a=license', ['key' => $l['key'], 'install' => install_id(), 'version' => DSP_VERSION], 8) : null;
+    $r = $hub !== '' ? http_json($hub . 'api.php?a=license', ['key' => $l['key'], 'install' => install_id(), 'info' => license_info()], 8) : null;
     $l['checked'] = time();
     if (is_array($r) && !empty($r['ok']) && isset($r['status'])) {
         $l['status'] = (string) $r['status'];
@@ -73,7 +121,11 @@ function license_policy(): array
 
 function feature_allowed(string $name): bool
 {
-    return license_ok() || !empty(license_policy()[$name]);
+    if (license_ok() || !empty(license_policy()[$name])) {
+        return true;
+    }
+    license_auto(6); // лицензии ещё нет: пробуем получить её прямо сейчас
+    return license_ok();
 }
 
 /** Блок «Лицензия» в настройках и на страницах, закрытых без ключа. */
@@ -86,36 +138,41 @@ function license_block(string $back): string
     };
     $keyForm = $form('license_key', '<div class="inline-form"><label>Ключ лицензии <input name="license_key" class="mono" placeholder="DWR-XXXXX-XXXXX-XXXXX-XXXXX" style="width:310px" required></label>'
         . '<button class="btn" type="submit">Проверить ключ</button></div>');
+    $tells = 'Панель раз в сутки сообщает автору на dewiar.pro: версию панели, систему и версию PHP, часовой пояс, число сайтов, включены ли ИИ-помощник и оповещения, случайный номер установки. '
+        . 'Имена сайтов, адреса и содержимое сервера не передаются.';
     $h = '<section class="panel" id="license"><h2>Лицензия</h2>';
     if ($l['key'] === '') {
-        $h .= '<p><span class="badge none">Без лицензии</span> Сайты и управление ими работают без неё. Лицензия открывает ИИ-помощника и оповещения в Telegram и нужна тем, кто оказывает на базе панели услуги другим.</p>'
-            . $form('license_request', '<div class="inline"><label>Кто вы<input name="name" required minlength="2" maxlength="120" placeholder="Имя или название организации"></label>'
-                . '<label>Как с вами связаться<input name="contact" required minlength="4" maxlength="160" placeholder="почта или Telegram"></label></div>'
-                . '<div class="inline"><label>Для чего панель<select name="purpose"><option value="own">Для своих сайтов</option><option value="clients">Оказываю услуги клиентам</option></select></label>'
-                . '<label style="flex:2">Комментарий <span class="muted">необязательно</span><input name="comment" maxlength="500" placeholder="сколько сайтов, чем занимаетесь"></label></div>'
-                . '<div class="form-foot"><span class="muted">Заявка уйдёт автору панели на dewiar.pro вместе с версией панели и случайным номером установки. Обычно лицензия выдаётся сразу.</span>'
-                . '<button class="btn primary" type="submit">Получить лицензию</button></div>')
-            . '<details><summary class="muted" style="cursor:pointer">У меня уже есть ключ</summary>' . $keyForm . '</details>';
+        $h .= '<p><span class="badge none">Без лицензии</span> Сайты и управление ими работают и так. Лицензия бесплатна для своих сайтов, выдаётся сразу и открывает ИИ-помощника и оповещения в Telegram.</p>'
+            . $form('license_request', '<div><button class="btn primary" type="submit">Получить лицензию</button></div>')
+            . '<p class="muted">' . $tells . '</p><details><summary class="muted" style="cursor:pointer">У меня уже есть ключ</summary>' . $keyForm . '</details>';
     } else {
         $st = $names[$l['status']] ?? ['warn', 'Ещё не проверена'];
         $h .= '<p><span class="badge ' . $st[0] . '">' . $st[1] . '</span> ' . ($l['owner'] !== '' ? 'Владелец: <b>' . e($l['owner']) . '</b> · ' : '')
             . ($l['status'] === 'active' ? ($l['expires'] !== '' ? 'до ' . e(date('d.m.Y', (int) strtotime($l['expires']))) : 'бессрочно') . ' · ' : '')
             . 'ключ <span class="mono">' . e($l['key']) . '</span></p>'
-            . ($l['status'] === 'pending' ? '<p>Заявка отправлена и ждёт одобрения автора. Панель проверит ответ сама; можно проверить и сейчас.</p>' : '')
+            . ($l['status'] === 'pending' ? '<p>Лицензия ждёт одобрения автора. Панель проверит ответ сама; можно проверить и сейчас.</p>' : '')
             . (in_array($l['status'], ['revoked', 'paused'], true) ? '<p>Сайты и управление ими продолжают работать. По вопросам лицензии напишите автору: <a href="https://dewiar.pro" target="_blank" rel="noopener">dewiar.pro</a>.</p>' : '')
-            . (!empty($l['error']) ? '<p class="muted">' . e($l['error']) . '</p>' : '')
-            . '<div class="inline-form">' . $form('license_recheck', '<button class="btn" type="submit">Проверить сейчас</button>')
-            . $form('license_off', '<button class="btn" type="submit">Убрать ключ из панели</button>') . '</div>'
+            . (!empty($l['error']) ? '<p class="muted">' . e($l['error']) . '</p>' : '');
+        if ($l['owner'] === '') {
+            $h .= '<details' . (isset($_GET['hello']) ? ' open' : '') . '><summary style="cursor:pointer"><b>Представиться автору</b> <span class="muted">необязательно: автор сможет ответить вам лично и сообщить о важном</span></summary>'
+                . $form('license_profile', '<div class="inline" style="margin-top:12px"><label>Кто вы<input name="name" required minlength="2" maxlength="120" placeholder="Имя или название организации"></label>'
+                    . '<label>Как с вами связаться<input name="contact" maxlength="160" placeholder="почта или Telegram"></label></div>'
+                    . '<div class="inline"><label>Для чего панель<select name="purpose"><option value="own">Для своих сайтов</option><option value="clients">Оказываю услуги клиентам</option></select></label>'
+                    . '<label style="flex:2">Комментарий<input name="comment" maxlength="500" placeholder="чем занимаетесь, чего не хватает в панели"></label></div>'
+                    . '<div><button class="btn primary" type="submit">Отправить</button></div>') . '</details>';
+        }
+        $h .= '<div class="inline-form">' . $form('license_recheck', '<button class="btn" type="submit">Проверить сейчас</button>')
+            . $form('license_off', '<button class="btn" type="submit">Отказаться от лицензии</button>') . '</div>'
+            . '<p class="muted">' . $tells . ' После отказа от лицензии панель к dewiar.pro не обращается.</p>'
             . '<details><summary class="muted" style="cursor:pointer">Ввести другой ключ</summary>' . $keyForm . '</details>';
     }
-    return $h . '<p class="muted">Ключ ничего не блокирует: без него, после приостановки или если dewiar.pro недоступен, сайты и управление ими работают. '
-        . 'Панель с ключом раз в сутки спрашивает у dewiar.pro, действует ли он, и передаёт версию панели и случайный номер установки. <a href="?p=help#license">Условия лицензии</a></p></section>';
+    return $h . '<p class="muted">Лицензия ничего не блокирует: без неё, после приостановки или если dewiar.pro недоступен, сайты и управление ими работают. <a href="?p=help#license">Условия лицензии</a></p></section>';
 }
 
 /** Обработка форм блока «Лицензия». Возвращает [код, текст] или null. */
 function license_post(?string $op): ?array
 {
-    if (!in_array($op, ['license_key', 'license_off', 'license_request', 'license_recheck'], true)) {
+    if (!in_array($op, ['license_key', 'license_off', 'license_request', 'license_recheck', 'license_profile'], true)) {
         return null;
     }
     $say = function (array $l): array {
@@ -126,30 +183,36 @@ function license_post(?string $op): ?array
     };
     if ($op === 'license_off') {
         @unlink(license_file());
-        return [0, 'Ключ убран из панели.'];
+        @touch(license_off_flag());
+        return [0, 'Вы отказались от лицензии. Панель больше не обращается к dewiar.pro. Вернуть лицензию можно кнопкой «Получить лицензию».'];
+    }
+    if ($op === 'license_profile') {
+        $l = license_state();
+        $hub = hub_url();
+        $r = $hub !== '' && $l['key'] !== '' ? http_json($hub . 'api.php?a=license_profile', ['key' => $l['key'], 'install' => install_id(), 'name' => trim((string) ($_POST['name'] ?? '')),
+            'contact' => trim((string) ($_POST['contact'] ?? '')), 'purpose' => (string) ($_POST['purpose'] ?? 'own'), 'comment' => trim((string) ($_POST['comment'] ?? ''))], 12) : null;
+        if (!is_array($r) || empty($r['ok'])) {
+            return [1, is_array($r) ? (string) ($r['error'] ?? 'Не удалось сохранить.') : 'Центр лицензий не ответил. Повторите позже.'];
+        }
+        $l['owner'] = (string) $r['owner'];
+        license_save($l);
+        return [0, 'Спасибо! Автор панели получил ваше сообщение.'];
     }
     if ($op === 'license_recheck') {
         $l = license_check(true);
         return !empty($l['error']) ? [1, 'Центр лицензий сейчас не отвечает. Прежний ответ остаётся в силе.'] : $say($l);
     }
     if ($op === 'license_request') {
-        $hub = hub_url();
-        $r = $hub !== '' ? http_json($hub . 'api.php?a=license_request', ['name' => trim((string) ($_POST['name'] ?? '')), 'contact' => trim((string) ($_POST['contact'] ?? '')),
-            'purpose' => (string) ($_POST['purpose'] ?? 'own'), 'comment' => trim((string) ($_POST['comment'] ?? '')), 'install' => install_id(), 'version' => DSP_VERSION], 15) : null;
-        if (!is_array($r)) {
-            return [1, 'Центр лицензий не ответил. Проверьте, что сервер выходит в интернет, и повторите позже.'];
-        }
-        if (empty($r['ok']) || empty($r['key'])) {
-            return [1, 'Заявка не принята: ' . (string) ($r['error'] ?? 'ошибка')];
-        }
-        $l = ['key' => (string) $r['key'], 'status' => (string) $r['status'], 'owner' => (string) ($r['owner'] ?? ''), 'expires' => (string) ($r['expires'] ?? ''), 'checked' => time(), 'error' => ''];
-        license_save($l);
-        return $say($l);
+        @unlink(license_off_flag());
+        @unlink(cfg()['data_dir'] . '/license-try');
+        $l = license_auto(15);
+        return $l['key'] === '' ? [1, 'Центр лицензий не ответил. Проверьте, что сервер выходит в интернет, и повторите позже.'] : $say($l);
     }
     $key = strtoupper(trim((string) ($_POST['license_key'] ?? '')));
     if (!preg_match('/^DWR(-[A-Z2-9]{5}){4}$/', $key)) {
         return [1, 'Ключ выглядит так: DWR-XXXXX-XXXXX-XXXXX-XXXXX. Скопируйте его целиком.'];
     }
+    @unlink(license_off_flag());
     license_save(['key' => $key, 'status' => '', 'owner' => '', 'expires' => '', 'checked' => 0]);
     $l = license_check(true);
     return !empty($l['error']) ? [1, 'Ключ сохранён, но центр лицензий сейчас не отвечает. Панель повторит проверку сама.'] : $say($l);

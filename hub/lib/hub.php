@@ -266,7 +266,67 @@ function hub_tg_find_chat(string $token): array
     return [(string) $chat['id'], (string) ($chat['title'] ?? trim(($chat['first_name'] ?? '') . ' ' . ($chat['last_name'] ?? '')))];
 }
 
-/* ---------- Лицензии ---------- */
+/* ---------- Лицензии и устройства ---------- */
+
+/** Блокировка на время изменения списка лицензий: панели обращаются одновременно. */
+function hub_lock()
+{
+    $h = @fopen(hub_dir() . '/lock', 'c');
+    if ($h) {
+        flock($h, LOCK_EX);
+    }
+    return $h;
+}
+
+/** Сведения о сервере, которые присылает панель. Только общие: без имён сайтов и адресов. */
+function hub_device_info($in): array
+{
+    $in = is_array($in) ? $in : [];
+    $tz = (string) ($in['tz'] ?? '');
+    return ['version' => hub_clean_text($in['version'] ?? '', 20), 'os' => hub_clean_text($in['os'] ?? '', 60), 'php' => hub_clean_text($in['php'] ?? '', 12),
+        'tz' => preg_match('~^[A-Za-z_]+(/[A-Za-z0-9_+\-]+){0,2}$~', $tz) ? $tz : '', 'sites' => max(0, min(100000, (int) ($in['sites'] ?? 0))),
+        'ai' => !empty($in['ai']), 'tg' => !empty($in['tg'])];
+}
+
+/** Все устройства: по одному на каждую установку панели, новые проверки сверху. */
+function hub_devices(): array
+{
+    $out = [];
+    foreach (hub_licenses() as $key => $lic) {
+        foreach ((array) ($lic['seen'] ?? []) as $install => $d) {
+            $out[] = ['key' => $key, 'install' => (string) $install, 'owner' => (string) $lic['owner'], 'contact' => (string) ($lic['contact'] ?? ''), 'status' => hub_license_status($lic),
+                'first' => (int) ($d['first'] ?? ($lic['created'] ?? 0))] + $d + ['time' => 0, 'version' => '', 'os' => '', 'php' => '', 'tz' => '', 'sites' => 0, 'ai' => false, 'tg' => false];
+        }
+    }
+    usort($out, function ($a, $b) {
+        return $b['time'] <=> $a['time'];
+    });
+    return $out;
+}
+
+/** Место на карте по часовому поясу: город пояса, без определения по адресу. Возвращает [страна, широта, долгота] или null. */
+function hub_tz_place(string $tz): ?array
+{
+    if ($tz === '' || $tz === 'UTC' || strpos($tz, 'Etc/') === 0) {
+        return null;
+    }
+    try {
+        $loc = (new DateTimeZone($tz))->getLocation();
+    } catch (Throwable $e) {
+        return null;
+    }
+    return is_array($loc) && ($loc['country_code'] ?? '??') !== '??' ? [(string) $loc['country_code'], (float) $loc['latitude'], (float) $loc['longitude']] : null;
+}
+
+function hub_country(string $code): string
+{
+    static $n = ['BY' => 'Беларусь', 'RU' => 'Россия', 'UA' => 'Украина', 'KZ' => 'Казахстан', 'UZ' => 'Узбекистан', 'KG' => 'Киргизия', 'AM' => 'Армения', 'GE' => 'Грузия', 'AZ' => 'Азербайджан', 'MD' => 'Молдова',
+        'LT' => 'Литва', 'LV' => 'Латвия', 'EE' => 'Эстония', 'PL' => 'Польша', 'DE' => 'Германия', 'NL' => 'Нидерланды', 'FR' => 'Франция', 'GB' => 'Великобритания', 'FI' => 'Финляндия', 'SE' => 'Швеция', 'CZ' => 'Чехия',
+        'TR' => 'Турция', 'US' => 'США', 'CA' => 'Канада', 'IL' => 'Израиль', 'AE' => 'ОАЭ', 'CN' => 'Китай', 'IN' => 'Индия', 'RS' => 'Сербия', 'BG' => 'Болгария', 'ES' => 'Испания', 'IT' => 'Италия', 'TJ' => 'Таджикистан', 'TM' => 'Туркмения'];
+    return $n[$code] ?? $code;
+}
+
+
 
 function hub_licenses(): array
 {
