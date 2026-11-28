@@ -35,7 +35,7 @@ function data_write(string $file, array $d): void
 {
     $dir = dirname($file);
     if (!is_dir($dir)) {
-        mkdir($dir, 0700, true);
+        mkdir($dir, 0750, true);
     }
     file_put_contents($file, GUARD . json_encode($d, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE), LOCK_EX);
 }
@@ -44,10 +44,16 @@ function data_write(string $file, array $d): void
 function hub_init(): bool
 {
     $dir = hub_dir();
+    // PHP и FTP часто работают от разных пользователей одной группы: папка должна читаться группой,
+    // иначе владелец сайта не сможет открыть по FTP файл с первым паролем.
+    if (is_dir($dir) && (fileperms($dir) & 0050) !== 0050) {
+        @chmod($dir, 0750);
+        @chmod("$dir/ADMIN-PASSWORD.php", 0640);
+    }
     if (is_file("$dir/config.php")) {
         return false;
     }
-    if (!is_dir($dir) && !@mkdir($dir, 0700, true)) {
+    if (!is_dir($dir) && !@mkdir($dir, 0750, true)) {
         http_response_code(500);
         exit('Не удалось создать папку data. Дайте веб-серверу право записи в папку центра обращений.');
     }
@@ -60,6 +66,8 @@ function hub_init(): bool
     }
     file_put_contents("$dir/config.php", "<?php\nreturn " . var_export(['admin_hash' => password_hash($pass, PASSWORD_DEFAULT), 'tg_token' => '', 'tg_chat' => ''], true) . ";\n", LOCK_EX);
     file_put_contents("$dir/ADMIN-PASSWORD.php", GUARD . "Пароль администратора центра обращений: $pass\nПосле первого входа удалите этот файл.\n");
+    @chmod($dir, 0750);
+    @chmod("$dir/ADMIN-PASSWORD.php", 0640);
     return true;
 }
 
