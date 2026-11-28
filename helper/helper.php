@@ -15,7 +15,8 @@ if (function_exists('posix_geteuid') && posix_geteuid() !== 0) {
 }
 putenv('PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin');
 putenv('HOME=/root');
-require __DIR__ . '/helper_ext.php'; // чтобы клиент MySQL нашёл /root/.my.cnf
+require __DIR__ . '/helper_ext.php';
+require __DIR__ . '/helper_ai.php'; // чтобы клиент MySQL нашёл /root/.my.cnf
 
 const NGINX_BIN  = 'nginx';
 const ACME       = '/root/.acme.sh/acme.sh';
@@ -3030,7 +3031,7 @@ switch ($cmd) {
         echo json_encode(site_config((string) ($argv[2] ?? '')), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
         break;
     default:
-        if (!ext_dispatch($cmd, $argv)) {
+        if (!ext_dispatch($cmd, $argv) && !ai_dispatch($cmd)) {
             fail('Неизвестная команда');
         }
 }

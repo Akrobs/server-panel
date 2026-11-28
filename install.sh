@@ -110,6 +110,7 @@ rm -f "$DATA"/cache-*.json
 
 install -m 700 -o root -g root "$SRC/helper/helper.php" "$LIB/helper.php"
 install -m 700 -o root -g root "$SRC/helper/helper_ext.php" "$LIB/helper_ext.php"
+install -m 700 -o root -g root "$SRC/helper/helper_ai.php" "$LIB/helper_ai.php"
 cat > /usr/local/sbin/dewiar-helper <<EOF
 #!/bin/sh
 exec "$PHP" -d disable_functions= -d open_basedir= "$LIB/helper.php" "\$@"

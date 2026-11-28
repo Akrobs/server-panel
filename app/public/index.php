@@ -6,6 +6,7 @@ require __DIR__ . '/../lib/charts.php';
 require __DIR__ . '/../lib/icons.php';
 require __DIR__ . '/../lib/pages2.php';
 require __DIR__ . '/../lib/feedback.php';
+require __DIR__ . '/../lib/ai.php';
 
 header('X-Frame-Options: DENY');
 header('X-Content-Type-Options: nosniff');
@@ -57,7 +58,7 @@ if ($page === 'logout' && $method === 'POST' && csrf_ok()) {
 /* ---------- Права по ролям ---------- */
 
 const PAGE_ROLE = ['newsite' => 'manager', 'config' => 'manager', 'apps' => 'manager', 'git' => 'manager', 'ftp' => 'manager', 'download' => 'manager',
-    'bdownload' => 'manager', 'security' => 'admin', 'scan' => 'admin', 'alerts' => 'admin', 'cron' => 'admin', 'docker' => 'admin', 'users' => 'admin'];
+    'bdownload' => 'manager', 'ai' => 'admin', 'security' => 'admin', 'scan' => 'admin', 'alerts' => 'admin', 'cron' => 'admin', 'docker' => 'admin', 'users' => 'admin'];
 
 if ($page !== 'api' && !can(PAGE_ROLE[$page] ?? 'viewer')) {
     http_response_code(403);
@@ -82,7 +83,7 @@ if ($page === 'api') {
     @set_time_limit(600);
     $action = (string) ($_POST['action'] ?? '');
     $arg = (string) ($_POST['arg'] ?? '');
-    if (!can(preg_match('/^(service_|reboot|panel_|sec_|cron_|docker_|user_|alerts_|scan_|mail_autoclean)/', $action) ? 'admin' : 'manager')) {
+    if (!can(preg_match('/^(service_|reboot|panel_|sec_|cron_|docker_|user_|alerts_|scan_|ai_|mail_autoclean)/', $action) ? 'admin' : 'manager')) {
         http_response_code(403);
         echo json_encode(['ok' => false, 'log' => 'У вашей роли нет прав на это действие.'], JSON_UNESCAPED_UNICODE);
         exit;
@@ -133,6 +134,7 @@ if ($page === 'api') {
         'mail_autoclean_off' => ['mail-autoclean-off'],
         'alerts_find_chat' => ['alerts-find-chat'],
         'alerts_disconnect' => ['alerts-disconnect'],
+        'ai_forget' => ['ai-forget'],
         'alerts_test' => ['alerts-test'],
         'alerts_run' => ['alerts-run'],
         'sec_refresh' => ['sec-refresh'],
@@ -221,6 +223,9 @@ switch ($page) {
     case 'feedback':
         page_feedback();
         break;
+    case 'ai':
+        page_ai();
+        break;
     case 'fbpoll': // вызывается страницей в фоне: проверяет, не ответил ли разработчик
         header('Content-Type: application/json');
         echo json_encode(['unread' => fb_unread(true)]);
@@ -283,6 +288,7 @@ function nav_groups(): array
 {
     $g = [
         'overview' => ['Главная', 'home', 'teal', ['overview' => 'Главная']],
+        'ai' => ['ИИ-помощник', 'ai', 'violet', ['ai' => 'Диалог', 'ai-setup' => 'Подключение']],
         'domains' => ['Сайты', 'sites', 'blue', ['domains' => 'Сайты и SSL', 'apps' => 'Приложения', 'git' => 'Git', 'analytics' => 'Аналитика', 'checks' => 'Доступность', 'dns' => 'DNS', 'ftp' => 'FTP']],
         'databases' => ['Данные', 'db', 'violet', ['databases' => 'Базы данных', 'backups' => 'Резервные копии']],
         'mail' => ['Почта', 'mail', 'sky', ['mail' => 'Почта']],
@@ -422,6 +428,7 @@ function page_overview(): void
     $h = (int) date('G');
     $hello = $h < 5 ? 'Доброй ночи' : ($h < 12 ? 'Доброе утро' : ($h < 18 ? 'Добрый день' : 'Добрый вечер'));
     $tiles = [
+        ['?p=ai', 'ai', 'violet', 'ИИ-помощник', 'спросить или поручить', 0, ''],
         ['?p=domains', 'sites', 'blue', 'Сайты', 'всего: ' . count($sites['data'] ?? []), 0, ''],
         ['?p=domains', 'lock', 'green', 'Сертификаты', 'SSL и продление', $certUrgent, 'требуют внимания'],
         ['?p=analytics', 'stats', 'teal', 'Аналитика', 'посещения сайтов', 0, ''],
@@ -837,7 +844,7 @@ function page_help(): void
     ob_start();
     ?>
 <nav class="toc">
-  <a href="#update">Обновление панели</a><a href="#access">Доступ по домену и 2FA</a><a href="#overview">Обзор и графики</a><a href="#analytics">Аналитика</a><a href="#alerts">Оповещения</a><a href="#feedback">Ошибки и идеи</a><a href="#ssl">Сайты и SSL</a><a href="#wildcard">Wildcard-сертификаты</a><a href="#newsite">Новый сайт</a>
+  <a href="#update">Обновление панели</a><a href="#access">Доступ по домену и 2FA</a><a href="#overview">Обзор и графики</a><a href="#analytics">Аналитика</a><a href="#ai">ИИ-помощник</a><a href="#alerts">Оповещения</a><a href="#feedback">Ошибки и идеи</a><a href="#ssl">Сайты и SSL</a><a href="#wildcard">Wildcard-сертификаты</a><a href="#newsite">Новый сайт</a>
   <a href="#editor">Редактор настроек</a><a href="#git">Git</a><a href="#scan">Проверка файлов</a><a href="#protect">Защита сервера</a><a href="#db">Базы данных</a><a href="#backups">Резервные копии</a><a href="#cron">Планировщик</a><a href="#ftp">FTP</a><a href="#mail">Почта</a><a href="#dnshelp">DNS</a><a href="#services">Службы и сервер</a><a href="#vuln">Уязвимости и обновления</a><a href="#security">Доступ к панели</a><a href="#trouble">Если что-то не работает</a>
 </nav>
 
@@ -882,6 +889,26 @@ function page_help(): void
   <li>Данные берутся из последних 24 МБ журнала каждого сайта. На очень посещаемых сайтах неделя может быть показана не полностью.</li>
   <li>Счётчики на сайты ставить не нужно, сторонним сервисам ничего не передаётся.</li>
 </ul></section>
+
+<section class="panel help" id="ai"><h2>ИИ-помощник</h2>
+<p>Помощник отвечает на вопросы о сервере и выполняет поручения, написанные обычными словами: «почему сайт отдаёт 502», «что занимает место», «проверь защиту».</p>
+<h3>Подключение</h3>
+<ul>
+  <li>Откройте «ИИ-помощник» → «Подключение» и вставьте ключ API. Поставщика панель определяет по виду ключа: Anthropic, OpenAI, Google, DeepSeek, Groq, xAI, OpenRouter. Mistral выбирается в списке вручную.</li>
+  <li>Список моделей загружается сам, модель можно сменить в любой момент.</li>
+  <li><b>Своя модель в локальной сети:</b> «Поставщик» → «Свой сервер», адрес вида <span class="mono">http://192.168.1.50:8000/v1</span>. Подходит любой сервер с интерфейсом OpenAI: vLLM, Ollama, LM Studio. Данные при этом не покидают вашу сеть.</li>
+  <li><b>Прокси:</b> если поставщик недоступен с адреса сервера, укажите прокси HTTP или SOCKS5.</li>
+</ul>
+<h3>Доступ к серверу</h3>
+<ul>
+  <li>Сразу после подключения помощник только советует. Чтобы он сам смотрел сервер, включите «Доступ к серверу» и подтвердите это своим паролем от панели.</li>
+  <li>Команды, которые только читают состояние, выполняются сразу. Всё, что меняет сервер, обращается в интернет или читает файлы с паролями, ждёт кнопки «Выполнить». Команду видно целиком до запуска.</li>
+  <li>Опасные команды отмечены красным. Решение всегда за вами.</li>
+  <li>Команды выполняются от имени root. Включайте доступ, только если панель закрыта от посторонних: вход по HTTPS и двухфакторный вход.</li>
+  <li>Все выполненные команды записываются в журнал действий и в файл <span class="mono">/var/log/dewiar-panel-ai.log</span>.</li>
+</ul>
+<h3>Что уходит поставщику</h3>
+<p>Ваши вопросы и вывод выполненных команд. Пароли, токены, ключи и почтовые адреса заменяются на «[скрыто]». Ключ API хранится в файле, доступном только root.</p></section>
 
 <section class="panel help" id="alerts"><h2>Оповещения в Telegram</h2>
 <ol>
@@ -1897,6 +1924,8 @@ function search_index(): array
         ['Двухфакторный вход', 'Настройки', '?p=settings#totp', 'settings', '2fa totp код приложение google authenticator защита входа'],
         ['Журнал действий', 'Настройки', '?p=settings#audit', 'users', 'кто входил история лог аудит'],
         ['Оповещения в Telegram', 'Настройки', '?p=alerts', 'alerts', 'телеграм бот уведомления сообщения токен чат письма'],
+        ['ИИ-помощник', 'ИИ-помощник', '?p=ai', 'ai', 'ии ai нейросеть чат gpt claude gemini робот ассистент спросить команда терминал помощь'],
+        ['Подключение ИИ: ключ, модель, прокси', 'ИИ-помощник', '?p=ai&t=setup', 'ai', 'ключ api openai anthropic deepseek vllm ollama своя модель прокси эндпоинт endpoint доступ к серверу'],
         ['Сообщить об ошибке', 'Настройки', '?p=feedback&new=bug', 'feedback', 'ошибка баг bug жучок жук не работает проблема поддержка разработчик диагностика написать'],
         ['Предложить идею', 'Настройки', '?p=feedback&new=idea', 'feedback', 'идея идеи лампочка пожелание предложение улучшение функция хочу'],
         ['Обращения и ответы разработчика', 'Настройки', '?p=feedback', 'feedback', 'поддержка ответ переписка сообщения'],

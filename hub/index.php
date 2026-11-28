@@ -34,9 +34,9 @@ function page(string $title, string $body, bool $nav = true): void
 </head>
 <body>
 <header class="top">
-  <a class="brand" href="./"><svg class="mark" viewBox="4 4 24 24" aria-hidden="true"><rect x="4" y="4" width="24" height="24" rx="5.5" fill="#141414"/><path fill="#fff" d="M8.500 8.500H14.800V12.500H12.500V19.700H19.700V12.500H17.500V8.500H23.500V23.500H8.500Z"/></svg> Dewiar Hub</a>
-  <?php if ($nav): ?><nav><a href="./">Обращения</a><a href="?v=settings">Настройки</a>
-  <form method="post" action="?v=logout"><input type="hidden" name="csrf" value="<?= h($_SESSION['csrf']) ?>"><button class="btn" type="submit">Выйти</button></form></nav><?php endif; ?>
+  <a class="brand" href="index.php"><svg class="mark" viewBox="4 4 24 24" aria-hidden="true"><rect x="4" y="4" width="24" height="24" rx="5.5" fill="#141414"/><path fill="#fff" d="M8.500 8.500H14.800V12.500H12.500V19.700H19.700V12.500H17.500V8.500H23.500V23.500H8.500Z"/></svg> Dewiar Hub</a>
+  <?php if ($nav): ?><nav><a href="index.php">Обращения</a><a href="index.php?v=settings">Настройки</a>
+  <form method="post" action="index.php?v=logout"><input type="hidden" name="csrf" value="<?= h($_SESSION['csrf']) ?>"><button class="btn" type="submit">Выйти</button></form></nav><?php endif; ?>
 </header>
 <main>
 <h1><?= h($title) ?></h1>
@@ -52,14 +52,14 @@ function page(string $title, string $body, bool $nav = true): void
 if ($first) {
     page('Центр обращений создан', '<section class="panel"><p class="ok">Готово: центр обращений работает.</p>'
         . '<p>Пароль администратора создан автоматически и записан в файл на сервере:</p><p class="mono">data/ADMIN-PASSWORD.php</p>'
-        . '<p>Откройте этот файл по FTP (в браузере он не показывается), запомните пароль и удалите файл. Затем <a href="./">войдите</a>.</p></section>', false);
+        . '<p>Откройте этот файл по FTP (в браузере он не показывается), запомните пароль и удалите файл. Затем <a href="index.php">войдите</a>.</p></section>', false);
 }
 
 $view = (string) ($_GET['v'] ?? '');
 if ($view === 'logout' && $csrfOk) {
     $_SESSION = [];
     session_destroy();
-    header('Location: ./');
+    header('Location: index.php');
     exit;
 }
 if (empty($_SESSION['admin'])) {
@@ -73,14 +73,14 @@ if (empty($_SESSION['admin'])) {
             session_regenerate_id(true);
             $_SESSION['admin'] = true;
             $_SESSION['csrf'] = bin2hex(random_bytes(24));
-            header('Location: ./');
+            header('Location: index.php');
             exit;
         } else {
             sleep(1);
             $err = 'Неверный пароль.';
         }
     }
-    page('Вход', ($err !== '' ? '<p class="alert">' . h($err) . '</p>' : '') . '<form class="panel form narrow" method="post" action="./" autocomplete="off">' . $csrf
+    page('Вход', ($err !== '' ? '<p class="alert">' . h($err) . '</p>' : '') . '<form class="panel form narrow" method="post" action="index.php" autocomplete="off">' . $csrf
         . '<label>Пароль администратора<input type="password" name="password" required autofocus></label><button class="btn primary" type="submit">Войти</button></form>'
         . (is_file(hub_dir() . '/ADMIN-PASSWORD.php') ? '<p class="muted">Первый пароль лежит на сервере в файле <span class="mono">data/ADMIN-PASSWORD.php</span>. Откройте его по FTP: в браузере он не показывается.</p>' : ''), false);
 }
@@ -155,7 +155,7 @@ if ($view === 'settings') {
             }
         }
     }
-    page('Настройки', $msg . '<form class="panel form narrow" method="post" action="?v=settings" autocomplete="off">' . $csrf
+    page('Настройки', $msg . '<form class="panel form narrow" method="post" action="index.php?v=settings" autocomplete="off">' . $csrf
         . '<h2>Уведомления в Telegram</h2><p class="muted">О каждом новом обращении и ответе пользователя придёт сообщение.</p>'
         . '<label>Токен бота<input name="tg_token" placeholder="' . ($c['tg_token'] !== '' ? 'сохранён, оставьте пустым' : '123456789:AAH…') . '"></label>'
         . '<label>Номер чата<input name="tg_chat" value="' . h($c['tg_chat']) . '" inputmode="numeric"></label>'
@@ -173,13 +173,13 @@ $statusName = ['new' => ['warn', 'Ждёт ответа'], 'answered' => ['ok', 
 if (isset($_GET['id'])) {
     $t = ticket_load((string) $_GET['id']);
     if (!$t) {
-        page('Не найдено', '<p class="alert">Такого обращения нет.</p><p><a class="btn" href="./">← К списку</a></p>');
+        page('Не найдено', '<p class="alert">Такого обращения нет.</p><p><a class="btn" href="index.php">← К списку</a></p>');
     }
     if ($csrfOk) {
         $op = (string) ($_POST['op'] ?? '');
         if ($op === 'delete') {
             unlink((string) ticket_path($t['id']));
-            header('Location: ./');
+            header('Location: index.php');
             exit;
         }
         $text = clean_text($_POST['text'] ?? '', 6000);
@@ -194,7 +194,7 @@ if (isset($_GET['id'])) {
         }
         $t['unread'] = false;
         ticket_save($t);
-        header('Location: ?id=' . $t['id']);
+        header('Location: index.php?id=' . $t['id']);
         exit;
     }
     if (!empty($t['unread'])) { // отмечаем прочитанным, не меняя порядок в списке
@@ -202,7 +202,7 @@ if (isset($_GET['id'])) {
         data_write((string) ticket_path($t['id']), $t);
     }
     $st = $statusName[$t['status']] ?? $statusName['new'];
-    $b = '<p><a class="btn" href="./">← К списку</a> <a class="btn" href="?dl=' . h($t['id']) . '">Скачать пакет</a></p>';
+    $b = '<p><a class="btn" href="index.php">← К списку</a> <a class="btn" href="index.php?dl=' . h($t['id']) . '">Скачать пакет</a></p>';
     $b .= '<section class="panel"><div class="meta"><span class="badge ' . ($t['type'] === 'bug' ? 'bad' : 'info') . '">' . $typeName[$t['type']] . '</span><span class="badge ' . $st[0] . '">' . $st[1] . '</span>'
         . '<span class="muted">' . date('d.m.Y H:i', (int) $t['created']) . ' · панель ' . h($t['version'] ?: '?') . ($t['page'] !== '' ? ' · страница ' . h($t['page']) : '') . '</span></div>'
         . '<div class="msg user"><div class="text">' . nl2br(h($t['text'])) . '</div></div>'
@@ -210,7 +210,7 @@ if (isset($_GET['id'])) {
     foreach ($t['messages'] as $m) {
         $b .= '<div class="msg ' . ($m['from'] === 'dev' ? 'dev' : 'user') . '"><div class="who">' . ($m['from'] === 'dev' ? 'Вы' : 'Пользователь') . ' · ' . date('d.m.Y H:i', (int) $m['time']) . '</div><div class="text">' . nl2br(h($m['text'])) . '</div></div>';
     }
-    $b .= '<form class="panel form" method="post" action="?id=' . h($t['id']) . '">' . $csrf . '<label>Ответ пользователю<textarea name="text" rows="5" placeholder="Ответ появится у пользователя прямо в панели"></textarea></label><div class="row">'
+    $b .= '<form class="panel form" method="post" action="index.php?id=' . h($t['id']) . '">' . $csrf . '<label>Ответ пользователю<textarea name="text" rows="5" placeholder="Ответ появится у пользователя прямо в панели"></textarea></label><div class="row">'
         . '<button class="btn primary" type="submit" name="op" value="reply">Ответить</button>'
         . ($t['status'] === 'closed' ? '<button class="btn" type="submit" name="op" value="reopen">Открыть снова</button>' : '<button class="btn" type="submit" name="op" value="close">Ответить и закрыть</button>')
         . '<button class="btn danger" type="submit" name="op" value="delete" formnovalidate>Удалить обращение</button></div></form>';
@@ -235,17 +235,17 @@ $list = array_filter($all, function ($x) use ($ft, $fs) {
     return ($ft === '' || $x['type'] === $ft) && ($fs === 'all' || ($fs === 'open' ? $x['status'] !== 'closed' : $x['status'] === $fs));
 });
 $link = function (string $t, string $s, string $label) use ($ft, $fs): string {
-    return '<a href="?t=' . $t . '&amp;s=' . $s . '"' . ($t === $ft && $s === $fs ? ' class="on"' : '') . '>' . $label . '</a>';
+    return '<a href="index.php?t=' . $t . '&amp;s=' . $s . '"' . ($t === $ft && $s === $fs ? ' class="on"' : '') . '>' . $label . '</a>';
 };
 $b = '<div class="bar"><div class="seg">' . $link('', 'open', 'Открытые') . $link('bug', 'open', 'Ошибки: ' . $cnt['bug']) . $link('idea', 'open', 'Идеи: ' . $cnt['idea']) . $link('', 'new', 'Ждут ответа: ' . $cnt['new']) . $link('', 'all', 'Все') . '</div>'
-    . ($cnt['new'] ? '<a class="btn" href="?dl=new">Скачать все, ждущие ответа</a>' : '') . '</div>';
+    . ($cnt['new'] ? '<a class="btn" href="index.php?dl=new">Скачать все, ждущие ответа</a>' : '') . '</div>';
 if (!$list) {
     $b .= '<section class="panel"><p class="muted">Обращений нет.</p></section>';
 } else {
     $b .= '<section class="panel list">';
     foreach ($list as $x) {
         $st = $statusName[$x['status']] ?? $statusName['new'];
-        $b .= '<a class="item' . (!empty($x['unread']) ? ' unread' : '') . '" href="?id=' . h($x['id']) . '"><span class="badge ' . ($x['type'] === 'bug' ? 'bad' : 'info') . '">' . $typeName[$x['type']] . '</span>'
+        $b .= '<a class="item' . (!empty($x['unread']) ? ' unread' : '') . '" href="index.php?id=' . h($x['id']) . '"><span class="badge ' . ($x['type'] === 'bug' ? 'bad' : 'info') . '">' . $typeName[$x['type']] . '</span>'
             . '<span class="title">' . h(mb_substr((string) preg_replace('/\s+/', ' ', $x['text']), 0, 110)) . '</span><span class="muted">' . h($x['version']) . ' · ' . date('d.m H:i', (int) $x['updated']) . '</span>'
             . '<span class="badge ' . $st[0] . '">' . $st[1] . '</span></a>';
     }

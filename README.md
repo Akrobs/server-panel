@@ -13,7 +13,7 @@ curl -fsSL https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/ge
 
 ![Главная страница](docs/home.png)
 
-> **Версия 0.12.0, ранняя.** Панель работает на реальном сервере автора, но ещё не прошла широкую
+> **Версия 0.13.0, ранняя.** Панель работает на реальном сервере автора, но ещё не прошла широкую
 > проверку и независимый аудит безопасности. Она управляет сервером с правами администратора,
 > учитывайте это. Использование требует разрешения автора, см. раздел «Лицензия».
 
@@ -48,6 +48,7 @@ curl -fsSL https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/ge
 
 | Раздел | Что умеет |
 |---|---|
+| **ИИ-помощник** | Вопросы и поручения обычными словами. Помощник сам смотрит журналы, службы и настройки; всё, что меняет сервер, выполняется только после вашего подтверждения. Ключ любого поставщика (Anthropic, OpenAI, Google, DeepSeek, Groq, xAI, OpenRouter, Mistral) или своя модель в локальной сети (vLLM, Ollama), прокси |
 | **Сайты** | Карточка на каждый сайт из действующей конфигурации nginx, включая созданные в FASTPANEL |
 | **SSL** | Выпуск и автопродление Let's Encrypt, wildcard-сертификаты через TXT-записи в DNS |
 | **Аналитика** | Посещаемость по журналам nginx: запросы, посетители, трафик, ошибки, популярные страницы, источники. Без счётчиков и сторонних сервисов |
@@ -74,6 +75,8 @@ curl -fsSL https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/ge
 
 ![Оповещения в Telegram](docs/alerts.png)
 
+![ИИ-помощник](docs/ai.png)
+
 ![Проверка защиты сервера](docs/security.png)
 
 ![Сообщение об ошибке с диагностикой](docs/feedback.png)
@@ -92,6 +95,9 @@ Google Диск, веб-почта, файловый менеджер.
 - Перед заменой сертификата или файла настроек прежняя версия сохраняется, при ошибке возвращается.
 - Панель ничего не отправляет наружу сама. Исключения: проверка новой версии на GitHub, Let's Encrypt
   и Telegram, если вы включили оповещения.
+- ИИ-помощник выключен, пока вы не вставите ключ. После подключения выбранному поставщику уходят ваши вопросы
+  и вывод выполненных команд; пароли, токены и ключи из вывода вырезаются. Доступ помощника к серверу
+  включается отдельно, паролем администратора. Со своей моделью в локальной сети данные сеть не покидают.
 - Сообщение об ошибке или идея уходят разработчику, только когда вы сами нажали «Отправить».
   Перед этим панель показывает весь пакет. Пароли, токены, ключи и почтовые адреса из него вырезаны,
   имена сайтов можно скрыть. Файлы сайтов, базы данных и письма не отправляются никогда.
@@ -144,7 +150,7 @@ curl -fsSL https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/ge
 
 A minute later the installer prints the address, login and password. Everything else happens in the browser.
 
-> **Version 0.12.0, early.** The panel runs on the author's production server, but it has not yet
+> **Version 0.13.0, early.** The panel runs on the author's production server, but it has not yet
 > been widely tested and has had no independent security audit. It manages the server with
 > administrator privileges, so treat it accordingly. Use requires the author's permission, see "License".
 
@@ -179,6 +185,7 @@ Step-by-step guide (in Russian): [Ustanovka.pdf](Ustanovka.pdf). The interface i
 
 | Area | What it does |
 |---|---|
+| **AI assistant** | Ask and delegate in plain language. The assistant reads logs, services and configs on its own; anything that changes the server runs only after you approve it. Bring a key from any provider (Anthropic, OpenAI, Google, DeepSeek, Groq, xAI, OpenRouter, Mistral) or your own model on the local network (vLLM, Ollama); proxy support |
 | **Sites** | A card for every site in the live nginx configuration, including sites created in FASTPANEL |
 | **SSL** | Let's Encrypt issue and auto-renewal, wildcard certificates through DNS TXT records |
 | **Analytics** | Traffic from nginx logs: requests, visitors, bandwidth, errors, top pages, referrers. No tracking scripts, no third parties |
@@ -215,6 +222,10 @@ These services keep running on the server as before. The missing parts are on th
 - Before a certificate or a config file is replaced, the previous version is saved and restored on error.
 - The panel sends nothing outside on its own, except the version check on GitHub, Let's Encrypt,
   and Telegram if you enable alerts.
+- The AI assistant is off until you add a key. Once connected, your questions and the output of executed
+  commands go to the provider you chose; passwords, tokens and keys are stripped from the output. Server
+  access for the assistant is enabled separately with the administrator password. With your own model on
+  the local network nothing leaves it.
 - A bug report or an idea goes to the developer only when you press "Send". The panel shows the
   whole package first. Passwords, tokens, keys and e-mail addresses are stripped, site names can be
   hidden. Site files, databases and mail are never sent.
