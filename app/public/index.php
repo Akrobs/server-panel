@@ -1578,13 +1578,13 @@ function page_alerts(): void
         . '<li>Вставьте токен в поле ниже и нажмите «Сохранить».' . ($c['has_token'] ? ' <span class="badge ok">Сделано</span>' : '') . '</li>'
         . '<li>Откройте своего бота в Telegram и нажмите «Запустить».</li>'
         . '<li>Нажмите здесь «Найти мой чат».' . ($c['chat_id'] !== '' ? ' <span class="badge ok">Сделано</span>' : '') . '</li>'
-        . '<li>Нажмите «Проверочное сообщение» и включите оповещения.' . ($c['enabled'] ? ' <span class="badge ok">Включены</span>' : '') . '</li></ol><p>'
+        . '<li>Готово: оповещения включатся сами, в Telegram придёт проверочное сообщение.' . ($c['enabled'] ? ' <span class="badge ok">Включены</span>' : '') . '</li></ol><p>'
         . action_btn($c['has_token'] && $c['chat_id'] === '' ? 'primary' : '', 'alerts_find_chat', '', 'Найти мой чат', 'Найти чат', 'Панель спросит у Telegram, кто последним писал вашему боту, и запомнит этот чат.') . ' '
         . action_btn($ready && !$c['enabled'] ? 'primary' : '', 'alerts_test', '', 'Проверочное сообщение', 'Отправить проверочное сообщение', 'В ваш Telegram придёт короткое сообщение от панели.') . ' '
         . action_btn('', 'alerts_run', '', 'Проверить сервер сейчас', 'Проверить сейчас', 'Панель выполнит все включённые проверки и отправит оповещения о новых проблемах.') . '</p></section>';
 
     echo '<form class="panel form wide" method="post" action="?p=alerts" autocomplete="off">' . csrf_field() . '<input type="hidden" name="op" value="save"><h2>Настройки</h2>';
-    echo '<div class="inline"><label>Токен бота<input name="token" type="password" autocomplete="new-password" placeholder="' . ($c['has_token'] ? 'сохранён, оставьте пустым' : '123456789:AAH…') . '"></label>'
+    echo '<div class="inline"><label>Токен бота<input name="token" type="text" class="masked" autocomplete="off" spellcheck="false" data-lpignore="true" placeholder="' . ($c['has_token'] ? 'сохранён, оставьте пустым' : '123456789:AAH…') . '"></label>'
         . '<label>Номер чата<input name="chat_id" value="' . e($c['chat_id']) . '" placeholder="заполнится кнопкой «Найти мой чат»" inputmode="numeric"></label></div>';
     echo '<label class="check"><input type="checkbox" name="enabled" value="1"' . ($c['enabled'] ? ' checked' : '') . '> <b>Оповещения включены</b></label>';
     echo '<table class="rules"><thead><tr><th>Событие</th><th>Порог</th></tr></thead><tbody>';

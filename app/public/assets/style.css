@@ -261,6 +261,8 @@ kbd { font: inherit; font-size: .72rem; padding: 2px 6px; border-radius: 6px; bo
 .plan dt { color: var(--muted); } .plan dd { margin: 0; }
 @media (max-width: 860px) { .checks li { grid-template-columns: 1fr; gap: 6px; } .score { flex-direction: column; align-items: flex-start; } .plan { grid-template-columns: 1fr; } }
 
+input.masked:not(:placeholder-shown) { -webkit-text-security: disc; font-family: ui-monospace, Menlo, Consolas, monospace; }
+
 /* Диалог */
 dialog { border: 0; border-radius: var(--radius); padding: 26px 28px; width: min(660px, 92vw); color: var(--text); background: var(--bg); box-shadow: 0 24px 60px rgba(31, 42, 58, .35); }
 dialog::backdrop { background: rgba(31, 42, 58, .4); }

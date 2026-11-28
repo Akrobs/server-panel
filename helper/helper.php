@@ -2047,12 +2047,38 @@ function alerts_save(): void
             $c['rules'][$k]['value'] = max($def['min'], min($def['max'], (int) ($in['rules'][$k]['value'] ?? $def['value'])));
         }
     }
-    if ($c['enabled'] && ($c['token'] === '' || $c['chat_id'] === '')) {
-        fail('Чтобы включить оповещения, укажите токен бота и номер чата.');
+    // Настройки сохраняются всегда. Если для включения чего-то не хватает, запоминаем желание
+    // и включаем оповещения сами, как только найдётся чат.
+    $c['want'] = $c['enabled'];
+    $missing = $c['token'] === '' ? 'token' : ($c['chat_id'] === '' ? 'chat' : '');
+    if ($missing !== '') {
+        $c['enabled'] = false;
+    }
+    $botName = '';
+    $tokenWarn = '';
+    if ($token !== '') { // новый токен сразу проверяем у Telegram
+        [$ok, $me] = tg_call($token, 'getMe', []);
+        if ($ok && is_array($me)) {
+            $botName = (string) ($me['username'] ?? '');
+        } elseif (is_string($me) && stripos($me, 'unauthorized') !== false) {
+            fail("Telegram не принял этот токен. Скопируйте его заново из сообщения @BotFather целиком, без пробелов.");
+        } else {
+            $tokenWarn = "Проверить токен не удалось: " . (is_string($me) ? $me : 'нет ответа от Telegram') . "\n";
+        }
     }
     file_put_contents(ALERT_CFG, json_encode($c));
     chmod(ALERT_CFG, 0600);
-    echo $c['enabled'] ? "Настройки сохранены. Проверки выполняются каждые 5 минут.\n" : "Настройки сохранены. Оповещения выключены.\n";
+    if ($botName !== '') {
+        echo "Бот @$botName подключён.\n";
+    }
+    echo $tokenWarn;
+    if ($missing === 'token') {
+        echo "Настройки сохранены. Чтобы оповещения заработали, вставьте токен бота и нажмите «Сохранить».\n";
+    } elseif ($missing === 'chat') {
+        echo "Токен сохранён. Остался один шаг:\n1. Откройте своего бота в Telegram и нажмите «Запустить» (или напишите ему любое слово).\n2. Нажмите здесь кнопку «Найти мой чат».\nОповещения включатся сами.\n";
+    } else {
+        echo $c['enabled'] ? "Настройки сохранены. Проверки выполняются каждые 5 минут.\n" : "Настройки сохранены. Оповещения выключены.\n";
+    }
     exit(0);
 }
 
@@ -2063,7 +2089,14 @@ function alerts_find_chat(): void
         fail('Сначала сохраните токен бота.');
     }
     [$ok, $res] = tg_call($c['token'], 'getUpdates', ['limit' => 20]);
+    if (!$ok && is_string($res) && stripos($res, 'webhook') !== false) { // бот раньше использовался другой программой
+        tg_call($c['token'], 'deleteWebhook', []);
+        [$ok, $res] = tg_call($c['token'], 'getUpdates', ['limit' => 20]);
+    }
     if (!$ok) {
+        if (is_string($res) && stripos($res, 'unauthorized') !== false) {
+            fail('Telegram не принял токен. Вставьте его заново и нажмите «Сохранить».');
+        }
         fail('Telegram ответил: ' . (is_string($res) ? $res : 'ошибка'));
     }
     $chat = null;
@@ -2077,9 +2110,14 @@ function alerts_find_chat(): void
         fail("Бот пока не получил ни одного сообщения.\nОткройте вашего бота в Telegram, нажмите «Запустить» (или напишите ему любое слово) и повторите.");
     }
     $c['chat_id'] = (string) $chat['id'];
+    $c['enabled'] = true; // чат искали, чтобы получать оповещения: включаем сразу
+    $c['want'] = true;
     file_put_contents(ALERT_CFG, json_encode($c));
     chmod(ALERT_CFG, 0600);
-    echo 'Чат найден: ', (string) ($chat['title'] ?? trim(($chat['first_name'] ?? '') . ' ' . ($chat['last_name'] ?? ''))), ' (', $chat['id'], ").\nНомер чата сохранён. Нажмите «Отправить проверочное сообщение».\n";
+    echo 'Чат найден: ', (string) ($chat['title'] ?? trim(($chat['first_name'] ?? '') . ' ' . ($chat['last_name'] ?? ''))), ' (', $chat['id'], ").\n";
+    [$ok, $res] = alerts_send('🖥 ' . gethostname() . "\n✅ Dewiar Server Panel подключена. Сюда будут приходить оповещения о сервере.");
+    echo $ok ? "Оповещения включены. В Telegram отправлено проверочное сообщение.\n"
+        : "Оповещения включены, но проверочное сообщение не дошло: " . (is_string($res) ? $res : 'ошибка') . "\n";
     exit(0);
 }
 
