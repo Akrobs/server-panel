@@ -61,11 +61,14 @@ function license_auto(int $timeout = 8): array
     }
     @touch($stamp);
     $hub = hub_url();
-    $r = $hub !== '' ? http_json($hub . 'api.php?a=license_request', ['install' => install_id(), 'info' => license_info()], $timeout) : null;
+    $r = $hub !== '' ? hub_call('a=license_request', ['install' => install_id(), 'info' => license_info()], $timeout) : null;
     if (is_array($r) && !empty($r['ok']) && !empty($r['key'])) {
-        $l = ['key' => (string) $r['key'], 'status' => (string) $r['status'], 'owner' => (string) ($r['owner'] ?? ''), 'expires' => (string) ($r['expires'] ?? ''), 'checked' => time(), 'error' => ''];
+        $l = ['key' => (string) $r['key'], 'status' => (string) $r['status'], 'owner' => (string) ($r['owner'] ?? ''), 'expires' => (string) ($r['expires'] ?? ''), 'checked' => time(), 'error' => '',
+            'via' => (string) ($GLOBALS['hub_via'] ?? '')];
         license_save($l);
         @unlink($stamp);
+    } else {
+        @file_put_contents($stamp, (string) ($GLOBALS['http_json_error'] ?? ''));
     }
     return $l;
 }
@@ -78,13 +81,14 @@ function license_check(bool $force = false): array
         return $l;
     }
     $hub = hub_url();
-    $r = $hub !== '' ? http_json($hub . 'api.php?a=license', ['key' => $l['key'], 'install' => install_id(), 'info' => license_info()], 8) : null;
+    $r = $hub !== '' ? hub_call('a=license', ['key' => $l['key'], 'install' => install_id(), 'info' => license_info()], 8) : null;
     $l['checked'] = time();
     if (is_array($r) && !empty($r['ok']) && isset($r['status'])) {
         $l['status'] = (string) $r['status'];
         $l['owner'] = (string) ($r['owner'] ?? '');
         $l['expires'] = (string) ($r['expires'] ?? '');
         $l['error'] = '';
+        $l['via'] = (string) ($GLOBALS['hub_via'] ?? '');
     } else {
         $l['error'] = 'Нет связи с центром лицензий: ' . (string) ($GLOBALS['http_json_error'] ?? 'нет ответа') . '. Действует прежний ответ.';
     }
@@ -142,19 +146,22 @@ function license_block(string $back): string
 {
     $l = license_state();
     $names = ['active' => ['ok', 'Действует'], 'revoked' => ['bad', 'Заблокирована'], 'paused' => ['warn', 'Приостановлена'], 'pending' => ['warn', 'Ждёт одобрения'], 'expired' => ['warn', 'Срок истёк'], 'unknown' => ['bad', 'Ключ не найден']];
-    $form = function (string $op, string $inner) use ($back): string {
-        return '<form class="form" method="post" action="' . $back . '" autocomplete="off">' . csrf_field() . '<input type="hidden" name="op" value="' . $op . '">' . $inner . '</form>';
+    $form = function (string $op, string $inner, string $confirm = '') use ($back): string {
+        return '<form class="form" method="post" action="' . $back . '" autocomplete="off"' . ($confirm !== '' ? ' data-confirm="' . e($confirm) . '"' : '') . '>' . csrf_field() . '<input type="hidden" name="op" value="' . $op . '">' . $inner . '</form>';
     };
     $keyForm = $form('license_key', '<div class="inline-form"><label>Ключ лицензии <input name="license_key" class="mono" placeholder="DWR-XXXXX-XXXXX-XXXXX-XXXXX" style="width:310px" required></label>'
         . '<button class="btn" type="submit">Проверить ключ</button></div>');
     $tells = 'Панель раз в сутки сообщает автору на dewiar.pro: версию панели, систему и версию PHP, часовой пояс, число сайтов, включены ли ИИ-помощник и оповещения, случайный номер установки. '
         . 'Имена сайтов, адреса и содержимое сервера не передаются.';
     $h = '<section class="panel" id="license"><h2>Лицензия</h2>';
-    $closed = '<details><summary class="muted" style="cursor:pointer">Сервер не видит dewiar.pro?</summary><div class="muted" style="margin-top:10px"><p>Так бывает в закрытой сети или когда сайт недоступен с адреса сервера. '
-        . 'Пока связи нет, ИИ-помощник и оповещения работают, а панель повторяет попытку сама.</p><p>Проверить связь из терминала сервера: <span class="mono">curl -sS -m 8 https://dewiar.pro/panel-hub/api.php?a=ping</span></p>'
-        . '<p>Если dewiar.pro стоит в той же локальной сети, что и этот сервер, добавьте его внутренний адрес в файл <span class="mono">/etc/hosts</span>, например: <span class="mono">192.168.1.50 dewiar.pro</span></p></div></details>';
+    $hasProxy = !empty(helper_json_cached(['ai-get'], 60)['data']['has_proxy']);
+    $closed = $hasProxy ? '<p class="muted">Панель пробовала связаться и напрямую, и через прокси из раздела «ИИ-помощник» → «Подключение». Проверьте, что прокси работает.</p>'
+        : '<div class="proxy-box"><p><b>Сервер не видит dewiar.pro?</b> Так бывает в закрытой сети или там, где сайт заблокирован. Укажите прокси: панель будет ходить через него, когда напрямую не получается. '
+            . 'Этот же прокси будет использовать ИИ-помощник.</p>' . $form('license_proxy', '<div class="inline-form"><label>Прокси <input name="proxy" class="mono" required autocomplete="off" placeholder="http://логин:пароль@адрес:порт или socks5://…" style="width:min(430px, 100%)"></label>'
+            . '<button class="btn primary" type="submit">Сохранить и повторить</button></div>') . '</div>';
     if ($l['key'] === '' && license_unverified() && is_file(cfg()['data_dir'] . '/license-try')) {
-        $h .= '<p><span class="badge warn">Нет связи с dewiar.pro</span> Лицензию получить пока не удалось: ' . e((string) ($GLOBALS['http_json_error'] ?? 'центр не ответил')) . '. ИИ-помощник и оповещения работают, панель повторит попытку сама.</p>'
+        $why = trim((string) ($GLOBALS['http_json_error'] ?? @file_get_contents(cfg()['data_dir'] . '/license-try'))) ?: 'центр не ответил';
+        $h .= '<p><span class="badge warn">Нет связи с dewiar.pro</span> ИИ-помощник и оповещения работают, панель повторит попытку сама.</p><p class="muted">Причина: ' . e($why) . '</p>'
             . $form('license_request', '<div><button class="btn" type="submit">Повторить сейчас</button></div>') . $closed
             . '<p class="muted">' . $tells . '</p><details><summary class="muted" style="cursor:pointer">У меня уже есть ключ</summary>' . $keyForm . '</details>';
     } elseif ($l['key'] === '') {
@@ -165,7 +172,7 @@ function license_block(string $back): string
         $st = $names[$l['status']] ?? ['warn', 'Не проверена: нет связи с dewiar.pro'];
         $h .= '<p><span class="badge ' . $st[0] . '">' . $st[1] . '</span> ' . ($l['owner'] !== '' ? 'Владелец: <b>' . e($l['owner']) . '</b> · ' : '')
             . ($l['status'] === 'active' ? ($l['expires'] !== '' ? 'до ' . e(date('d.m.Y', (int) strtotime($l['expires']))) : 'бессрочно') . ' · ' : '')
-            . 'ключ <span class="mono">' . e($l['key']) . '</span></p>'
+            . 'ключ <span class="mono">' . e($l['key']) . '</span>' . (($l['via'] ?? '') === 'proxy' ? ' · связь через прокси' : '') . '</p>'
             . ($l['status'] === 'pending' ? '<p>Лицензия ждёт одобрения автора. Панель проверит ответ сама; можно проверить и сейчас.</p>' : '')
             . (in_array($l['status'], ['revoked', 'paused'], true) ? '<p>Сайты и управление ими продолжают работать. По вопросам лицензии напишите автору: <a href="https://dewiar.pro" target="_blank" rel="noopener">dewiar.pro</a>.</p>' : '')
             . ($l['status'] === '' ? '<p>ИИ-помощник и оповещения работают. Панель проверит ключ сама, как только появится связь.</p>' : '')
@@ -179,7 +186,7 @@ function license_block(string $back): string
                     . '<div><button class="btn primary" type="submit">Отправить</button></div>') . '</details>';
         }
         $h .= '<div class="inline-form">' . $form('license_recheck', '<button class="btn" type="submit">Проверить сейчас</button>')
-            . $form('license_off', '<button class="btn" type="submit">Отказаться от лицензии</button>') . '</div>'
+            . $form('license_off', '<button class="btn" type="submit">Отказаться от лицензии</button>', 'Отказаться от лицензии? ИИ-помощник и оповещения в Telegram выключатся. Сайты и управление ими продолжат работать. Вернуть лицензию можно будет одной кнопкой.') . '</div>'
             . '<p class="muted">' . $tells . ' После отказа от лицензии панель к dewiar.pro не обращается.</p>'
             . '<details><summary class="muted" style="cursor:pointer">Ввести другой ключ</summary>' . $keyForm . '</details>';
     }
@@ -189,7 +196,7 @@ function license_block(string $back): string
 /** Обработка форм блока «Лицензия». Возвращает [код, текст] или null. */
 function license_post(?string $op): ?array
 {
-    if (!in_array($op, ['license_key', 'license_off', 'license_request', 'license_recheck', 'license_profile'], true)) {
+    if (!in_array($op, ['license_key', 'license_off', 'license_request', 'license_recheck', 'license_profile', 'license_proxy'], true)) {
         return null;
     }
     $say = function (array $l): array {
@@ -198,6 +205,16 @@ function license_post(?string $op): ?array
             'expired' => 'Срок действия этой лицензии истёк.', 'unknown' => 'Такого ключа нет. Проверьте, что он скопирован целиком.'][$l['status']] ?? 'Ответ центра не распознан.';
         return [in_array($l['status'], ['active', 'pending'], true) ? 0 : 1, $text];
     };
+    if ($op === 'license_proxy') { // прокси для связи с центром; заодно его получает ИИ-помощник
+        [$rc, $out] = helper(['proxy-save'], (string) json_encode(['proxy' => trim((string) ($_POST['proxy'] ?? '')), 'hub' => hub_url()]));
+        cache_clear();
+        if ($rc !== 0) {
+            return [1, $out];
+        }
+        @unlink(cfg()['data_dir'] . '/license-try');
+        $l = license_state()['key'] === '' ? license_auto(15) : license_check(true);
+        return $l['key'] === '' || !empty($l['error']) ? [1, "Прокси сохранён, но связаться с dewiar.pro не удалось.\n" . (string) ($GLOBALS['http_json_error'] ?? '')] : $say($l);
+    }
     if ($op === 'license_off') {
         @unlink(license_file());
         @touch(license_off_flag());
@@ -206,7 +223,7 @@ function license_post(?string $op): ?array
     if ($op === 'license_profile') {
         $l = license_state();
         $hub = hub_url();
-        $r = $hub !== '' && $l['key'] !== '' ? http_json($hub . 'api.php?a=license_profile', ['key' => $l['key'], 'install' => install_id(), 'name' => trim((string) ($_POST['name'] ?? '')),
+        $r = $hub !== '' && $l['key'] !== '' ? hub_call('a=license_profile', ['key' => $l['key'], 'install' => install_id(), 'name' => trim((string) ($_POST['name'] ?? '')),
             'contact' => trim((string) ($_POST['contact'] ?? '')), 'purpose' => (string) ($_POST['purpose'] ?? 'own'), 'comment' => trim((string) ($_POST['comment'] ?? ''))], 12) : null;
         if (!is_array($r) || empty($r['ok'])) {
             return [1, is_array($r) ? (string) ($r['error'] ?? 'Не удалось сохранить.') : 'Центр лицензий не ответил. Повторите позже.'];

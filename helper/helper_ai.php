@@ -518,6 +518,80 @@ function ai_exec(): void
     echo json_encode(['state' => 'ran', 'rc' => $rc, 'output' => $out === '' ? '(пустой вывод)' : $out, 'level' => $level, 'sec' => round(microtime(true) - $start, 1)], $json);
 }
 
+/* ---------- Связь с центром (лицензия, обращения): напрямую, а при неудаче через прокси ---------- */
+
+const HUB_URL_RE = '~^https://[A-Za-z0-9.\-]+(:\d{2,5})?(/[A-Za-z0-9._\-/]*)?/$~';
+const HUB_ROUTE = '/etc/dewiar-panel/hub-route';
+
+/**
+ * Запрос панели к центру. Адрес центра и вид запроса проверяются: помощник не должен становиться
+ * способом обратиться от имени root куда угодно.
+ */
+function hub_request(): void
+{
+    $in = stdin_json();
+    $json = JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE;
+    $base = (string) ($in['hub'] ?? '');
+    $query = (string) ($in['query'] ?? '');
+    $proxy = (string) ai_cfg()['proxy'];
+    if (!preg_match(HUB_URL_RE, $base) || !preg_match('~^a=(ping|submit|thread|reply|license|license_request|license_profile)(&[a-z]+=[A-Za-z0-9]{1,64})*$~', $query)) {
+        echo json_encode(['code' => 0, 'body' => '', 'error' => 'недопустимый адрес центра', 'via' => '', 'has_proxy' => $proxy !== ''], $json);
+        return;
+    }
+    $body = array_key_exists('body', $in) && $in['body'] !== null ? (string) json_encode($in['body'], $json) : null;
+    $timeout = max(4, min(40, (int) ($in['timeout'] ?? 10)));
+    $clean = function (string $e): string { // подсказки про поставщика ИИ здесь лишние
+        return trim(str_replace([' Проверьте адрес прокси.', ' Если поставщик недоступен из вашей страны, укажите прокси.'], '', $e));
+    };
+    // Если недавно напрямую не получилось, а через прокси получилось, начинаем с прокси: не тратим время на заведомо неудачную попытку.
+    $proxyFirst = $proxy !== '' && is_file(HUB_ROUTE) && time() - filemtime(HUB_ROUTE) < 86400;
+    $routes = $proxy === '' ? [''] : ($proxyFirst ? [$proxy, ''] : ['', $proxy]);
+    $errors = [];
+    foreach ($routes as $route) {
+        [$code, $resp, $err] = ai_http($body === null ? 'GET' : 'POST', $base . 'api.php?' . $query, [], $body, $route, $timeout);
+        if ($route !== '' && $code === 407) { // прокси ответил сам: не принял логин и пароль
+            [$code, $err] = [0, 'прокси не принял логин и пароль'];
+        }
+        if ($code !== 0) {
+            if ($route !== '' && !$proxyFirst) {
+                @touch(HUB_ROUTE);
+            } elseif ($route === '' && $proxyFirst) {
+                @unlink(HUB_ROUTE);
+            }
+            echo json_encode(['code' => $code, 'body' => $resp, 'error' => '', 'via' => $route === '' ? 'direct' : 'proxy', 'has_proxy' => $proxy !== ''], $json);
+            return;
+        }
+        $errors[] = ($route === '' ? 'напрямую: ' : 'через прокси: ') . $clean($err);
+    }
+    echo json_encode(['code' => 0, 'body' => '', 'error' => implode(' ', $errors), 'via' => '', 'has_proxy' => $proxy !== ''], $json);
+}
+
+/** Прокси для связи с внешними сервисами, если он ещё не задан. Тот же прокси использует ИИ-помощник. */
+function proxy_save(): void
+{
+    $in = stdin_json();
+    $proxy = trim((string) ($in['proxy'] ?? ''));
+    $c = ai_cfg();
+    if ($c['proxy'] !== '') {
+        fail('Прокси уже задан. Изменить его можно в разделе «ИИ-помощник» → «Подключение».');
+    }
+    if (!preg_match('~^(https?|socks5h?)://([^@\s/]+@)?[A-Za-z0-9.\-]+:\d{2,5}$~', $proxy)) {
+        fail("Адрес прокси выглядит неверно. Примеры:\nhttp://203.0.113.5:3128\nsocks5://user:password@proxy.example.com:1080");
+    }
+    $hub = (string) ($in['hub'] ?? '');
+    if (preg_match(HUB_URL_RE, $hub)) { // сохраняем только рабочий прокси: проверяем, что через него виден центр
+        [$code, $resp, $err] = ai_http('GET', $hub . 'api.php?a=ping', [], null, $proxy, 12);
+        if ($code !== 200) {
+            fail('Через этот прокси связаться с dewiar.pro не удалось: ' . ($code === 407 ? 'прокси не принял логин и пароль' : ($code === 0 ? trim(str_replace(' Проверьте адрес прокси.', '', $err)) : "ответ $code"))
+                . ".\nПрокси не сохранён. Проверьте адрес, порт, логин и пароль.");
+        }
+    }
+    $c['proxy'] = $proxy;
+    ai_cfg_write($c);
+    echo "Прокси сохранён. Через него панель связывается с dewiar.pro, когда напрямую не получается, и с поставщиком ИИ.\n";
+    exit(0);
+}
+
 function ai_dispatch(string $cmd): bool
 {
     switch ($cmd) {
@@ -525,6 +599,12 @@ function ai_dispatch(string $cmd): bool
             $al = alerts_cfg();
             $ai = ai_cfg();
             echo json_encode(['sites' => count(load_sites(false)), 'ai' => $ai['provider'] !== '' && $ai['model'] !== '', 'tg' => !empty($al['enabled'])]);
+            return true;
+        case 'hub-request':
+            hub_request();
+            return true;
+        case 'proxy-save':
+            proxy_save();
             return true;
         case 'ai-get':
             ai_get();

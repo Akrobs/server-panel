@@ -98,6 +98,33 @@ function http_json(string $url, ?array $body = null, int $timeout = 12): ?array
     return is_array($d) ? $d : null;
 }
 
+/**
+ * Запрос к центру на dewiar.pro через помощника: сначала напрямую, при неудаче через прокси, если он задан.
+ * Причина неудачи остаётся в $GLOBALS['http_json_error'].
+ */
+function hub_call(string $query, ?array $body = null, int $timeout = 12): ?array
+{
+    $hub = hub_url();
+    if ($hub === '') {
+        $GLOBALS['http_json_error'] = 'адрес центра неизвестен';
+        return null;
+    }
+    @set_time_limit($timeout * 2 + 30);
+    [$rc, $out] = helper(['hub-request'], (string) json_encode(['hub' => $hub, 'query' => $query, 'body' => $body, 'timeout' => $timeout], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE));
+    $r = json_decode($out, true);
+    if (!is_array($r)) {
+        $GLOBALS['http_json_error'] = 'помощник панели не ответил';
+        return null;
+    }
+    $GLOBALS['hub_via'] = (string) ($r['via'] ?? '');
+    $d = json_decode((string) ($r['body'] ?? ''), true);
+    if (!is_array($d)) {
+        $GLOBALS['http_json_error'] = ($r['error'] ?? '') !== '' ? (string) $r['error'] : 'центр ответил не так, как ожидалось (код ' . (int) ($r['code'] ?? 0) . ')';
+        return null;
+    }
+    return $d;
+}
+
 /** Отправка обращения в центр. Возвращает [успех, сообщение]. */
 function fb_send(array &$t): array
 {
@@ -105,7 +132,7 @@ function fb_send(array &$t): array
     if ($hub === '') {
         return [false, 'Центр обращений ещё не подключён. Скачайте пакет и передайте его разработчику любым удобным способом.'];
     }
-    $r = http_json($hub . 'api.php?a=submit', ['type' => $t['type'], 'text' => $t['text'], 'contact' => $t['contact'], 'page' => $t['page'],
+    $r = hub_call('a=submit', ['type' => $t['type'], 'text' => $t['text'], 'contact' => $t['contact'], 'page' => $t['page'],
         'version' => DSP_VERSION, 'install' => install_id(), 'diag' => $t['diag']], 25);
     if (!$r) {
         return [false, 'Центр обращений не ответил. Обращение сохранено в панели, отправку можно повторить позже.'];
@@ -127,7 +154,7 @@ function fb_poll(array &$t): bool
     if (empty($t['hub_id']) || ($hub = hub_url()) === '') {
         return false;
     }
-    $r = http_json($hub . 'api.php?a=thread&id=' . $t['hub_id'] . '&key=' . $t['hub_key'], null, 6);
+    $r = hub_call('a=thread&id=' . $t['hub_id'] . '&key=' . $t['hub_key'], null, 6);
     if (!$r || empty($r['ok'])) {
         return false;
     }
@@ -226,7 +253,7 @@ function page_feedback(): void
             $result = [$ok ? 0 : 1, $msg];
         } elseif ($op === 'reply') {
             $text = trim((string) ($_POST['text'] ?? ''));
-            $r = ($text !== '' && !empty($t['hub_id'])) ? http_json(hub_url() . 'api.php?a=reply&id=' . $t['hub_id'] . '&key=' . $t['hub_key'], ['text' => mb_substr($text, 0, 6000)]) : null;
+            $r = ($text !== '' && !empty($t['hub_id'])) ? hub_call('a=reply&id=' . $t['hub_id'] . '&key=' . $t['hub_key'], ['text' => mb_substr($text, 0, 6000)]) : null;
             $result = !empty($r['ok']) ? [0, 'Сообщение отправлено.'] : [1, 'Не удалось отправить: ' . (string) ($r['error'] ?? 'центр обращений не ответил')];
             fb_poll($t);
         } elseif ($op === 'delete') {

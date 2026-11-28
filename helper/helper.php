@@ -2032,8 +2032,12 @@ function tg_call(string $token, string $method, array $params): array
             break;
         }
     }
+    if (!is_array($d) && function_exists('ai_cfg') && ($proxy = (string) ai_cfg()['proxy']) !== '') { // Telegram недоступен напрямую: пробуем через прокси
+        [$code, $resp] = ai_http('POST', "https://api.telegram.org/bot$token/$method", [], (string) json_encode($params, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE), $proxy, 15);
+        $d = $code !== 0 ? json_decode($resp, true) : null;
+    }
     if (!is_array($d)) {
-        return [false, 'Нет связи с api.telegram.org. Проверьте, что сервер может выходить в интернет и Telegram не заблокирован.'];
+        return [false, 'Нет связи с api.telegram.org. Проверьте, что сервер может выходить в интернет и Telegram не заблокирован. Если он заблокирован, укажите прокси в разделе «ИИ-помощник» → «Подключение».'];
     }
     return [!empty($d['ok']), !empty($d['ok']) ? ($d['result'] ?? []) : (string) ($d['description'] ?? 'ошибка Telegram')];
 }

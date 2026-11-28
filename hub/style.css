@@ -84,3 +84,5 @@ main { max-width: 1180px; }
 table.dev th, table.dev td { text-align: left; vertical-align: top; padding: 9px 10px; border-top: 1px solid #d8dee7; white-space: nowrap; }
 table.dev thead th { border-top: 0; color: var(--muted); font-size: .8rem; font-weight: 600; } table.dev small { display: block; color: var(--muted); font-size: .78rem; }
 table.dev tr.off td { opacity: .6; }
+.confirm { padding: 18px 20px; border-radius: 18px; background: #f8d6d2; margin-bottom: 24px; }
+.confirm p { margin: 0 0 10px; } .confirm .muted { color: #6b2a23; }

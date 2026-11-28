@@ -421,3 +421,5 @@ table.ref thead th { border-top: 0; color: var(--muted); font-size: .84rem; font
 table.ref td:first-child { white-space: nowrap; width: 190px; }
 table.ref tr.ref-group th { padding-top: 20px; border-top: 0; color: var(--accent-dark); font-size: .8rem; letter-spacing: .06em; text-transform: uppercase; }
 @media (max-width: 700px) { table.ref td:first-child { white-space: normal; width: auto; } }
+.proxy-box { margin: 14px 0; padding: 14px 16px; border-radius: 16px; box-shadow: var(--down); }
+.proxy-box p { margin: 0 0 6px; }

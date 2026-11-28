@@ -14,7 +14,7 @@ curl -fsSL https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/ge
 
 ![Главная страница](docs/home.png)
 
-> **Версия 0.17.1, ранняя.** Панель работает на реальном сервере автора, но ещё не прошла широкую
+> **Версия 0.18.0, ранняя.** Панель работает на реальном сервере автора, но ещё не прошла широкую
 > проверку и независимый аудит безопасности. Она управляет сервером с правами администратора,
 > учитывайте это. Для своих сайтов панель бесплатна, условия в разделе [«Лицензия»](#лицензия).
 
@@ -60,7 +60,8 @@ curl -fsSL https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/ge
   определяются по виду ключа, список моделей загружается сам. Mistral выбирается в списке.
 - **Своя модель в локальной сети.** Любой сервер с интерфейсом OpenAI: vLLM, Ollama, LM Studio.
   Данные при этом не покидают вашу сеть.
-- **Прокси** HTTP или SOCKS5, если поставщик недоступен с адреса сервера.
+- **Прокси** HTTP или SOCKS5, если поставщик недоступен с адреса сервера. Через него же панель при
+  необходимости связывается с dewiar.pro и отправляет оповещения в Telegram.
 - **Файлы и снимки экрана.** К сообщению прикрепляются изображения, PDF, Word и текстовые файлы;
   снимок экрана вставляется из буфера обмена.
 - **Секреты остаются на сервере.** Ключ API хранится в файле, доступном только root. Пароли, токены
@@ -111,8 +112,8 @@ curl -fsSL https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/ge
 
 - Лицензию панель получает сама при первом запуске, поэтому ИИ-помощник и оповещения работают сразу.
   Автор может приостановить или заблокировать лицензию.
-- Если сервер не может связаться с dewiar.pro (закрытая сеть), ИИ-помощник и оповещения всё равно работают:
-  панель получит лицензию, когда связь появится.
+- Если сервер не видит dewiar.pro (закрытая сеть, блокировка), панель повторяет запрос через прокси,
+  заданный в панели. Пока связи нет, ИИ-помощник и оповещения всё равно работают.
 - **Ключ ничего не блокирует.** Без ключа, после приостановки или блокировки, или если dewiar.pro недоступен,
   сайты и управление ими работают как обычно.
 - Лицензия открывает функции, которые автор оставил для её владельцев. Сейчас это ИИ-помощник
@@ -235,7 +236,7 @@ curl -fsSL https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/ge
 
 A minute later the installer prints the address, login and password. Everything else happens in the browser.
 
-> **Version 0.17.1, early.** The panel runs on the author's production server, but it has not yet
+> **Version 0.18.0, early.** The panel runs on the author's production server, but it has not yet
 > been widely tested or independently audited. It manages the server with administrator
 > privileges, so keep that in mind. It is free for your own sites; see [License](#license).
 
@@ -324,8 +325,8 @@ The source is available, but this is **not an open-source license**. Full text: 
 
 - The panel obtains its license by itself on first run, so the AI assistant and alerts work right away.
   The author can pause or block a license.
-- If the server cannot reach dewiar.pro (a closed network), the AI assistant and alerts still work:
-  the panel obtains the license once the connection appears.
+- If the server cannot reach dewiar.pro (a closed network, blocking), the panel retries through the proxy
+  set in the panel. Until the connection appears, the AI assistant and alerts still work.
 - **The key never locks anything.** Without a key, after it is paused or blocked, or if dewiar.pro is down,
   sites and their management keep working.
 - The license unlocks features the author reserves for licensees. Today these are the AI assistant

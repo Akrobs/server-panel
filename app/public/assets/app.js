@@ -76,6 +76,12 @@
     });
   }
 
+  /* Формы, которые переспрашивают перед отправкой */
+  document.addEventListener('submit', function (ev) {
+    var q = ev.target && ev.target.dataset ? ev.target.dataset.confirm : '';
+    if (q && !window.confirm(q)) ev.preventDefault();
+  });
+
   /* Ответы разработчика на обращения: проверяем в фоне, страницу это не задерживает */
   var fbNew = document.getElementById('fb-new');
   if (fbNew) {

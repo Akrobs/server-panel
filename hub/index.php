@@ -246,6 +246,11 @@ if ($view === 'licenses') {
             $c['lic_auto'] = $op === 'auto_on';
             hub_cfg_save($c);
             $msg = '<p class="ok">' . ($op === 'auto_on' ? 'Заявки из панелей одобряются сразу.' : 'Заявки из панелей ждут вашего одобрения.') . '</p>';
+        } elseif (isset($all[$key]) && $op === 'delete' && empty($_POST['sure'])) { // сначала переспрашиваем
+            $msg = '<div class="confirm"><p><b>Удалить лицензию?</b></p><p>' . hub_h($all[$key]['owner'] !== '' ? $all[$key]['owner'] : 'Владелец не представился') . ' · <span class="mono">' . hub_h($key) . '</span></p>'
+                . '<p class="muted">Запись исчезнет из списков и с карты. Панель с этим ключом увидит, что его больше нет, и закроет ИИ-помощника и оповещения. Вернуть удалённую лицензию нельзя; чтобы выключить на время, используйте «Приостановить».</p>'
+                . '<form method="post" action="index.php?v=licenses" class="row">' . $csrf . '<input type="hidden" name="key" value="' . hub_h($key) . '"><input type="hidden" name="sure" value="1">'
+                . '<button class="btn danger" type="submit" name="op" value="delete" style="margin-left:0">Да, удалить</button><a class="btn" href="index.php?v=licenses">Отмена</a></form></div>';
         } elseif (isset($all[$key]) && in_array($op, ['approve', 'pause', 'resume', 'revoke', 'restore', 'delete'], true)) {
             if ($op === 'delete') {
                 unset($all[$key]);
@@ -395,6 +400,12 @@ if (isset($_GET['id'])) {
     }
     if ($csrfOk) {
         $op = (string) ($_POST['op'] ?? '');
+        if ($op === 'delete' && empty($_POST['sure'])) { // сначала переспрашиваем
+            hub_page('Удалить обращение?', '<div class="confirm"><p>' . hub_h(mb_substr((string) preg_replace('/\s+/', ' ', $t['text']), 0, 200)) . '</p>'
+                . '<p class="muted">Обращение, переписка и диагностика будут удалены без возможности вернуть. Пользователь в своей панели увидит, что обращение больше не найдено.</p>'
+                . '<form method="post" action="index.php?id=' . hub_h($t['id']) . '" class="row">' . $csrf . '<input type="hidden" name="sure" value="1">'
+                . '<button class="btn danger" type="submit" name="op" value="delete" style="margin-left:0">Да, удалить</button><a class="btn" href="index.php?id=' . hub_h($t['id']) . '">Отмена</a></form></div>');
+        }
         if ($op === 'delete') {
             unlink((string) hub_ticket_path($t['id']));
             header('Location: index.php');
