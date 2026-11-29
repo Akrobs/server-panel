@@ -2,6 +2,8 @@
 /**
  * Обратная связь: сообщения об ошибках и идеи, отправка в центр обращений разработчика,
  * ответы разработчика прямо в панели. Пользователь видит всё, что уходит с его сервера.
+ * Разработчик может написать и первым: такие сообщения (тип msg) панель забирает из центра сама
+ * и показывает только администратору.
  */
 declare(strict_types=1);
 
@@ -148,13 +150,16 @@ function fb_send(array &$t): array
     return [true, 'Обращение отправлено. Ответ появится здесь же.'];
 }
 
-/** Забирает ответы разработчика. Возвращает true, если появились новые. */
-function fb_poll(array &$t): bool
+/**
+ * Забирает ответы разработчика. Возвращает true, если появились новые.
+ * $seen = true означает, что переписку открыл человек: разработчик увидит отметку «прочитано».
+ */
+function fb_poll(array &$t, bool $seen = false): bool
 {
     if (empty($t['hub_id']) || ($hub = hub_url()) === '') {
         return false;
     }
-    $r = hub_call('a=thread&id=' . $t['hub_id'] . '&key=' . $t['hub_key'], null, 6);
+    $r = hub_call('a=thread&id=' . $t['hub_id'] . '&key=' . $t['hub_key'] . ($seen ? '&seen=1' : ''), null, 6);
     if (!$r || empty($r['ok'])) {
         return false;
     }
@@ -171,11 +176,70 @@ function fb_poll(array &$t): bool
 }
 
 /**
+ * Забирает из центра сообщения, которые разработчик написал владельцу этого сервера первым.
+ * Центр отдаёт их только панели, знающей и номер установки, и ключ лицензии. Возвращает число новых.
+ */
+function fb_inbox(): int
+{
+    $key = (string) license_state()['key'];
+    if ($key === '' || hub_url() === '') {
+        return 0;
+    }
+    $f = cfg()['data_dir'] . '/feedback-inbox.json';
+    @touch(cfg()['data_dir'] . '/feedback-inbox-poll');
+    $have = json_decode((string) @file_get_contents($f), true);
+    $have = is_array($have) ? array_values(array_filter($have, 'is_string')) : [];
+    $r = hub_call('a=inbox', ['install' => install_id(), 'key' => $key, 'have' => $have], 6);
+    if (!$r || empty($r['ok']) || !is_array($r['items'] ?? null)) {
+        return 0;
+    }
+    $n = 0;
+    foreach ($r['items'] as $it) {
+        $id = (string) ($it['id'] ?? '');
+        $k = (string) ($it['key'] ?? '');
+        if (!preg_match('/^[a-f0-9]{12}$/', $id) || !preg_match('/^[a-f0-9]{32}$/', $k) || in_array($id, $have, true) || !is_string($it['text'] ?? null)) {
+            continue;
+        }
+        $msgs = [];
+        foreach ((array) ($it['messages'] ?? []) as $m) {
+            if (is_array($m) && is_string($m['text'] ?? null)) {
+                $msgs[] = ['from' => ($m['from'] ?? '') === 'dev' ? 'dev' : 'user', 'text' => mb_substr($m['text'], 0, 6000), 'time' => (int) ($m['time'] ?? 0)];
+            }
+        }
+        $t = ['lid' => bin2hex(random_bytes(5)), 'type' => 'msg', 'text' => mb_substr($it['text'], 0, 6000), 'contact' => '', 'page' => '', 'time' => (int) ($it['created'] ?? time()),
+            'status' => ($it['status'] ?? '') === 'closed' ? 'closed' : 'answered', 'messages' => $msgs, 'version' => DSP_VERSION, 'diag' => null, 'hub_id' => $id, 'hub_key' => $k, 'unread' => true, 'polled' => time()];
+        fb_save($t);
+        $have[] = $id;
+        $n++;
+    }
+    if ($n) { // запоминаем полученное: убранное из списка сообщение второй раз не придёт
+        @file_put_contents($f, json_encode(array_slice($have, -300)), LOCK_EX);
+    }
+    return $n;
+}
+
+/** Пора ли спросить центр о новых сообщениях разработчика (не чаще раза в $every секунд). */
+function fb_inbox_due(int $every): bool
+{
+    $stamp = cfg()['data_dir'] . '/feedback-inbox-poll';
+    return !is_file($stamp) || time() - filemtime($stamp) > $every;
+}
+
+/** Видит ли текущий пользователь это обращение: сообщения разработчика адресованы владельцу сервера. */
+function fb_visible(array $t): bool
+{
+    return ($t['type'] ?? '') !== 'msg' || can('admin');
+}
+
+/**
  * Сколько обращений с непрочитанным ответом. С $poll = true (фоновый запрос страницы) не чаще раза
  * в 20 минут спрашивает центр обращений о новых ответах; обычный показ страницы сеть не трогает.
  */
 function fb_unread(bool $poll = false): int
 {
+    if ($poll && fb_inbox_due(600)) {
+        fb_inbox();
+    }
     $all = fb_all();
     $stamp = cfg()['data_dir'] . '/feedback-poll';
     if ($poll && $all && (!is_file($stamp) || time() - filemtime($stamp) > 1200)) {
@@ -190,7 +254,7 @@ function fb_unread(bool $poll = false): int
     }
     $n = 0;
     foreach ($all as $t) {
-        $n += !empty($t['unread']) ? 1 : 0;
+        $n += !empty($t['unread']) && fb_visible($t) ? 1 : 0;
     }
     return $n;
 }
@@ -203,14 +267,15 @@ function fb_package(array $t): array
 
 function page_feedback(): void
 {
-    $types = ['bug' => ['Ошибка', 'bug', 'rose'], 'idea' => ['Идея', 'bulb', 'amber']];
+    $types = ['bug' => ['Ошибка', 'bug', 'rose'], 'idea' => ['Идея', 'bulb', 'amber'], 'msg' => ['Сообщение разработчика', 'mail', 'teal']];
+    $msgStates = ['answered' => ['ok', 'От разработчика'], 'sent' => ['none', 'Вы ответили'], 'closed' => ['none', 'Закрыто']];
     $states = ['draft' => ['none', 'Черновик'], 'local' => ['warn', 'Не отправлено'], 'sent' => ['warn', 'Ждёт ответа'], 'answered' => ['ok', 'Есть ответ'], 'closed' => ['none', 'Закрыто']];
     $admin = can('admin');
     $result = null;
     $op = form_post();
     $id = (string) ($_GET['id'] ?? '');
 
-    if (isset($_GET['dl']) && ($t = fb_load((string) $_GET['dl']))) {
+    if (isset($_GET['dl']) && ($t = fb_load((string) $_GET['dl'])) && fb_visible($t)) {
         header('Content-Type: application/json; charset=utf-8');
         header('Content-Disposition: attachment; filename="dewiar-' . $t['type'] . '-' . $t['lid'] . '.json"');
         echo json_encode(fb_package($t), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT | JSON_INVALID_UTF8_SUBSTITUTE);
@@ -242,7 +307,7 @@ function page_feedback(): void
             header('Location: ?p=feedback&id=' . $t['lid']);
             exit;
         }
-    } elseif (in_array($op, ['send', 'reply', 'delete', 'read'], true) && ($t = fb_load((string) ($_POST['id'] ?? '')))) {
+    } elseif (in_array($op, ['send', 'reply', 'delete', 'read'], true) && ($t = fb_load((string) ($_POST['id'] ?? ''))) && fb_visible($t)) {
         $id = $t['lid'];
         if ($op === 'send') {
             [$ok, $msg] = fb_send($t);
@@ -269,22 +334,23 @@ function page_feedback(): void
     }
 
     /* --- одно обращение --- */
-    if ($id !== '' && ($t = fb_load($id))) {
-        if (!empty($t['hub_id']) && time() - (int) ($t['polled'] ?? 0) > 20) {
-            fb_poll($t);
+    if ($id !== '' && ($t = fb_load($id)) && fb_visible($t)) {
+        $mine = $t['type'] !== 'msg'; // переписку начал пользователь панели
+        if (!empty($t['hub_id']) && (!empty($t['unread']) || time() - (int) ($t['polled'] ?? 0) > 20)) {
+            fb_poll($t, true); // заодно разработчик узнаёт, что сообщение открыли
         }
         if (!empty($t['unread'])) {
             $t['unread'] = false;
             fb_save($t);
         }
-        $st = $states[$t['status']] ?? $states['draft'];
+        $st = (!$mine ? ($msgStates[$t['status']] ?? null) : null) ?? ($states[$t['status']] ?? $states['draft']);
         $form = function (string $op, string $label, string $cls = '') use ($t): string {
             return '<form method="post" action="?p=feedback&amp;id=' . e($t['lid']) . '" style="display:inline">' . csrf_field() . '<input type="hidden" name="op" value="' . $op . '"><input type="hidden" name="id" value="' . e($t['lid'])
                 . '"><button class="btn ' . $cls . '" type="submit">' . $label . '</button></form>';
         };
         echo '<p><a class="btn" href="?p=feedback">← Все обращения</a></p>';
         echo '<section class="panel"><div class="fb-meta">' . icon($types[$t['type']][1], $types[$t['type']][2], 26) . '<b>' . $types[$t['type']][0] . '</b><span class="badge ' . $st[0] . '">' . $st[1] . '</span><span class="muted">'
-            . date('d.m.Y H:i', (int) $t['time']) . '</span></div><div class="bubble me">' . nl2br(e($t['text'])) . '</div>';
+            . date('d.m.Y H:i', (int) $t['time']) . '</span></div><div class="bubble ' . ($mine ? 'me' : 'dev') . '">' . ($mine ? '' : '<small>Разработчик панели · ' . date('d.m.Y H:i', (int) $t['time']) . '</small>') . nl2br(e($t['text'])) . '</div>';
         foreach ($t['messages'] as $m) {
             echo '<div class="bubble ' . ($m['from'] === 'dev' ? 'dev' : 'me') . '"><small>' . ($m['from'] === 'dev' ? 'Разработчик' : 'Вы') . ' · ' . date('d.m.Y H:i', (int) $m['time']) . '</small>' . nl2br(e($m['text'])) . '</div>';
         }
@@ -302,9 +368,9 @@ function page_feedback(): void
         } else {
             if ($t['status'] !== 'closed') {
                 echo '<form class="panel form" method="post" action="?p=feedback&amp;id=' . e($t['lid']) . '">' . csrf_field() . '<input type="hidden" name="op" value="reply"><input type="hidden" name="id" value="' . e($t['lid']) . '">'
-                    . '<label>Дополнить или ответить<textarea name="text" rows="3" required></textarea></label><div><button class="btn primary" type="submit">Отправить</button></div></form>';
+                    . '<label>' . ($mine ? 'Дополнить или ответить' : 'Ответить разработчику') . '<textarea name="text" rows="3" required></textarea></label><div><button class="btn primary" type="submit">Отправить</button></div></form>';
             }
-            echo '<div class="fb-actions"><a class="btn" href="?p=feedback&amp;dl=' . e($t['lid']) . '">Скачать пакет</a>' . $form('delete', 'Убрать из списка') . '</div>';
+            echo '<div class="fb-actions">' . ($mine ? '<a class="btn" href="?p=feedback&amp;dl=' . e($t['lid']) . '">Скачать пакет</a>' : '') . $form('delete', 'Убрать из списка') . '</div>';
         }
         layout($types[$t['type']][0], 'feedback', (string) ob_get_clean());
         return;
@@ -333,7 +399,10 @@ function page_feedback(): void
 
     /* --- список --- */
     echo '<div class="toolbar"><span class="grow"></span><a class="btn primary" href="?p=feedback&amp;new=bug">' . icon('bug', 'rose', 20) . ' Сообщить об ошибке</a><a class="btn" href="?p=feedback&amp;new=idea">' . icon('bulb', 'amber', 20) . ' Предложить идею</a></div>';
-    $all = fb_all();
+    if (fb_inbox_due(60)) {
+        fb_inbox();
+    }
+    $all = array_values(array_filter(fb_all(), 'fb_visible'));
     foreach ($all as $k => $t) {
         if (!empty($t['hub_id']) && $t['status'] !== 'closed' && time() - (int) ($t['polled'] ?? 0) > 120) {
             fb_poll($all[$k]);
@@ -344,12 +413,12 @@ function page_feedback(): void
     } else {
         echo '<section class="panel"><ul class="fb-list">';
         foreach ($all as $t) {
-            $st = $states[$t['status']] ?? $states['draft'];
+            $st = ($t['type'] === 'msg' ? ($msgStates[$t['status']] ?? null) : null) ?? ($states[$t['status']] ?? $states['draft']);
             echo '<li><a href="?p=feedback&amp;id=' . e($t['lid']) . '"' . (!empty($t['unread']) ? ' class="unread"' : '') . '>' . icon($types[$t['type']][1], $types[$t['type']][2], 24)
                 . '<span class="t">' . e(mb_substr((string) preg_replace('/\s+/', ' ', $t['text']), 0, 100)) . '</span><span class="muted">' . date('d.m.Y', (int) $t['time']) . '</span><span class="badge ' . $st[0] . '">' . $st[1]
                 . (!empty($t['unread']) ? ' · новое' : '') . '</span></a></li>';
         }
         echo '</ul></section>';
     }
-    layout('Обращения', 'feedback', (string) ob_get_clean(), 'Ваши сообщения разработчику панели и его ответы.');
+    layout('Обращения', 'feedback', (string) ob_get_clean(), 'Ваши сообщения разработчику панели, его ответы и письма от него.');
 }

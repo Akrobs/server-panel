@@ -7,7 +7,7 @@
  */
 declare(strict_types=1);
 
-const HUB_VERSION = '1.0';
+const HUB_VERSION = '1.1';
 const HUB_GUARD = "<?php exit; __halt_compiler();\n"; // всё, что ниже этой строки, сервер не выполняет и не разбирает
 
 if (!function_exists('mb_substr')) { // на хостинге может не быть расширения mbstring
@@ -326,7 +326,71 @@ function hub_country(string $code): string
     return $n[$code] ?? $code;
 }
 
+/* ---------- Сообщения автора устройствам ---------- */
 
+/** Список сообщений, адресованных одной установке панели: по нему панель забирает их, не перебирая все обращения. */
+function hub_inbox_path(string $install): ?string
+{
+    return preg_match('/^[a-f0-9]{16}$/', $install) ? hub_dir() . "/inbox/$install.php" : null;
+}
+
+function hub_inbox_ids(string $install): array
+{
+    $p = hub_inbox_path($install);
+    return $p ? array_values(array_filter(hub_data_read($p) ?? [], 'is_string')) : [];
+}
+
+function hub_inbox_add(string $install, string $id): void
+{
+    $p = hub_inbox_path($install);
+    if ($p) {
+        hub_data_write($p, array_slice(array_merge([$id], hub_inbox_ids($install)), 0, 100));
+    }
+}
+
+/** Устройство по номеру установки или null. */
+function hub_device_find(string $install): ?array
+{
+    if ($install === '') {
+        return null;
+    }
+    foreach (hub_devices() as $d) {
+        if ($d['install'] === $install) {
+            return $d;
+        }
+    }
+    return null;
+}
+
+/** Короткая подпись устройства: владелец, страна, версия панели. */
+function hub_device_label(array $d, bool $owner = true): string
+{
+    $place = hub_tz_place((string) $d['tz']);
+    return ($owner ? ($d['owner'] !== '' ? $d['owner'] : 'не представился') . ' · ' : '') . ($place ? hub_country($place[0]) . ' · ' : '') . 'панель ' . ($d['version'] ?: '?');
+}
+
+/** Время последнего сообщения автора в переписке (0, если автор ещё не писал). */
+function hub_last_dev_time(array $t): int
+{
+    $last = ($t['type'] ?? '') === 'msg' ? (int) $t['created'] : 0;
+    foreach ((array) ($t['messages'] ?? []) as $m) {
+        if (($m['from'] ?? '') === 'dev') {
+            $last = max($last, (int) $m['time']);
+        }
+    }
+    return $last;
+}
+
+/** Отметка «панель забрала» или «пользователь открыл» без изменения порядка в списке. */
+function hub_mark(array &$t, string $what): void
+{
+    $last = hub_last_dev_time($t);
+    $end = $t['messages'] ? end($t['messages']) : null;
+    if ($last > 0 && (int) ($t[$what] ?? 0) < $last && (!$end || ($end['from'] ?? '') === 'dev')) {
+        $t[$what] = time();
+        hub_data_write((string) hub_ticket_path($t['id']), $t);
+    }
+}
 
 function hub_licenses(): array
 {

@@ -14,7 +14,7 @@ curl -fsSL https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/ge
 
 ![Главная страница](docs/home.png)
 
-> **Версия 0.20.0, ранняя.** Панель работает на реальном сервере автора, но ещё не прошла широкую
+> **Версия 0.21.0, ранняя.** Панель работает на реальном сервере автора, но ещё не прошла широкую
 > проверку и независимый аудит безопасности. Она управляет сервером с правами администратора,
 > учитывайте это. Для своих сайтов панель бесплатна, условия в разделе [«Лицензия»](#лицензия).
 
@@ -97,7 +97,7 @@ curl -fsSL https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/ge
 | **Доступ и защита** | Несколько пользователей с ролями, свой домен для панели с HTTPS, двухфакторный вход, журнал действий |
 | **Быстрый поиск** | Ctrl+K: разделы, домены, статьи справки |
 | **Обновление** | Кнопка в панели или одна команда в терминале |
-| **Ошибки и идеи** | Кнопки с жучком и лампочкой на каждой странице: сообщение разработчику с диагностикой, которую вы видите до отправки, ответ приходит прямо в панель |
+| **Ошибки и идеи** | Кнопки с жучком и лампочкой на каждой странице: сообщение разработчику с диагностикой, которую вы видите до отправки, ответ приходит прямо в панель. Разработчик может написать и первым, ответить ему можно там же |
 
 Полный справочник встроен в панель: «Настройки» → «Справка» → «Все возможности». В каждом разделе у заголовка
 есть круглая кнопка «?»: она открывает объяснение, как пользоваться именно этим разделом.
@@ -187,6 +187,8 @@ Google Диск, веб-почта, файловый менеджер.
 - **Что панель сообщает автору.** При первом запуске панель получает лицензию на dewiar.pro и дальше раз
   в сутки сообщает: версию панели, систему и версию PHP, часовой пояс, число сайтов, включены ли ИИ-помощник
   и оповещения, случайный номер установки. Имена сайтов, адреса и содержимое сервера не передаются.
+  Пока панель открыта в браузере, она примерно раз в 10 минут спрашивает, нет ли письма от автора,
+  называя только номер установки и ключ.
   Отключается в «Настройках»: «Отказаться от лицензии»; после этого панель к dewiar.pro не обращается.
 - ИИ-помощник выключен, пока вы не вставите ключ поставщика. После подключения выбранному поставщику
   уходят ваши вопросы, прикреплённые файлы и вывод выполненных команд; пароли, токены и ключи из вывода
@@ -237,7 +239,7 @@ curl -fsSL https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/ge
 
 A minute later the installer prints the address, login and password. Everything else happens in the browser.
 
-> **Version 0.20.0, early.** The panel runs on the author's production server, but it has not yet
+> **Version 0.21.0, early.** The panel runs on the author's production server, but it has not yet
 > been widely tested or independently audited. It manages the server with administrator
 > privileges, so keep that in mind. It is free for your own sites; see [License](#license).
 
@@ -313,7 +315,7 @@ The AI assistant is part of the license. The panel obtains it by itself on first
 | **Access and protection** | Multiple users with roles, your own domain for the panel with HTTPS, two-factor sign-in, action log |
 | **Quick search** | Ctrl+K: sections, domains, help articles |
 | **Updates** | A button in the panel or one command in the terminal |
-| **Bugs and ideas** | Bug and lightbulb buttons on every page: a message to the developer with diagnostics you review before sending; the reply arrives inside the panel |
+| **Bugs and ideas** | Bug and lightbulb buttons on every page: a message to the developer with diagnostics you review before sending; the reply arrives inside the panel. The developer can also write first, and you answer in the same place |
 
 ## License
 
@@ -361,7 +363,8 @@ These services keep running on the server as before. The missing parts are on th
 - **What the panel reports to the author.** On first run the panel obtains a license from dewiar.pro and
   then reports once a day: panel version, OS and PHP version, time zone, number of sites, whether the AI
   assistant and alerts are enabled, and a random installation number. Site names, addresses and server
-  contents are never sent. Turn it off under Settings: "Give up the license"; after that the panel never
+  contents are never sent. While the panel is open in a browser it asks about every 10 minutes whether
+  the author has written to you, sending only the installation number and the key. Turn it off under Settings: "Give up the license"; after that the panel never
   contacts dewiar.pro.
 - The AI assistant is off until you add a provider key. Once connected, your questions, attached
   files and the output of executed commands go to the provider you chose; passwords, tokens and keys

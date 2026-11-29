@@ -105,7 +105,7 @@
   var fbNew = document.getElementById('fb-new');
   if (fbNew) {
     fetch('?p=fbpoll', { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (j) {
-      if (j.unread > 0) { fbNew.hidden = false; fbNew.textContent = 'Ответ разработчика' + (j.unread > 1 ? ': ' + j.unread : ''); }
+      if (j.unread > 0) { fbNew.hidden = false; fbNew.textContent = 'Сообщение разработчика' + (j.unread > 1 ? ': ' + j.unread : ''); }
     }).catch(function () {});
   }
 

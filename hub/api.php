@@ -102,6 +102,32 @@ if ($action === 'license') { // панель раз в сутки спрашив
     out(['ok' => true, 'status' => hub_license_status($all[$key]), 'owner' => (string) $all[$key]['owner'], 'expires' => (string) $all[$key]['expires']]);
 }
 
+if ($action === 'inbox') { // панель спрашивает, не написал ли ей автор
+    if (!hub_rate_ok('inbox:' . hub_client_addr(), 120)) {
+        out(['ok' => false, 'error' => 'Слишком много запросов'], 429);
+    }
+    $install = substr((string) preg_replace('/[^a-f0-9]/', '', (string) ($in['install'] ?? '')), 0, 16);
+    $key = strtoupper(trim((string) ($in['key'] ?? '')));
+    $all = hub_licenses();
+    // Сообщения отдаются только панели, которая знает и свой номер установки, и ключ лицензии этого сервера.
+    if (strlen($install) !== 16 || !isset($all[$key]) || (!isset($all[$key]['seen'][$install]) && ($all[$key]['install'] ?? '') !== $install)) {
+        out(['ok' => true, 'items' => []]);
+    }
+    $have = array_flip(array_filter((array) ($in['have'] ?? []), 'is_string'));
+    $items = [];
+    foreach (hub_inbox_ids($install) as $id) {
+        $t = hub_ticket_load($id);
+        if (!$t || ($t['type'] ?? '') !== 'msg' || ($t['install'] ?? '') !== $install) {
+            continue;
+        }
+        if (!isset($have[$id])) {
+            $items[] = ['id' => $t['id'], 'key' => $t['key'], 'text' => $t['text'], 'created' => (int) $t['created'], 'status' => $t['status'], 'messages' => $t['messages']];
+        }
+        hub_mark($t, 'delivered');
+    }
+    out(['ok' => true, 'items' => $items]);
+}
+
 if ($action === 'submit') {
     if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
         out(['ok' => false, 'error' => 'Нужен POST'], 405);
@@ -120,7 +146,8 @@ if ($action === 'submit') {
         'diag' => is_array($in['diag'] ?? null) ? $in['diag'] : null, 'created' => time(), 'status' => 'new',
         'messages' => [], 'unread' => true, 'from' => substr(sha1(hub_client_addr()), 0, 10)];
     hub_ticket_save($t);
-    hub_notify(($type === 'bug' ? '🐞 Ошибка' : '💡 Идея') . ' · панель ' . $t['version'] . "\n" . mb_substr($text, 0, 500));
+    $d = hub_device_find((string) $t['install']);
+    hub_notify(($type === 'bug' ? '🐞 Ошибка' : '💡 Идея') . ' · ' . ($d ? hub_device_label($d) : 'панель ' . $t['version']) . "\n" . mb_substr($text, 0, 500));
     out(['ok' => true, 'id' => $t['id'], 'key' => $t['key']]);
 }
 
@@ -131,6 +158,10 @@ if (!$t || !hash_equals((string) $t['key'], (string) ($_GET['key'] ?? ''))) {
 }
 
 if ($action === 'thread') {
+    hub_mark($t, 'delivered'); // панель забрала ответ
+    if (!empty($_GET['seen'])) { // переписку открыл человек
+        hub_mark($t, 'read');
+    }
     out(['ok' => true, 'status' => $t['status'], 'messages' => $t['messages']]);
 }
 
@@ -149,7 +180,8 @@ if ($action === 'reply') {
     $t['status'] = 'new';
     $t['unread'] = true;
     hub_ticket_save($t);
-    hub_notify('💬 Ответ пользователя по обращению ' . $t['id'] . "\n" . mb_substr($text, 0, 500));
+    $d = hub_device_find((string) ($t['install'] ?? ''));
+    hub_notify('💬 ' . ($t['type'] === 'msg' ? 'Ответ на ваше сообщение' : 'Ответ пользователя по обращению ' . $t['id']) . ($d ? "\n" . hub_device_label($d) : '') . "\n" . mb_substr($text, 0, 500));
     out(['ok' => true]);
 }
 
