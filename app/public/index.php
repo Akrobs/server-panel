@@ -153,6 +153,7 @@ if ($page === 'api') {
         'alerts_find_chat' => ['alerts-find-chat'],
         'alerts_disconnect' => ['alerts-disconnect'],
         'site_shot' => ['site-shot', $arg],
+        'sec_stack' => ['stack-install', $arg],
         'sec_php_off' => ['php-unit-disable', $arg],
         'sec_php_on' => ['php-unit-enable', $arg],
         'sec_php_harden' => ['php-harden', $arg],
@@ -446,6 +447,28 @@ function action_btn(string $cls, string $action, string $arg, string $label, str
 
 /* ---------- Обзор ---------- */
 
+/** «Первые шаги» на чистом сервере: чего не хватает для сайтов на PHP и баз данных, с кнопками установки. */
+function stack_block(): string
+{
+    if (!can('admin')) {
+        return '';
+    }
+    $st = helper_json_cached(['stack-state'], 300)['data'] ?? null;
+    if (!$st || ($st['php'] && $st['db'])) {
+        return '';
+    }
+    $h = '<section class="panel" id="first-steps"><h2>Первые шаги</h2><p class="muted">На сервере пока нет части программ, которые нужны обычному сайту. Ставятся они из хранилища системы, одной кнопкой.</p>';
+    if (!$st['php']) {
+        $h .= '<div class="notice"><span><b>PHP для сайтов не установлен.</b> Без него можно создавать только простые сайты из файлов и сайты-прокси. WordPress и другим движкам нужен PHP.</span>'
+            . ($st['apt'] ? action_btn('primary', 'sec_stack', 'php', 'Установить PHP', 'Установка PHP для сайтов', 'Будут установлены PHP-FPM и модули, нужные большинству сайтов: mysql, curl, gd, mbstring, xml, zip, intl. Занимает 1–2 минуты. Работающие сайты не затрагиваются.') : '') . '</div>';
+    }
+    if (!$st['db']) {
+        $h .= '<div class="notice"><span><b>Базы данных нет.</b> MariaDB нужна сайтам на WordPress и большинству других движков.</span>'
+            . ($st['apt'] ? action_btn('primary', 'sec_stack', 'db', 'Установить MariaDB', 'Установка MariaDB', 'Будет установлена база данных MariaDB из хранилища системы. Она принимает подключения только с самого сервера. Занимает 1–2 минуты.') : '') . '</div>';
+    }
+    return $h . '</section>';
+}
+
 function page_overview(): void
 {
     $ranges = ['1h' => [3600, '1 час'], '24h' => [86400, '24 часа'], '7d' => [604800, '7 дней']];
@@ -506,6 +529,7 @@ function page_overview(): void
     if (!empty($pu['data']['latest']) && version_compare($pu['data']['latest'], DSP_VERSION, '>')) {
         echo '<p class="banner">Доступна новая версия панели: <b>' . e($pu['data']['latest']) . '</b>. <a href="?p=settings#update">Обновить в один клик</a></p>';
     }
+    echo stack_block();
     echo '<button type="button" class="home-search" id="home-search">' . icon('search', 'teal', 22) . '<span>Найти раздел, настройку или домен…</span><kbd>Ctrl K</kbd></button>';
     echo '<p class="today">' . e($s['host']) . ' · работает ' . e(fmt_uptime($s['uptime'])) . '</p>';
     echo '<div class="tiles">';
@@ -939,6 +963,7 @@ function page_databases(): void
     $dumps = helper_json(['dumps']);
     ob_start();
     echo form_result($result);
+    echo stack_block();
     dbtool_block();
     echo '<section class="panel"><h2>Базы данных</h2>';
     if (isset($dbs['error'])) {

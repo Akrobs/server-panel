@@ -27,14 +27,48 @@ find_php() {
   done
   return 1
 }
+APT_FRESH=0
+apt_fresh() { # на свежей системе списки пакетов могут быть пустыми: обновляем их один раз
+  [ "$APT_FRESH" = "1" ] || { apt-get update -qq >/dev/null 2>&1 || true; APT_FRESH=1; }
+}
+apt_get() { apt_fresh; DEBIAN_FRONTEND=noninteractive apt-get install -y "$@" >/dev/null 2>&1; }
 PHP="$(find_php)" || {
   if command -v apt-get >/dev/null; then
     echo "Устанавливаю PHP для панели (php-cli, php-mbstring)…"
-    DEBIAN_FRONTEND=noninteractive apt-get install -y php-cli php-mbstring >/dev/null 2>&1 || true
+    apt_get php-cli php-mbstring || true
   fi
   PHP="$(find_php)" || { echo "Не найден PHP 7.4+ с модулем mbstring. Установите: apt install php-cli php-mbstring"; exit 1; }
 }
-command -v nginx >/dev/null || { echo "nginx не найден — панель рассчитана на сервер с nginx"; exit 1; }
+# 2. Веб-сервер. На чистой системе nginx ставится сам: панель управляет сайтами через него.
+CLEAN=0
+if ! command -v nginx >/dev/null; then
+  if command -v apt-get >/dev/null; then
+    echo "nginx на сервере нет (чистая система): устанавливаю nginx…"
+    apt_get nginx || true
+    systemctl enable --now nginx >/dev/null 2>&1 || true
+    CLEAN=1
+  fi
+  command -v nginx >/dev/null || {
+    echo "Не удалось установить nginx автоматически."
+    echo "Установите его вручную и запустите установку панели ещё раз:"
+    echo "  apt update && apt install -y nginx"
+    exit 1
+  }
+fi
+# Мелкие программы, без которых не работают сертификаты, обновление и связь с интернетом
+if command -v apt-get >/dev/null; then
+  NEED=""
+  command -v curl >/dev/null || NEED="$NEED curl"
+  command -v tar >/dev/null || NEED="$NEED tar"
+  command -v crontab >/dev/null || NEED="$NEED cron"
+  command -v openssl >/dev/null || NEED="$NEED openssl"
+  [ -d /etc/ssl/certs ] || NEED="$NEED ca-certificates"
+  if [ -n "$NEED" ]; then
+    echo "Устанавливаю недостающее:$NEED…"
+    # shellcheck disable=SC2086
+    apt_get $NEED || echo "ВНИМАНИЕ: не удалось установить:$NEED. Установите вручную: apt install$NEED"
+  fi
+fi
 if ! command -v sudo >/dev/null; then
   echo "Устанавливаю sudo…"
   (apt-get install -y sudo || yum install -y sudo || dnf install -y sudo) >/dev/null
@@ -278,5 +312,9 @@ if [ "$NEWCFG" = "1" ]; then
     *) echo "ВНИМАНИЕ: адрес панели доступен из интернета, а панель работает по HTTP."
        echo "Закройте порт ${LISTEN##*:} файрволом для всех, кроме своих адресов." ;;
   esac
+fi
+if [ "$CLEAN" = "1" ]; then
+  echo "Сервер был чистым: установлен только nginx. PHP для сайтов и базу данных MariaDB"
+  echo "поставьте кнопками на главной странице панели, блок «Первые шаги»."
 fi
 echo "Обновление: кнопка в разделе «Настройки» панели или команда dewiar-panel update"

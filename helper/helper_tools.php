@@ -341,9 +341,55 @@ function php_harden(string $unit): void
     }
 }
 
+/* ---------- Чистый сервер: PHP для сайтов и база данных ---------- */
+
+/** Чего не хватает серверу, чтобы держать сайты на PHP с базой данных. */
+function stack_state(): array
+{
+    return ['php' => (bool) php_versions(), 'db' => which(['mariadb', 'mysql']) !== null, 'apt' => which(['apt-get']) !== null];
+}
+
+/** Ставит PHP-FPM с частыми модулями или MariaDB из хранилища системы. */
+function stack_install(string $what): void
+{
+    if (!which(['apt-get'])) {
+        fail('Автоматическая установка работает на Debian и Ubuntu. На этой системе поставьте пакет средствами системы.');
+    }
+    putenv('DEBIAN_FRONTEND=noninteractive');
+    run(['apt-get', 'update', '-qq'], $o);
+    if ($what === 'php') {
+        echo "Устанавливаю PHP-FPM и модули, которые нужны большинству сайтов…\n";
+        apt_install(['php-fpm', 'php-mysql', 'php-curl', 'php-gd', 'php-mbstring', 'php-xml', 'php-zip', 'php-intl']);
+        foreach (php_versions() as $p) {
+            run(['systemctl', 'enable', '--now', $p['unit']], $o);
+        }
+        $v = php_versions();
+        if (!$v) {
+            fail('Пакеты поставлены, но служба PHP-FPM не найдена. Нажмите «Разобраться с ИИ» или сообщите об ошибке кнопкой с жучком.');
+        }
+        echo 'Готово: PHP ' . implode(', ', array_column($v, 'ver')) . ". Теперь при создании сайта можно выбрать «Сайт на PHP».\n";
+    } elseif ($what === 'db') {
+        echo "Устанавливаю MariaDB…\n";
+        apt_install(['mariadb-server']);
+        run(['systemctl', 'enable', '--now', 'mariadb'], $o);
+        if (!which(['mariadb', 'mysql'])) {
+            fail('Пакет поставлен, но программа mariadb не найдена.');
+        }
+        echo "Готово: MariaDB работает. Базы и пользователи создаются в разделе «Данные» → «Базы данных».\nСнаружи база недоступна: она принимает подключения только с самого сервера.\n";
+    } else {
+        fail('Неизвестный набор');
+    }
+}
+
 function tools_dispatch(string $cmd, array $argv): bool
 {
     switch ($cmd) {
+        case 'stack-state':
+            echo json_encode(stack_state());
+            return true;
+        case 'stack-install':
+            stack_install((string) ($argv[2] ?? ''));
+            return true;
         case 'php-unit-disable':
             php_unit_disable((string) ($argv[2] ?? ''));
             return true;
