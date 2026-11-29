@@ -114,6 +114,7 @@ install -m 700 -o root -g root "$SRC/helper/helper.php" "$LIB/helper.php"
 install -m 700 -o root -g root "$SRC/helper/helper_ext.php" "$LIB/helper_ext.php"
 install -m 700 -o root -g root "$SRC/helper/helper_ai.php" "$LIB/helper_ai.php"
 install -m 700 -o root -g root "$SRC/helper/helper_widget.php" "$LIB/helper_widget.php"
+install -m 700 -o root -g root "$SRC/helper/helper_tools.php" "$LIB/helper_tools.php"
 cat > /usr/local/sbin/dewiar-helper <<EOF
 #!/bin/sh
 exec "$PHP" -d disable_functions= -d open_basedir= "$LIB/helper.php" "\$@"
@@ -191,7 +192,7 @@ After=network.target
 User=$PUSER
 Group=$PUSER
 Environment=PHP_CLI_SERVER_WORKERS=4
-ExecStart=$PHP -d disable_functions= -d open_basedir= -d display_errors=0 -d log_errors=1 -d post_max_size=32M -d memory_limit=256M -S $LISTEN -t $APP/public $APP/public/router.php
+ExecStart=$PHP -d disable_functions= -d open_basedir= -d display_errors=0 -d log_errors=1 -d post_max_size=32M -d upload_max_filesize=32M -d memory_limit=256M -S $LISTEN -t $APP/public $APP/public/router.php
 Restart=always
 RestartSec=2
 

@@ -323,7 +323,8 @@ function users_all(): array
     $file = (string) ($c['users_file'] ?? '/etc/dewiar-panel/users.json');
     foreach (json_decode((string) @file_get_contents($file), true) ?: [] as $login => $x) {
         if (!isset($u[$login]) && isset($x['hash'], $x['role'])) {
-            $u[(string) $login] = ['hash' => (string) $x['hash'], 'role' => (string) $x['role'], 'totp' => (string) ($x['totp'] ?? ''), 'owner' => false];
+            $u[(string) $login] = ['hash' => (string) $x['hash'], 'role' => (string) $x['role'], 'totp' => (string) ($x['totp'] ?? ''), 'owner' => false,
+                'sites' => array_values(array_filter(array_map('strval', (array) ($x['sites'] ?? []))))];
         }
     }
     return $u;
@@ -345,14 +346,33 @@ function logged_in(): bool
     return current_user() !== null; // удалённый пользователь теряет доступ при следующем запросе
 }
 
-const ROLE_LEVEL = ['viewer' => 1, 'manager' => 2, 'admin' => 3];
-const ROLE_NAMES = ['admin' => 'Администратор', 'manager' => 'Менеджер', 'viewer' => 'Наблюдатель'];
+// «Владелец сайта» ниже наблюдателя: ему закрыто всё, что не открыто для него явно, и он видит только свои сайты.
+const ROLE_LEVEL = ['site' => 1, 'viewer' => 2, 'manager' => 3, 'admin' => 4];
+const ROLE_NAMES = ['admin' => 'Администратор', 'manager' => 'Менеджер', 'viewer' => 'Наблюдатель', 'site' => 'Владелец сайта'];
 
 /** Хватает ли прав текущему пользователю: viewer < manager < admin. */
 function can(string $need): bool
 {
     $me = current_user();
     return $me !== null && (ROLE_LEVEL[$me['role']] ?? 0) >= (ROLE_LEVEL[$need] ?? 99);
+}
+
+/** Текущий пользователь — владелец сайта: видит только свои сайты и ничего из настроек сервера. */
+function can_site(): bool
+{
+    return (current_user()['role'] ?? '') === 'site';
+}
+
+/** Домены владельца сайта. */
+function my_sites(): array
+{
+    return can_site() ? (array) (current_user()['sites'] ?? []) : [];
+}
+
+/** Можно ли пользователю работать с этим сайтом: роль не ниже $need (для всех сайтов) или это его собственный сайт. */
+function site_access(string $domain, string $need = 'manager'): bool
+{
+    return $domain !== '' && (can($need) || (can_site() && in_array($domain, my_sites(), true)));
 }
 
 function csrf_ok(): bool

@@ -281,7 +281,8 @@ function page_users(): void
     if ($op === '!csrf') {
         $result = [1, 'Сессия устарела, обновите страницу'];
     } elseif ($op === 'save') {
-        $result = helper(['user-save'], (string) json_encode(['login' => trim((string) ($_POST['login'] ?? '')), 'password' => (string) ($_POST['password'] ?? ''), 'role' => (string) ($_POST['role'] ?? '')]));
+        $result = helper(['user-save'], (string) json_encode(['login' => trim((string) ($_POST['login'] ?? '')), 'password' => (string) ($_POST['password'] ?? ''), 'role' => (string) ($_POST['role'] ?? ''),
+            'sites' => preg_split('/[\s,;]+/', strtolower(trim((string) ($_POST['sites'] ?? ''))), -1, PREG_SPLIT_NO_EMPTY)]));
     }
     ob_start();
     echo form_result($result);
@@ -301,7 +302,8 @@ function page_users(): void
             continue;
         }
         echo '<td colspan="3"><form method="post" action="?p=users" class="inline" style="margin:0" autocomplete="off">' . csrf_field() . '<input type="hidden" name="op" value="save"><input type="hidden" name="login" value="' . e($login) . '">'
-            . $roleSelect($u['role']) . ($u['totp'] !== '' ? '<span class="badge ok">2FA включён</span>' : '<span class="badge none">2FA выключен</span>')
+            . $roleSelect($u['role']) . '<input name="sites" value="' . e(implode(' ', (array) ($u['sites'] ?? []))) . '" placeholder="сайты владельца" aria-label="Сайты владельца" list="site-names" style="width:220px">'
+            . ($u['totp'] !== '' ? '<span class="badge ok">2FA включён</span>' : '<span class="badge none">2FA выключен</span>')
             . '<input name="password" type="password" minlength="10" placeholder="оставьте пустым" aria-label="Новый пароль" autocomplete="new-password" style="width:170px"><button class="btn" type="submit">Сохранить</button></form></td><td class="right">'
             . action_btn('', 'user_delete', (string) $login, 'Удалить', 'Удалить пользователя ' . $login, 'Пользователь ' . $login . ' потеряет доступ к панели.') . '</td></tr>';
     }
@@ -309,11 +311,19 @@ function page_users(): void
     echo '<form class="panel form" method="post" action="?p=users" autocomplete="off">' . csrf_field() . '<input type="hidden" name="op" value="save"><h2>Новый пользователь</h2>'
         . '<label>Логин<input name="login" required pattern="[a-z][a-z0-9_.\-]{2,31}" placeholder="anna"></label>'
         . '<label>Пароль<input name="password" type="password" required minlength="10" autocomplete="new-password"><span class="muted">Не короче 10 символов.</span></label>'
-        . '<label>Роль' . $roleSelect('manager') . '</label><button class="btn primary" type="submit">Создать пользователя</button></form>';
+        . '<label>Роль' . $roleSelect('manager') . '</label>'
+        . '<label>Сайты <span class="muted">только для роли «Владелец сайта»: домены через пробел</span><input name="sites" placeholder="example.com shop.example.com" list="site-names"></label>'
+        . '<button class="btn primary" type="submit">Создать пользователя</button></form>';
+    echo '<datalist id="site-names">';
+    foreach (helper_json_cached(['sites'], 300)['data'] ?? [] as $s) {
+        echo '<option value="' . e((string) $s['domain']) . '">';
+    }
+    echo '</datalist>';
     echo '<section class="panel help"><h2>Что может каждая роль</h2><ul>'
         . '<li><b>Администратор</b> — всё, включая безопасность, службы, оповещения, пользователей и настройки панели.</li>'
         . '<li><b>Менеджер</b> — сайты, сертификаты, приложения, Git, FTP, базы данных, резервные копии, почтовая очередь. Без доступа к безопасности, службам, планировщику и настройкам.</li>'
-        . '<li><b>Наблюдатель</b> — только просмотр: состояние сервера, сайты, аналитика, доступность. Ничего изменить не может.</li></ul>'
+        . '<li><b>Наблюдатель</b> — только просмотр: состояние сервера, сайты, аналитика, доступность. Ничего изменить не может.</li>'
+        . '<li><b>Владелец сайта</b> — видит только перечисленные сайты: страницу сайта, его файлы и базы данных (со своим паролем от базы). Сервер, другие сайты, настройки nginx, ИИ-помощник и всё остальное ему закрыто.</li></ul>'
         . '<p class="muted">Двухфакторный вход каждый пользователь включает сам в разделе «Настройки» после входа под своим логином.</p></section>';
     layout('Пользователи', 'users', (string) ob_get_clean(), 'Кто имеет доступ к панели и что ему разрешено.');
 }
@@ -348,7 +358,8 @@ function site_thumb(string $domain, string $cls = ''): string
 
 function page_shot(): void
 {
-    $f = shot_file(strtolower((string) ($_GET['d'] ?? '')));
+    $d = strtolower((string) ($_GET['d'] ?? ''));
+    $f = site_access($d, 'viewer') ? shot_file($d) : null;
     if (!$f) {
         http_response_code(404);
         return;
@@ -367,6 +378,10 @@ function page_site_view(): void
         if ($x['domain'] === $domain) {
             $site = $x;
         }
+    }
+    if ($site && !site_access($domain, 'viewer')) { // чужой сайт для владельца сайта выглядит как несуществующий
+        $site = null;
+        $sites = ['data' => []];
     }
     ob_start();
     if (!$site) {
@@ -395,6 +410,12 @@ function page_site_view(): void
             . ($shared ? ' · общий: <a href="?p=ssl#shared">' . e(cert_label($site)) . '</a>' : '') : 'нет') . '</dd>'
         . '<dt>Файлы настроек</dt><dd class="mono">' . e(implode(', ', array_map('basename', (array) ($site['files'] ?? [])))) . '</dd></dl>';
     echo '<div class="site-actions">';
+    if (site_access($domain) && !empty($site['root'])) {
+        echo '<a class="btn primary" href="?p=files&amp;d=' . $q . '">Файлы</a>';
+    }
+    if (can_site()) {
+        echo '<a class="btn" href="/dbtool.php" target="_blank" rel="noopener">Базы данных ↗</a>';
+    }
     if (can('manager')) {
         echo '<a class="btn" href="?p=config&amp;d=' . $q . '">Настройки и версия PHP</a>';
         if (!$shared && ($site['cert'] || !empty($site['managed'])) && empty($site['wildcard'])) {
@@ -423,7 +444,7 @@ function page_site_view(): void
     if ($chk) {
         echo '<p><span class="badge ' . e($chk['state']) . '">' . e($chk['text']) . '</span> ' . ($chk['code'] ? 'ответ за <b>' . number_format((float) $chk['ms'], 0, ',', ' ') . ' мс</b>' : '') . '</p>'
             . '<p>' . spark($chk['spark']) . '</p><p class="muted">В среднем ' . number_format((float) $chk['avg'], 0, ',', ' ') . ' мс · в работе '
-            . ($chk['uptime'] >= 99.95 ? '100' : number_format((float) $chk['uptime'], 1, ',', '')) . '% времени. <a href="?p=checks">Все сайты</a></p>';
+            . ($chk['uptime'] >= 99.95 ? '100' : number_format((float) $chk['uptime'], 1, ',', '')) . '% времени.' . (can('viewer') ? ' <a href="?p=checks">Все сайты</a>' : '') . '</p>';
     } else {
         echo '<p class="muted">Проверок пока не было. Первая пройдёт в течение 5 минут.</p>';
     }
@@ -435,7 +456,7 @@ function page_site_view(): void
         $t = $an['data']['totals'];
         echo '<div class="site-nums"><div><b>' . number_format((float) $t['hits'], 0, ',', ' ') . '</b><span>запросов</span></div><div><b>' . number_format((float) $t['visitors'], 0, ',', ' ') . '</b><span>посетителей</span></div>'
             . '<div><b>' . e(fmt_bytes((float) $t['bytes'])) . '</b><span>трафик</span></div><div><b>' . number_format((float) $t['e5'], 0, ',', ' ') . '</b><span>ошибок сервера</span></div></div>'
-            . '<p><a class="btn" href="?p=analytics&amp;d=' . $q . '">Подробная аналитика</a></p>';
+            . (can('viewer') ? '<p><a class="btn" href="?p=analytics&amp;d=' . $q . '">Подробная аналитика</a></p>' : '');
     } else {
         echo '<p class="muted">Журнал посещений этого сайта не найден или пуст.</p>';
     }

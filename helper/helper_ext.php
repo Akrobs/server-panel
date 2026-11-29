@@ -77,8 +77,25 @@ function user_save(): void
     if ($login === strtolower(owner_login())) {
         fail('Это логин владельца панели. Его пароль меняется командой dewiar-panel password.');
     }
-    if (!in_array($role, ['admin', 'manager', 'viewer'], true)) {
+    if (!in_array($role, ['admin', 'manager', 'viewer', 'site'], true)) {
         fail('Выберите роль');
+    }
+    $sites = [];
+    if ($role === 'site') { // владелец сайта: только существующие сайты этого сервера
+        $known = load_sites(false);
+        foreach ((array) ($in['sites'] ?? []) as $d) {
+            $d = strtolower(trim((string) $d));
+            if ($d === '') {
+                continue;
+            }
+            if (!isset($known[$d]) || $d[0] === '*') {
+                fail("Сайта $d нет в настройках nginx. Укажите домены так, как они называются на вкладке «Сайты».");
+            }
+            $sites[$d] = true;
+        }
+        if (!$sites) {
+            fail('Для роли «Владелец сайта» укажите хотя бы один сайт.');
+        }
     }
     $u = users_read();
     $new = !isset($u[$login]);
@@ -92,6 +109,7 @@ function user_save(): void
         $u[$login]['hash'] = password_hash($pass, PASSWORD_DEFAULT);
     }
     $u[$login]['role'] = $role;
+    $u[$login]['sites'] = array_keys($sites);
     users_write($u);
     echo $new ? "Пользователь $login создан.\n" : "Пользователь $login изменён.\n";
     exit(0);

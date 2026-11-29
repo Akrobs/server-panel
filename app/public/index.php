@@ -8,6 +8,7 @@ require __DIR__ . '/../lib/pages2.php';
 require __DIR__ . '/../lib/feedback.php';
 require __DIR__ . '/../lib/ai.php';
 require __DIR__ . '/../lib/widget.php';
+require __DIR__ . '/../lib/files.php';
 require __DIR__ . '/../lib/license.php';
 
 header('X-Frame-Options: DENY');
@@ -18,10 +19,13 @@ header("Content-Security-Policy: default-src 'self'; style-src 'self' 'unsafe-in
 session_boot();
 register_shutdown_function('perf_finish');
 $page = (string) ($_GET['p'] ?? 'overview');
+if ($page === 'overview' && can_site()) {
+    $page = 'domains'; // владельцу сайта главная страница сервера закрыта: его главная — список его сайтов
+}
 $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
 // Сессия держит блокировку: пока одна страница строится, остальные запросы того же человека ждут.
 // Обычному показу страницы запись в сессию не нужна, поэтому блокировку сразу отпускаем.
-if ($method === 'GET' && !in_array($page, ['login', 'logout', 'alerts', 'ai', 'settings', 'widget'], true)) {
+if ($method === 'GET' && !in_array($page, ['login', 'logout', 'alerts', 'ai', 'settings', 'widget', 'files'], true)) {
     session_write_close();
 }
 
@@ -65,13 +69,13 @@ if ($page === 'logout' && $method === 'POST' && csrf_ok()) {
 
 /** Раздел панели => статья справки, которую открывает кнопка «?» у заголовка. */
 const PAGE_HELP = ['overview' => 'overview', 'ai' => 'ai', 'ai-setup' => 'ai', 'widget' => 'widget', 'domains' => 'sitepage', 'ssl' => 'ssl', 'newsite' => 'newsite', 'config' => 'editor', 'apps' => 'apps', 'git' => 'git',
-    'site' => 'sitepage', 'analytics' => 'analytics', 'checks' => 'checks', 'dns' => 'dnshelp', 'ftp' => 'ftp', 'databases' => 'db', 'backups' => 'backups', 'mail' => 'mail', 'services' => 'services',
+    'site' => 'sitepage', 'files' => 'files', 'analytics' => 'analytics', 'checks' => 'checks', 'dns' => 'dnshelp', 'ftp' => 'ftp', 'databases' => 'db', 'backups' => 'backups', 'mail' => 'mail', 'services' => 'services',
     'processes' => 'processes', 'cron' => 'cron', 'docker' => 'docker', 'security' => 'protect', 'security-vuln' => 'vuln', 'security-fw' => 'firewall', 'security-bans' => 'bans',
     'scan' => 'scan', 'settings' => 'access', 'alerts' => 'alerts', 'users' => 'users', 'feedback' => 'feedback'];
 
 /* ---------- Права по ролям ---------- */
 
-const PAGE_ROLE = ['newsite' => 'manager', 'config' => 'manager', 'apps' => 'manager', 'git' => 'manager', 'ftp' => 'manager', 'download' => 'manager',
+const PAGE_ROLE = ['help' => 'site', 'domains' => 'site', 'site' => 'site', 'files' => 'site', 'shot' => 'site', 'settings' => 'site', 'fbpoll' => 'site', 'newsite' => 'manager', 'config' => 'manager', 'apps' => 'manager', 'git' => 'manager', 'ftp' => 'manager', 'download' => 'manager',
     'bdownload' => 'manager', 'ai' => 'admin', 'widget' => 'admin', 'security' => 'admin', 'scan' => 'admin', 'alerts' => 'admin', 'cron' => 'admin', 'docker' => 'admin', 'users' => 'admin'];
 
 if ($page !== 'api' && !can(PAGE_ROLE[$page] ?? 'viewer')) {
@@ -79,7 +83,7 @@ if ($page !== 'api' && !can(PAGE_ROLE[$page] ?? 'viewer')) {
     layout('Нет доступа', '', '<p class="alert">У вашей роли нет доступа к этому разделу. Обратитесь к администратору панели.</p>');
     exit;
 }
-if ($method === 'POST' && !can('manager') && !in_array($page, ['logout', 'settings', 'api', 'feedback'], true)) {
+if ($method === 'POST' && !can('manager') && !in_array($page, ['logout', 'settings', 'api', 'feedback'], true) && !($page === 'files' && can_site())) {
     http_response_code(403);
     layout('Только просмотр', '', '<p class="alert">Ваша роль позволяет только просматривать. Изменения может вносить менеджер или администратор.</p>');
     exit;
@@ -97,7 +101,7 @@ if ($page === 'api') {
     @set_time_limit(600);
     $action = (string) ($_POST['action'] ?? '');
     $arg = (string) ($_POST['arg'] ?? '');
-    if (!can(preg_match('/^(service_|reboot|panel_|sec_|cron_|docker_|user_|alerts_|scan_|ai_|mail_autoclean|shot_setup)/', $action) ? 'admin' : 'manager')) {
+    if (!can(preg_match('/^(service_|reboot|panel_|sec_|cron_|docker_|user_|alerts_|scan_|ai_|mail_autoclean|shot_setup|dbtool_)/', $action) ? 'admin' : 'manager')) {
         http_response_code(403);
         echo json_encode(['ok' => false, 'log' => 'У вашей роли нет прав на это действие.'], JSON_UNESCAPED_UNICODE);
         exit;
@@ -149,6 +153,8 @@ if ($page === 'api') {
         'alerts_find_chat' => ['alerts-find-chat'],
         'alerts_disconnect' => ['alerts-disconnect'],
         'site_shot' => ['site-shot', $arg],
+        'dbtool_setup' => ['dbtool-setup'],
+        'dbtool_off' => ['dbtool-off'],
         'shot_setup' => ['shot-setup'],
         'ai_forget' => ['ai-forget'],
         'alerts_test' => ['alerts-test'],
@@ -257,6 +263,9 @@ switch ($page) {
         break;
     case 'widget':
         page_widget();
+        break;
+    case 'files':
+        page_files();
         break;
     case 'fbpoll': // вызывается страницей в фоне: проверяет, не ответил ли разработчик
         header('Content-Type: application/json');
@@ -379,11 +388,13 @@ function layout(string $title, string $active, string $body, string $intro = '')
     <?php endforeach; ?>
   </nav>
   <?php $fbFrom = e(rawurlencode(substr((string) preg_replace('/[^a-z0-9_]/i', '', (string) ($_GET['p'] ?? 'overview')), 0, 30))); $fbNew = fb_unread(); ?>
+  <?php if (can('viewer')): ?>
   <div class="side-tools">
     <a class="btn icon-btn" href="?p=feedback&amp;new=bug&amp;from=<?= $fbFrom ?>" title="Сообщить об ошибке" aria-label="Сообщить об ошибке"><?= icon('bug', 'rose', 22) ?></a>
     <a class="btn icon-btn" href="?p=feedback&amp;new=idea&amp;from=<?= $fbFrom ?>" title="Предложить идею" aria-label="Предложить идею"><?= icon('bulb', 'amber', 22) ?></a>
     <a class="fb-new" id="fb-new" href="?p=feedback"<?= $fbNew ? '' : ' hidden' ?>>Сообщение разработчика<?= $fbNew > 1 ? ': ' . $fbNew : '' ?></a>
   </div>
+  <?php endif; ?>
   <form method="post" action="?p=logout" class="user">
     <input type="hidden" name="csrf" value="<?= e($_SESSION['csrf']) ?>">
     <span class="avatar" aria-hidden="true"><?= e(mb_strtoupper(mb_substr((string) $_SESSION['user'], 0, 1))) ?></span>
@@ -392,7 +403,7 @@ function layout(string $title, string $active, string $body, string $intro = '')
   </form>
 </aside>
 <main>
-  <?php $helpId = ($_GET['p'] ?? '') === 'site' ? 'sitepage' : (PAGE_HELP[$active] ?? (PAGE_HELP[(string) ($_GET['p'] ?? '')] ?? '')); ?>
+  <?php $helpId = ($_GET['p'] ?? '') === 'site' ? 'sitepage' : (($_GET['p'] ?? '') === 'files' ? 'files' : PAGE_HELP[$active] ?? (PAGE_HELP[(string) ($_GET['p'] ?? '')] ?? ''))); ?>
   <h1><?= e($title) ?><?php if ($helpId !== ''): ?> <button type="button" class="help-btn" data-help="<?= e($helpId) ?>" title="Как пользоваться этим разделом" aria-label="Как пользоваться этим разделом">?</button><?php endif; ?></h1>
   <?php if (count($tabs) > 1): ?><div class="tabs" role="tablist">
     <?php foreach ($tabs as $id => $label): ?><a role="tab" href="<?= tab_url((string) $id) ?>"<?= $id === $active ? ' class="on" aria-selected="true"' : '' ?>><?= e($label) ?></a><?php endforeach; ?>
@@ -614,6 +625,12 @@ function page_domains(): void
         return;
     }
     $list = $sites['data'];
+    if (can_site()) { // владелец сайта видит только свои сайты
+        $mine = my_sites();
+        $list = array_values(array_filter($list, function ($s) use ($mine) {
+            return in_array($s['domain'], $mine, true);
+        }));
+    }
     usort($list, function ($a, $b) {
         return strcmp($a['domain'], $b['domain']);
     });
@@ -631,7 +648,7 @@ function page_domains(): void
             $soon[$site['group'] ?? $site['domain']] = (int) ($st[2] ?? 0);
         }
     }
-    if ($soon) {
+    if ($soon && can('viewer')) {
         $min = min($soon);
         echo '<a class="notice ' . ($min <= 7 ? 'bad' : 'warn') . '" href="?p=ssl">' . icon('lock', $min <= 7 ? 'rose' : 'amber', 22) . '<span><b>' . ($min < 0 ? 'Сертификат истёк.' : 'Сертификат истекает через ' . $min . ' дн.')
             . '</b>' . (count($soon) > 1 ? ' Внимания требуют сертификатов: ' . count($soon) . '.' : '') . '</span><span class="go">Перейти к SSL →</span></a>';
@@ -880,6 +897,31 @@ function page_site(string $domain): void
 
 /* ---------- Базы данных ---------- */
 
+/** Блок «Таблицы и данные»: включение Adminer и вход в него. */
+function dbtool_block(): void
+{
+    $dt = helper_json(['dbtool-state'])['data'] ?? ['on' => false];
+    echo '<section class="panel" id="dbtool"><h2>Таблицы и данные</h2>';
+    if (!empty($dt['on'])) {
+        echo '<p>Просмотр и правка таблиц, запросы SQL, импорт и экспорт. Откроется в новой вкладке; имя и пароль пользователя базы вводятся там.</p>'
+            . (empty($dt['alive']) ? '<p class="alert">Служба не отвечает. Нажмите «Обновить Adminer»: она будет установлена заново.</p>' : '')
+            . (!empty($dt['newer']) ? '<p class="alert">Вышел Adminer ' . e((string) $dt['latest']) . ', у вас ' . e((string) $dt['version']) . '. Обновите: в новых версиях закрывают уязвимости.</p>' : '')
+            . '<div class="fb-actions"><a class="btn primary" href="/dbtool.php" target="_blank" rel="noopener">Открыть базы данных ↗</a>';
+        if (can('admin')) {
+            echo action_btn('', 'dbtool_setup', '', 'Обновить Adminer', 'Обновление Adminer', 'Панель скачает последнюю версию Adminer с GitHub и перезапустит его службу. Базы данных не затрагиваются.')
+                . action_btn('', 'dbtool_off', '', 'Выключить', 'Выключить работу с таблицами', 'Служба Adminer будет остановлена, программа удалена с сервера. Базы данных не затрагиваются.');
+        }
+        echo '<span class="muted">Adminer ' . e((string) ($dt['version'] ?? '')) . '</span></div>';
+    } else {
+        echo '<p>Просмотр и правка таблиц, запросы SQL, импорт и экспорт через Adminer — аналог phpMyAdmin в одном файле.</p>'
+            . '<p class="muted">Adminer работает отдельной службой от пользователя без прав и открывается только после входа в панель: снаружи его адреса не существует.</p>'
+            . (can('admin') ? '<p>' . action_btn('primary', 'dbtool_setup', '', 'Включить работу с таблицами', 'Работа с таблицами (Adminer)',
+                'Панель скачает последнюю версию Adminer с GitHub (сборка только для MySQL и MariaDB, около 400 КБ) и запустит его отдельной службой без прав. Если у PHP нет модуля MySQL, он будет установлен. Занимает до минуты.') . '</p>'
+                : '<p class="muted">Включить может администратор панели.</p>');
+    }
+    echo '</section>';
+}
+
 function page_databases(): void
 {
     $result = null;
@@ -894,6 +936,7 @@ function page_databases(): void
     $dumps = helper_json(['dumps']);
     ob_start();
     echo form_result($result);
+    dbtool_block();
     echo '<section class="panel"><h2>Базы данных</h2>';
     if (isset($dbs['error'])) {
         echo '<p class="alert">' . nl2br(e($dbs['error'])) . '</p>';
@@ -1004,7 +1047,7 @@ function help_body(): void
 {
     ?>
 <nav class="toc">
-  <a href="#all"><b>Все возможности</b></a><a href="#license">Лицензия</a><a href="#update">Обновление панели</a><a href="#speed">Скорость панели</a><a href="#access">Доступ по домену и 2FA</a><a href="#overview">Обзор и графики</a><a href="#analytics">Аналитика</a><a href="#widget">ИИ-виджет для сайтов</a><a href="#ai">ИИ-помощник</a><a href="#alerts">Оповещения</a><a href="#feedback">Ошибки и идеи</a><a href="#sitepage">Сайты</a><a href="#ssl">SSL-сертификаты</a><a href="#shared">Общие сертификаты</a><a href="#wildcard">Wildcard-сертификаты</a><a href="#newsite">Новый сайт</a>
+  <a href="#all"><b>Все возможности</b></a><a href="#license">Лицензия</a><a href="#update">Обновление панели</a><a href="#speed">Скорость панели</a><a href="#access">Доступ по домену и 2FA</a><a href="#overview">Обзор и графики</a><a href="#analytics">Аналитика</a><a href="#widget">ИИ-виджет для сайтов</a><a href="#ai">ИИ-помощник</a><a href="#alerts">Оповещения</a><a href="#feedback">Ошибки и идеи</a><a href="#sitepage">Сайты</a><a href="#files">Файлы сайта</a><a href="#ssl">SSL-сертификаты</a><a href="#shared">Общие сертификаты</a><a href="#wildcard">Wildcard-сертификаты</a><a href="#newsite">Новый сайт</a>
   <a href="#editor">Редактор настроек</a><a href="#git">Git</a><a href="#scan">Проверка файлов</a><a href="#protect">Защита сервера</a><a href="#db">Базы данных</a><a href="#backups">Резервные копии</a><a href="#cron">Планировщик</a><a href="#ftp">FTP</a><a href="#mail">Почта</a><a href="#dnshelp">DNS</a><a href="#services">Службы и сервер</a><a href="#vuln">Уязвимости и обновления</a><a href="#security">Доступ к панели</a><a href="#trouble">Если что-то не работает</a>
 </nav>
 
@@ -1299,7 +1342,31 @@ function help_body(): void
   <li>Каждая прежняя версия файла сохраняется в <span class="mono">/var/backups/dewiar-panel/configs</span>.</li>
 </ul></section>
 
+<section class="panel help" id="files"><h2>Файлы сайта</h2>
+<p>Кнопка «Файлы» на странице сайта. Это файловый менеджер: всё, что обычно делают по FTP, прямо в панели.</p>
+<ul>
+  <li><b>Открыть</b>: нажатие на папку открывает её, на текстовый файл (до 1,5 МБ) — редактор, на остальные файлы — скачивание.</li>
+  <li><b>Загрузить</b>: кнопка «Загрузить файлы» или перетащите файлы в окно. Один файл до 30 МБ; большие файлы загружайте по FTP.</li>
+  <li><b>В строке файла</b>: скачать, переименовать, сменить права, удалить; у архивов — распаковать (.zip, .tar.gz, .tgz, .tar) в ту же папку.</li>
+  <li><b>Отметьте несколько строк</b>, чтобы удалить их или собрать в архив.</li>
+  <li><b>Права</b> задаются тремя цифрами: обычно 644 для файлов и 755 для папок.</li>
+  <li>Удаление необратимо: корзины нет. Перед большими изменениями сделайте резервную копию.</li>
+</ul>
+<h3>Чьими правами это делается</h3>
+<p>Все действия выполняются от системного пользователя сайта, а не от администратора сервера: так же, как если бы владелец зашёл по FTP. Выйти за пределы папки сайта нельзя. Если папка не открывается или в неё нельзя писать, значит у пользователя сайта нет на неё прав; панель их не обходит.</p>
+<p>Если сайт отдаёт подпапку вроде <span class="mono">public</span>, менеджер открывает папку сайта целиком: код и настройки лежат уровнем выше.</p></section>
+
 <section class="panel help" id="db"><h2>Базы данных</h2>
+<h3>Таблицы и данные</h3>
+<ul>
+  <li>Блок «Таблицы и данные» открывает Adminer: просмотр и правка таблиц, запросы SQL, импорт и экспорт. Это аналог phpMyAdmin.</li>
+  <li>Включает его администратор кнопкой «Включить работу с таблицами»: панель скачивает последнюю версию с GitHub, сборку только для MySQL и MariaDB.</li>
+  <li>Имя и пароль пользователя базы вводятся в самом Adminer. Панель их не знает и не хранит.</li>
+  <li>Adminer работает отдельной службой от пользователя без прав и открывается только после входа в панель. Адреса, по которому его можно найти снаружи, нет.</li>
+  <li>Панель раз в сутки проверяет, не вышла ли новая версия, и напоминает обновить: в Adminer регулярно закрывают уязвимости.</li>
+  <li>Файл для импорта через Adminer — до 32 МБ. Большие дампы восстанавливайте кнопкой «Восстановить» ниже.</li>
+</ul>
+<h3>Дампы</h3>
 <ul>
   <li><b>Сделать дамп</b> создаёт полную копию базы. Сайт при этом продолжает работать.</li>
   <li>Дампы хранятся на сервере в <span class="mono">/var/backups/dewiar-panel</span>. Скачивайте важные копии к себе.</li>
@@ -2274,6 +2341,8 @@ function search_index(): array
         ['Новый сайт', 'Сайты', '?p=newsite', 'newsite', 'создать добавить домен php статический прокси'],
         ['Wildcard-сертификат', 'Сайты', '?p=help#wildcard', 'help', 'маска поддомены txt dns звёздочка'],
         ['Скорость панели: почему страница открывалась долго', 'Настройки', '?p=settings#speed', 'settings', 'медленно тормозит долго открывается зависает скорость ждать'],
+        ['Файлы сайта: файловый менеджер', 'Справка', '?p=help#files', 'help', 'файлы файловый менеджер загрузить скачать редактировать права распаковать архив ftp'],
+        ['Таблицы и данные (Adminer)', 'Данные', '?p=databases#dbtool', 'databases', 'adminer phpmyadmin таблицы sql запрос импорт экспорт база'],
         ['Общий сертификат на несколько сайтов', 'Сайты', '?p=ssl#shared', 'ssl', 'wildcard вилкард поддомены один сертификат на все продлить общий маска'],
         ['Версия PHP сайта', 'Сайты', '?p=domains', 'config', 'сменить php настройки сайта конфигурация nginx apache редактор'],
         ['Приложения: WordPress', 'Сайты', '?p=apps', 'apps', 'установить вордпресс cms одной кнопкой блог'],
@@ -2326,10 +2395,19 @@ function search_index(): array
     }
     $sites = helper_json_cached(['sites'], 300);
     foreach ($sites['data'] ?? [] as $site) {
+        if (!site_access((string) $site['domain'], 'viewer')) {
+            continue; // владелец сайта находит поиском только свои сайты
+        }
+        $idx[] = ['t' => $site['domain'], 's' => 'Сайт: страница сайта', 'u' => '?p=site&d=' . rawurlencode($site['domain']), 'k' => '', 'd' => 1];
+        if (site_access((string) $site['domain']) && !empty($site['root'])) {
+            $idx[] = ['t' => $site['domain'], 's' => 'Сайт: файлы', 'u' => '?p=files&d=' . rawurlencode($site['domain']), 'k' => 'файловый менеджер загрузить', 'd' => 1];
+        }
         if (can('manager')) {
             $idx[] = ['t' => $site['domain'], 's' => 'Сайт: настройки', 'u' => '?p=config&d=' . rawurlencode($site['domain']), 'k' => '', 'd' => 1];
         }
-        $idx[] = ['t' => $site['domain'], 's' => 'Сайт: аналитика', 'u' => '?p=analytics&d=' . rawurlencode($site['domain']), 'k' => '', 'd' => 1];
+        if (can('viewer')) {
+            $idx[] = ['t' => $site['domain'], 's' => 'Сайт: аналитика', 'u' => '?p=analytics&d=' . rawurlencode($site['domain']), 'k' => '', 'd' => 1];
+        }
     }
     return $idx;
 }

@@ -1,0 +1,258 @@
+<?php
+/**
+ * Файловый менеджер сайта и работа с базами данных (Adminer).
+ *
+ * Файловый менеджер: помощник только определяет папку сайта и её владельца, а сами операции выполняет
+ * отдельная программа от этого владельца (app/lib/fm_worker.php), не от root.
+ *
+ * Adminer: чужая программа, поэтому она работает отдельной службой от пользователя без прав и слушает только
+ * 127.0.0.1. Снаружи к ней нет адреса: панель пускает к ней только вошедшего пользователя.
+ */
+declare(strict_types=1);
+
+const FM_WORKER    = '/opt/dewiar-panel/lib/fm_worker.php';
+const DBTOOL_DIR   = '/var/lib/dewiar-dbtool';
+const DBTOOL_USER  = 'dewiar-dbtool';
+const DBTOOL_UNIT  = '/etc/systemd/system/dewiar-dbtool.service';
+const DBTOOL_PORT  = 18894;
+
+/* ---------- Файловый менеджер ---------- */
+
+/** Папка сайта и пользователь, от которого с ней работать: [папка, пользователь]. */
+function fm_target(string $domain): array
+{
+    $domain = strtolower($domain);
+    $sites = load_sites(false);
+    if (!isset($sites[$domain]) || $domain[0] === '*') {
+        fm_fail('Домен не найден в конфигурации nginx');
+    }
+    $root = (string) ($sites[$domain]['root'] ?? '');
+    $real = $root !== '' ? realpath($root) : false;
+    if ($real === false || !is_dir($real)) {
+        fm_fail('У этого сайта нет папки с файлами на сервере (например, сайт передаёт запросы другому приложению).');
+    }
+    $base = $real;
+    $parent = dirname($real);
+    // Если сайт отдаёт подпапку вроде public, показываем папку сайта целиком: код и настройки лежат уровнем выше
+    if (in_array(basename($real), ['public', 'public_html', 'web', 'htdocs', 'dist', 'build'], true) && substr_count($parent, '/') >= 3
+        && fileowner($parent) === fileowner($real) && fileowner($real) !== 0) {
+        $base = $parent;
+    }
+    if (substr_count($base, '/') < 2 || in_array($base, ['/etc', '/root', '/usr', '/var', '/home', '/opt', '/srv', '/var/www', '/var/lib', '/usr/share'], true)) {
+        fm_fail('Папка сайта ' . $base . ' общая для сервера: открывать её в файловом менеджере небезопасно.');
+    }
+    $uid = (int) fileowner($base);
+    $user = '';
+    if ($uid !== 0 && function_exists('posix_getpwuid')) {
+        $user = (string) (posix_getpwuid($uid)['name'] ?? '');
+    }
+    if ($user === '') { // папка принадлежит root: работаем от пользователя веб-сервера, изменить он сможет только то, что ему разрешено
+        foreach (['www-data', 'nginx', 'nobody'] as $u) {
+            if (function_exists('posix_getpwnam') && posix_getpwnam($u)) {
+                $user = $u;
+                break;
+            }
+        }
+    }
+    if ($user === '' || $user === 'root') {
+        fm_fail('Не удалось определить пользователя сайта.');
+    }
+    return [$base, $user];
+}
+
+function fm_fail(string $msg): void
+{
+    echo json_encode(['ok' => false, 'error' => $msg], JSON_UNESCAPED_UNICODE);
+    exit(1);
+}
+
+/** Одна операция файлового менеджера: параметры в аргументе, содержимое файла при необходимости в stdin, ответ в stdout. */
+function fm_run(string $domain, string $b64): void
+{
+    $a = json_decode((string) base64_decode($b64, true), true);
+    if (!is_array($a) || !in_array($a['op'] ?? '', ['list', 'stat', 'get', 'read', 'write', 'put', 'mkdir', 'newfile', 'rename', 'delete', 'chmod', 'extract', 'pack'], true)) {
+        fm_fail('Неизвестная операция');
+    }
+    [$base, $user] = fm_target($domain);
+    $a['base'] = $base; // папку задаёт помощник, а не страница панели
+    $cmd = ['runuser', '-u', $user, '--', PHP_BINARY, '-d', 'open_basedir=', '-d', 'disable_functions=', '-d', 'memory_limit=256M', '-d', 'display_errors=0', FM_WORKER,
+        base64_encode((string) json_encode($a, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES))];
+    $p = @proc_open($cmd, [0 => STDIN, 1 => STDOUT, 2 => ['file', '/dev/null', 'w']], $pipes, '/');
+    if (!is_resource($p)) {
+        fm_fail('Не удалось запустить файловый менеджер от пользователя ' . $user);
+    }
+    exit(proc_close($p));
+}
+
+/* ---------- Загрузка файлов из интернета ---------- */
+
+/** Скачивает адрес в файл: напрямую, при неудаче через прокси, заданный для ИИ-помощника. Возвращает текст ошибки или ''. */
+function net_fetch(string $url, string $dest, array $headers = []): string
+{
+    $args = ['curl', '-fsSL', '--max-time', '120', '--connect-timeout', '12', '-o', $dest];
+    foreach ($headers as $h) {
+        array_push($args, '-H', $h);
+    }
+    $rc = run(array_merge($args, [$url]), $out);
+    $proxy = function_exists('ai_cfg') ? (string) (ai_cfg()['proxy'] ?? '') : '';
+    if ($rc !== 0 && $proxy !== '') {
+        $k = (string) tempnam(sys_get_temp_dir(), 'dwk');
+        chmod($k, 0600);
+        file_put_contents($k, 'proxy = "' . addcslashes($proxy, "\\\"") . "\"\n");
+        $rc = run(array_merge($args, ['-K', $k, $url]), $out);
+        @unlink($k);
+    }
+    return $rc === 0 ? '' : (trim((string) $out) !== '' ? mb_substr(trim((string) $out), -300) : 'нет ответа');
+}
+
+/* ---------- Adminer ---------- */
+
+function dbtool_alive(): bool
+{
+    $ctx = stream_context_create(['http' => ['timeout' => 3, 'ignore_errors' => true]]);
+    return stripos((string) @file_get_contents('http://127.0.0.1:' . DBTOOL_PORT . '/dbtool.php', false, $ctx, 0, 4000), 'adminer') !== false;
+}
+
+/** Номер последней версии Adminer и адрес сборки только для MySQL: [версия, адрес] или ['', причина]. */
+function dbtool_latest(): array
+{
+    $tmp = (string) tempnam(sys_get_temp_dir(), 'dwa');
+    $err = net_fetch('https://api.github.com/repos/vrana/adminer/releases/latest', $tmp, ['Accept: application/vnd.github+json', 'User-Agent: DewiarServerPanel']);
+    $d = json_decode((string) @file_get_contents($tmp), true);
+    @unlink($tmp);
+    if ($err !== '' || !is_array($d) || !preg_match('/^v?(\d+\.\d+(\.\d+)?)$/', (string) ($d['tag_name'] ?? ''), $m)) {
+        // Запросы к api.github.com ограничены по числу в час: узнаём версию по адресу, на который ведёт страница последнего выпуска
+        $m = null;
+        foreach (array_unique(['', function_exists('ai_cfg') ? (string) (ai_cfg()['proxy'] ?? '') : '']) as $proxy) {
+            $k = (string) tempnam(sys_get_temp_dir(), 'dwk');
+            chmod($k, 0600);
+            file_put_contents($k, $proxy !== '' ? 'proxy = "' . addcslashes($proxy, "\\\"") . "\"\n" : '');
+            run(['curl', '-sS', '-K', $k, '--max-time', '20', '-o', '/dev/null', '-w', '%{redirect_url}', 'https://github.com/vrana/adminer/releases/latest'], $loc);
+            @unlink($k);
+            if (preg_match('~/releases/tag/v?(\d+\.\d+(\.\d+)?)$~', trim((string) $loc), $m)) {
+                break;
+            }
+        }
+        if (!$m) {
+            return ['', $err !== '' ? $err : 'GitHub ответил не так, как ожидалось'];
+        }
+        $d = [];
+    }
+    $ver = $m[1];
+    $url = "https://github.com/vrana/adminer/releases/download/v$ver/adminer-$ver-mysql.php";
+    foreach ((array) ($d['assets'] ?? []) as $as) {
+        if (($as['name'] ?? '') === "adminer-$ver-mysql.php" && preg_match('~^https://github\.com/vrana/adminer/releases/download/~', (string) ($as['browser_download_url'] ?? ''))) {
+            $url = (string) $as['browser_download_url'];
+        }
+    }
+    return [$ver, $url];
+}
+
+function dbtool_state(): array
+{
+    $ver = trim((string) @file_get_contents(DBTOOL_DIR . '/version'));
+    $latest = trim((string) @file_get_contents(DBTOOL_DIR . '/latest'));
+    $on = is_file(DBTOOL_DIR . '/www/dbtool.php') && is_file(DBTOOL_UNIT);
+    return ['on' => $on, 'version' => $ver, 'latest' => $latest, 'newer' => $on && $ver !== '' && $latest !== '' && version_compare($latest, $ver, '>'), 'alive' => $on ? dbtool_alive() : false];
+}
+
+/** Ставит или обновляет Adminer и запускает его службу. */
+function dbtool_setup(): void
+{
+    run([PHP_BINARY, '-m'], $mods);
+    if (!preg_match('/^(mysqli|pdo_mysql)$/mi', (string) $mods)) {
+        $pkg = 'php' . PHP_MAJOR_VERSION . '.' . PHP_MINOR_VERSION . '-mysql';
+        echo "Для работы с базами PHP нужен модуль MySQL. Устанавливаю пакет $pkg…\n";
+        apt_install([$pkg]);
+    }
+    [$ver, $url] = dbtool_latest();
+    if ($ver === '') {
+        fail("Не удалось узнать последнюю версию Adminer на GitHub: $url\nПроверьте, что сервер выходит в интернет, или укажите прокси в разделе «ИИ-помощник» → «Подключение».");
+    }
+    echo "Скачиваю Adminer $ver (сборка только для MySQL и MariaDB)…\n";
+    $tmp = (string) tempnam(sys_get_temp_dir(), 'dwa');
+    $err = net_fetch($url, $tmp);
+    $code = (string) @file_get_contents($tmp);
+    if ($err !== '' || strlen($code) < 100000 || strlen($code) > 3000000 || strpos($code, '<?php') !== 0 || stripos($code, 'adminer') === false || run([PHP_BINARY, '-l', $tmp], $lint) !== 0) {
+        @unlink($tmp);
+        fail('Не удалось скачать Adminer' . ($err !== '' ? ": $err" : ': файл не похож на Adminer, установка отменена.'));
+    }
+    if (function_exists('posix_getpwnam') && !posix_getpwnam(DBTOOL_USER)
+        && run(['useradd', '--system', '--home-dir', DBTOOL_DIR, '--shell', '/usr/sbin/nologin', DBTOOL_USER], $out) !== 0) {
+        @unlink($tmp);
+        fail("Не удалось создать пользователя для службы:\n" . trim((string) $out));
+    }
+    foreach ([DBTOOL_DIR => 0755, DBTOOL_DIR . '/www' => 0755, DBTOOL_DIR . '/sessions' => 0700] as $d => $mode) {
+        if (!is_dir($d)) {
+            mkdir($d, $mode, true);
+        }
+        chmod($d, $mode);
+    }
+    // Код программы принадлежит root: сама служба изменить его не может
+    rename($tmp, DBTOOL_DIR . '/www/dbtool.php');
+    chown(DBTOOL_DIR . '/www/dbtool.php', 'root');
+    chmod(DBTOOL_DIR . '/www/dbtool.php', 0644);
+    file_put_contents(DBTOOL_DIR . '/version', $ver);
+    file_put_contents(DBTOOL_DIR . '/latest', $ver);
+    if (function_exists('posix_getpwnam') && posix_getpwnam(DBTOOL_USER)) {
+        run(['chown', '-R', DBTOOL_USER . ':' . DBTOOL_USER, DBTOOL_DIR . '/sessions'], $o);
+    }
+    $unit = "[Unit]\nDescription=Dewiar Server Panel: работа с базами данных (Adminer)\nAfter=network.target\n\n[Service]\nUser=" . DBTOOL_USER . "\nGroup=" . DBTOOL_USER . "\nEnvironment=PHP_CLI_SERVER_WORKERS=3\n"
+        . 'ExecStart=' . PHP_BINARY . ' -d display_errors=0 -d log_errors=1 -d memory_limit=256M -d post_max_size=40M -d upload_max_filesize=32M -d max_execution_time=300 -d session.save_path=' . DBTOOL_DIR
+        . '/sessions -S 127.0.0.1:' . DBTOOL_PORT . ' -t ' . DBTOOL_DIR . "/www\n"
+        . "Restart=on-failure\nRestartSec=3\nNoNewPrivileges=yes\nProtectSystem=full\nProtectHome=yes\nPrivateTmp=yes\n\n[Install]\nWantedBy=multi-user.target\n";
+    file_put_contents(DBTOOL_UNIT, $unit);
+    run(['systemctl', 'daemon-reload'], $o);
+    run(['systemctl', 'enable', 'dewiar-dbtool'], $o);
+    run(['systemctl', 'restart', 'dewiar-dbtool'], $out);
+    for ($i = 0; $i < 12 && !dbtool_alive(); $i++) {
+        usleep(400000);
+    }
+    if (!dbtool_alive()) {
+        run(['journalctl', '-u', 'dewiar-dbtool', '-n', '10', '--no-pager', '-o', 'cat'], $log);
+        fail("Adminer $ver установлен, но его служба не отвечает.\n" . mb_substr(trim((string) $out . "\n" . (string) $log), -700));
+    }
+    echo "Готово: Adminer $ver работает. Открывается кнопкой «Открыть базы данных», только после входа в панель.\n";
+}
+
+function dbtool_off(): void
+{
+    run(['systemctl', 'disable', '--now', 'dewiar-dbtool'], $o);
+    @unlink(DBTOOL_UNIT);
+    run(['systemctl', 'daemon-reload'], $o);
+    @unlink(DBTOOL_DIR . '/www/dbtool.php');
+    echo "Adminer выключен и удалён с сервера. Базы данных не затронуты.\n";
+}
+
+/** Раз в сутки узнаёт, не вышла ли новая версия Adminer: панель покажет напоминание. */
+function dbtool_check(): void
+{
+    $stamp = DBTOOL_DIR . '/checked';
+    if (!is_file(DBTOOL_DIR . '/www/dbtool.php') || (is_file($stamp) && time() - filemtime($stamp) < 86400)) {
+        return;
+    }
+    touch($stamp);
+    [$ver] = dbtool_latest();
+    if ($ver !== '') {
+        file_put_contents(DBTOOL_DIR . '/latest', $ver);
+    }
+}
+
+function tools_dispatch(string $cmd, array $argv): bool
+{
+    switch ($cmd) {
+        case 'fm':
+            fm_run((string) ($argv[2] ?? ''), (string) ($argv[3] ?? ''));
+            return true;
+        case 'dbtool-state':
+            echo json_encode(dbtool_state(), JSON_UNESCAPED_UNICODE);
+            return true;
+        case 'dbtool-setup':
+            dbtool_setup();
+            return true;
+        case 'dbtool-off':
+            dbtool_off();
+            return true;
+    }
+    return false;
+}
