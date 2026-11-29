@@ -992,6 +992,104 @@ function diag_bundle(array $opt): array
     return $d;
 }
 
+/* ---------- Снимки сайтов для карточек ---------- */
+
+function shot_dir(): string
+{
+    $panel = is_file(PANEL_CFG) ? (array) (include PANEL_CFG) : [];
+    $d = (string) ($panel['data_dir'] ?? '/var/lib/dewiar-panel') . '/shots';
+    if (!is_dir($d)) {
+        mkdir($d, 0755, true);
+    }
+    return $d;
+}
+
+function shot_browser(): ?string
+{
+    return which(['chromium', 'chromium-browser', 'google-chrome', 'google-chrome-stable']);
+}
+
+/**
+ * Снимок главной страницы сайта. Браузер запускается от пользователя nobody, а не от root и не от панели:
+ * страница сайта — чужое содержимое, и у процесса, который её открывает, не должно быть никаких прав.
+ */
+function site_shot(string $domain, bool $quiet = false): bool
+{
+    $sites = load_sites(false);
+    $domain = strtolower($domain);
+    if (!isset($sites[$domain])) {
+        if (!$quiet) {
+            fail('Домен не найден в конфигурации nginx');
+        }
+        return false;
+    }
+    $bin = shot_browser();
+    if (!$bin) {
+        if (!$quiet) {
+            fail("Чтобы делать снимки сайтов, на сервере нужен браузер Chromium.\nУстановите его: apt install chromium  (в Ubuntu: apt install chromium-browser)\nИли попросите ИИ-помощника: «установи chromium для снимков сайтов».");
+        }
+        return false;
+    }
+    $tmp = sys_get_temp_dir() . '/dewiar-shot-' . bin2hex(random_bytes(6));
+    mkdir($tmp, 0700);
+    @chown($tmp, 'nobody');
+    $url = ($sites[$domain]['ssl'] ? 'https://' : 'http://') . $domain . '/';
+    $ok = false;
+    $log = '';
+    foreach ([[], ['--no-sandbox']] as $extra) { // второй вариант — для серверов, где изоляция браузера недоступна (контейнеры)
+        run(array_merge(['timeout', '-k', '5', '50', 'runuser', '-u', 'nobody', '--', 'env', 'HOME=' . $tmp, 'XDG_RUNTIME_DIR=' . $tmp, 'XDG_CONFIG_HOME=' . $tmp, 'XDG_CACHE_HOME=' . $tmp,
+            $bin, '--headless=new', '--disable-gpu', '--hide-scrollbars', '--no-first-run', '--disable-extensions', '--mute-audio', '--disable-dev-shm-usage', '--ignore-certificate-errors',
+            '--user-data-dir=' . $tmp . '/profile', '--window-size=1280,800', '--force-device-scale-factor=0.5', '--virtual-time-budget=8000', '--screenshot=' . $tmp . '/shot.png'], $extra, [$url]), $log);
+        if (is_file("$tmp/shot.png") && filesize("$tmp/shot.png") > 1500) {
+            $ok = true;
+            break;
+        }
+    }
+    if ($ok) {
+        $to = shot_dir() . "/$domain.png";
+        copy("$tmp/shot.png", $to);
+        chmod($to, 0644);
+    }
+    run(['rm', '-rf', '--', $tmp]);
+    if (!$ok && !$quiet) {
+        fail("Браузер не смог сделать снимок $url.\n" . mb_substr(trim((string) $log), -600));
+    }
+    return $ok;
+}
+
+/** Обновление снимков всех сайтов: запускается раз в сутки в фоне. */
+function site_shots_all(): void
+{
+    if (!shot_browser()) {
+        return;
+    }
+    $n = 0;
+    foreach (array_keys(load_sites(false)) as $domain) {
+        $f = shot_dir() . "/$domain.png";
+        if ($n < 80 && (!is_file($f) || time() - filemtime($f) > 20 * 3600)) {
+            site_shot((string) $domain, true);
+            $n++;
+        }
+    }
+    foreach (glob(shot_dir() . '/*.png') ?: [] as $f) { // снимки удалённых сайтов убираем
+        if (time() - filemtime($f) > 14 * 86400) {
+            @unlink($f);
+        }
+    }
+    echo "Снимков обновлено: $n\n";
+}
+
+/** Раз в сутки запускает обновление снимков отдельной задачей, чтобы не задерживать проверки. */
+function site_shots_schedule(): void
+{
+    $stamp = shot_dir() . '/.last';
+    if (!shot_browser() || (is_file($stamp) && time() - filemtime($stamp) < 86400)) {
+        return;
+    }
+    touch($stamp);
+    run(['systemd-run', '--no-block', '--collect', '--unit', 'dewiar-shots-' . time(), '/usr/local/sbin/dewiar-helper', 'site-shots-all'], $o);
+}
+
 /* ---------- Разбор команд ---------- */
 
 function ext_dispatch(string $cmd, array $argv): bool
@@ -1041,6 +1139,13 @@ function ext_dispatch(string $cmd, array $argv): bool
             return true;
         case 'git-info':
             echo json_encode(git_info($a(2)), $json);
+            return true;
+        case 'site-shot':
+            site_shot($a(2));
+            echo "Снимок сайта обновлён.\n";
+            return true;
+        case 'site-shots-all':
+            site_shots_all();
             return true;
         case 'git-list':
             echo json_encode(git_list(), $json);

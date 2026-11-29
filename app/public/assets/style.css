@@ -434,3 +434,17 @@ table.ref tr.ref-group th { padding-top: 20px; border-top: 0; color: var(--accen
 .shared-cert { padding: 14px 0 4px; border-top: 1px solid #d8dee7; } .shared-cert:first-of-type { border-top: 0; }
 .shared-cert header { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; } .shared-cert h3 { margin: 0; font-size: 1.05rem; font-family: ui-monospace, Menlo, Consolas, monospace; }
 .shared-note { font-size: .88rem; color: var(--muted); margin: 10px 0 0; }
+/* Превью сайтов и страница сайта */
+.thumb { display: grid; place-items: center; aspect-ratio: 16 / 10; border-radius: 14px; overflow: hidden; box-shadow: var(--down); background: linear-gradient(135deg, #dfe6f0, #eef2f7); }
+.thumb img { width: 100%; height: 100%; object-fit: cover; object-position: top; display: block; }
+.thumb b { font-size: 2.4rem; font-weight: 800; color: #b6c0cf; }
+.card-thumb { display: block; margin-bottom: 14px; } .card-thumb:hover .thumb { box-shadow: var(--up-sm); }
+.card h3 .ext { font-size: .85rem; font-weight: 400; color: var(--muted); margin-left: 4px; }
+.site-head { display: grid; grid-template-columns: minmax(260px, 420px) 1fr; gap: 26px; align-items: start; }
+.site-head .thumb b { font-size: 4rem; }
+.site-title { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-size: 1.15rem; font-weight: 650; margin-bottom: 12px; }
+.site-facts dl { display: grid; grid-template-columns: auto 1fr; gap: 7px 16px; margin: 12px 0 16px; } .site-facts dt { color: var(--muted); } .site-facts dd { margin: 0; overflow-wrap: anywhere; }
+.site-actions { display: flex; gap: 10px; flex-wrap: wrap; }
+.site-nums { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 14px; margin-bottom: 16px; }
+.site-nums div { display: flex; flex-direction: column; } .site-nums b { font-size: 1.5rem; letter-spacing: -.02em; } .site-nums span { color: var(--muted); font-size: .86rem; }
+@media (max-width: 900px) { .site-head { grid-template-columns: 1fr; } }

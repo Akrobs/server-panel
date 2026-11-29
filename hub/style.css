@@ -67,14 +67,14 @@ main { max-width: 1180px; }
 .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 18px; margin-bottom: 24px; }
 .stat { border-radius: 18px; box-shadow: var(--up-sm); padding: 16px 18px; display: flex; flex-direction: column; gap: 2px; }
 .stat b { font-size: 1.9rem; letter-spacing: -.03em; line-height: 1.1; } .stat span { font-size: .9rem; } .stat small { color: var(--muted); font-size: .76rem; }
-.map-panel { background: #121829; box-shadow: 0 14px 34px rgba(18, 24, 41, .35); padding: 18px 18px 14px; }
-.map-panel .muted { color: #8d9bb8; margin: 8px 4px 0; font-size: .8rem; }
-.world { display: block; width: 100%; height: auto; }
-.world .land { fill: #232c46; stroke: #33405f; stroke-width: .6; }
-.world .pt circle { fill: #2dd4bf; } .world .pt .halo { fill: #2dd4bf; opacity: .22; animation: pulse 2.6s ease-in-out infinite; transform-origin: center; transform-box: fill-box; }
-.world .pt.off circle { fill: #6b7896; } .world .pt.off .halo { animation: none; opacity: .15; }
-.world .pt text { fill: #06231f; font-size: 9px; font-weight: 800; text-anchor: middle; pointer-events: none; }
-@keyframes pulse { 0%, 100% { transform: scale(1); opacity: .22; } 50% { transform: scale(1.5); opacity: .05; } }
+.map-panel { padding: 18px 18px 14px; }
+.map-panel .muted { margin: 10px 4px 0; font-size: .8rem; }
+.world { display: block; width: 100%; height: auto; border-radius: 16px; box-shadow: var(--down); background: linear-gradient(180deg, #e3e8ef, #edf1f6); }
+.world .land { fill: #f7f9fc; stroke: #c3cbd8; stroke-width: .7; filter: drop-shadow(1.2px 1.6px 1.4px rgba(150, 162, 182, .55)); }
+.world .pt circle { fill: var(--accent); stroke: #fff; stroke-width: 1.2; } .world .pt .halo { fill: var(--accent); stroke: none; opacity: .2; animation: pulse 2.6s ease-in-out infinite; transform-origin: center; transform-box: fill-box; }
+.world .pt.off circle { fill: #9aa6b8; } .world .pt.off .halo { animation: none; opacity: .14; }
+.world .pt text { fill: #fff; font-size: 9px; font-weight: 800; text-anchor: middle; pointer-events: none; }
+@keyframes pulse { 0%, 100% { transform: scale(1); opacity: .2; } 50% { transform: scale(1.55); opacity: .04; } }
 @media (prefers-reduced-motion: reduce) { .world .pt .halo { animation: none; } }
 .cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 24px; } .cols .panel { margin-bottom: 24px; }
 .bar-row { display: grid; grid-template-columns: minmax(90px, 1fr) 2fr auto; gap: 10px; align-items: center; padding: 5px 0; font-size: .92rem; }

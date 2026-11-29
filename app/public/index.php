@@ -58,7 +58,7 @@ if ($page === 'logout' && $method === 'POST' && csrf_ok()) {
 
 /** Раздел панели => статья справки, которую открывает кнопка «?» у заголовка. */
 const PAGE_HELP = ['overview' => 'overview', 'ai' => 'ai', 'ai-setup' => 'ai', 'domains' => 'ssl', 'newsite' => 'newsite', 'config' => 'editor', 'apps' => 'apps', 'git' => 'git',
-    'analytics' => 'analytics', 'checks' => 'checks', 'dns' => 'dnshelp', 'ftp' => 'ftp', 'databases' => 'db', 'backups' => 'backups', 'mail' => 'mail', 'services' => 'services',
+    'site' => 'sitepage', 'analytics' => 'analytics', 'checks' => 'checks', 'dns' => 'dnshelp', 'ftp' => 'ftp', 'databases' => 'db', 'backups' => 'backups', 'mail' => 'mail', 'services' => 'services',
     'processes' => 'processes', 'cron' => 'cron', 'docker' => 'docker', 'security' => 'protect', 'security-vuln' => 'vuln', 'security-fw' => 'firewall', 'security-bans' => 'bans',
     'scan' => 'scan', 'settings' => 'access', 'alerts' => 'alerts', 'users' => 'users', 'feedback' => 'feedback'];
 
@@ -141,6 +141,7 @@ if ($page === 'api') {
         'mail_autoclean_off' => ['mail-autoclean-off'],
         'alerts_find_chat' => ['alerts-find-chat'],
         'alerts_disconnect' => ['alerts-disconnect'],
+        'site_shot' => ['site-shot', $arg],
         'ai_forget' => ['ai-forget'],
         'alerts_test' => ['alerts-test'],
         'alerts_run' => ['alerts-run'],
@@ -230,6 +231,12 @@ switch ($page) {
         break;
     case 'alerts':
         page_alerts();
+        break;
+    case 'site':
+        page_site_view();
+        break;
+    case 'shot':
+        page_shot();
         break;
     case 'feedback':
         page_feedback();
@@ -370,7 +377,7 @@ function layout(string $title, string $active, string $body, string $intro = '')
   </form>
 </aside>
 <main>
-  <?php $helpId = PAGE_HELP[$active] ?? (PAGE_HELP[(string) ($_GET['p'] ?? '')] ?? ''); ?>
+  <?php $helpId = ($_GET['p'] ?? '') === 'site' ? 'sitepage' : (PAGE_HELP[$active] ?? (PAGE_HELP[(string) ($_GET['p'] ?? '')] ?? '')); ?>
   <h1><?= e($title) ?><?php if ($helpId !== ''): ?> <button type="button" class="help-btn" data-help="<?= e($helpId) ?>" title="Как пользоваться этим разделом" aria-label="Как пользоваться этим разделом">?</button><?php endif; ?></h1>
   <?php if (count($tabs) > 1): ?><div class="tabs" role="tablist">
     <?php foreach ($tabs as $id => $label): ?><a role="tab" href="<?= tab_url((string) $id) ?>"<?= $id === $active ? ' class="on" aria-selected="true"' : '' ?>><?= e($label) ?></a><?php endforeach; ?>
@@ -632,8 +639,9 @@ function page_domains(): void
         $aliases = array_values(array_diff($site['names'], [$d]));
         $ci = $site['cert_info'] ?? null;
         echo '<article class="card" data-names="' . e(implode(' ', $site['names'])) . '">';
-        echo '<header><h3><a href="https://' . e($d) . '" target="_blank" rel="noopener">' . e($d)
-            . '</a></h3><span class="badge ' . $st[0] . '">' . e($st[1]) . '</span></header>';
+        echo '<a class="card-thumb" href="?p=site&amp;d=' . e(rawurlencode($d)) . '" aria-label="Открыть страницу сайта ' . e($d) . '">' . site_thumb($d) . '</a>';
+        echo '<header><h3><a href="?p=site&amp;d=' . e(rawurlencode($d)) . '">' . e($d) . '</a> <a class="ext" href="' . ($site['ssl'] ? 'https://' : 'http://') . e($d) . '" target="_blank" rel="noopener" title="Открыть сайт в новой вкладке">↗</a>'
+            . '</h3><span class="badge ' . $st[0] . '">' . e($st[1]) . '</span></header>';
         echo '<div class="chips">';
         if (!empty($site['managed'])) {
             echo '<span class="own">Создан в панели</span>';
@@ -1108,6 +1116,16 @@ function help_body(): void
 <p>Обычный сертификат достаточно один раз продлить кнопкой. После этого сервер сам обновляет его примерно за 30 дней до конца срока. Wildcard-сертификаты сами не продлеваются, см. следующий раздел.</p>
 <h3>Как вернуть прежний сертификат</h3>
 <p>Перед первой заменой панель сохраняет исходные файлы рядом, с окончанием <span class="mono">.before-dewiar</span>. Скопируйте их обратно под прежним именем и нажмите «Перечитать конфиг» у nginx.</p></section>
+
+<section class="panel help" id="sitepage"><h2>Страница сайта и снимки</h2>
+<ul>
+  <li>Нажмите на название или картинку сайта на вкладке «Сайты и SSL»: откроется страница, где всё о сайте собрано в одном месте.</li>
+  <li>Вверху: адрес, состояние сертификата, дополнительные имена, обработчик (версия PHP или прокси), каталог с файлами и файлы настроек nginx.</li>
+  <li>Кнопки ведут к настройкам сайта и версии PHP, продлению сертификата, развёртыванию из Git.</li>
+  <li>«Доступность» показывает последнюю проверку и время ответа, «Посещения за сутки» — запросы, посетителей, трафик и ошибки.</li>
+  <li><b>Снимок сайта</b> делает браузер Chromium на самом сервере. Снимки обновляются раз в сутки, кнопка «Обновить снимок» делает это сразу.</li>
+  <li>Если Chromium не установлен, вместо снимка показывается плитка с первой буквой домена. Установить: <span class="mono">apt install chromium</span> или попросите ИИ-помощника.</li>
+</ul></section>
 
 <section class="panel help" id="shared"><h2>Общий сертификат на несколько сайтов</h2>
 <p>Один сертификат может работать сразу на многих сайтах, например <span class="mono">*.example.com</span> на всех поддоменах. Панель находит такие сертификаты сама и показывает их вверху страницы «Сайты и SSL», в блоке «Общие сертификаты».</p>

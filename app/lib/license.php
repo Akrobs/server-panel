@@ -83,6 +83,17 @@ function license_check(bool $force = false): array
     $hub = hub_url();
     $r = $hub !== '' ? hub_call('a=license', ['key' => $l['key'], 'install' => install_id(), 'info' => license_info()], 8) : null;
     $l['checked'] = time();
+    if (is_array($r) && !empty($r['ok']) && ($r['status'] ?? '') === 'unknown' && empty($GLOBALS['license_retry'])) {
+        // Такого ключа в центре больше нет (запись удалили): получаем лицензию заново, как при первом запуске.
+        $GLOBALS['license_retry'] = true;
+        @unlink(license_file());
+        @unlink(cfg()['data_dir'] . '/license-try');
+        $new = license_auto(10);
+        if ($new['key'] !== '') {
+            return $new;
+        }
+        license_save($l);
+    }
     if (is_array($r) && !empty($r['ok']) && isset($r['status'])) {
         $l['status'] = (string) $r['status'];
         $l['owner'] = (string) ($r['owner'] ?? '');

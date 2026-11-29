@@ -3053,6 +3053,7 @@ switch ($cmd) {
         exit($ok ? 0 : 1);
     case 'alerts-run':
         sitecheck_run(); // доступность сайтов проверяется всегда, даже если оповещения выключены
+        site_shots_schedule(); // снимки сайтов для карточек: раз в сутки, отдельной задачей
         alerts_run();
         break;
     case 'panel-info':

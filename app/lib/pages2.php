@@ -317,3 +317,111 @@ function page_users(): void
         . '<p class="muted">Двухфакторный вход каждый пользователь включает сам в разделе «Настройки» после входа под своим логином.</p></section>';
     layout('Пользователи', 'users', (string) ob_get_clean(), 'Кто имеет доступ к панели и что ему разрешено.');
 }
+
+
+/* ---------- Страница одного сайта: всё о нём на одном экране ---------- */
+
+function shot_file(string $domain): ?string
+{
+    $f = cfg()['data_dir'] . '/shots/' . $domain . '.png';
+    return preg_match('/^[a-z0-9.\-]+$/', $domain) && is_file($f) ? $f : null;
+}
+
+/** Картинка-превью сайта: снимок, если он есть, иначе плитка с первой буквой. */
+function site_thumb(string $domain, string $cls = ''): string
+{
+    $f = shot_file($domain);
+    return '<span class="thumb ' . $cls . '">' . ($f ? '<img loading="lazy" src="?p=shot&amp;d=' . e(rawurlencode($domain)) . '&amp;v=' . filemtime($f) . '" alt="">'
+        : '<b aria-hidden="true">' . e(mb_strtoupper(mb_substr($domain, 0, 1))) . '</b>') . '</span>';
+}
+
+function page_shot(): void
+{
+    $f = shot_file(strtolower((string) ($_GET['d'] ?? '')));
+    if (!$f) {
+        http_response_code(404);
+        return;
+    }
+    header('Content-Type: image/png');
+    header('Cache-Control: private, max-age=604800');
+    readfile($f);
+}
+
+function page_site_view(): void
+{
+    $domain = strtolower((string) ($_GET['d'] ?? ''));
+    $sites = helper_json(['sites']);
+    $site = null;
+    foreach ($sites['data'] ?? [] as $x) {
+        if ($x['domain'] === $domain) {
+            $site = $x;
+        }
+    }
+    ob_start();
+    if (!$site) {
+        echo '<p class="alert">' . (isset($sites['error']) ? nl2br(e($sites['error'])) : 'Такого сайта нет в настройках nginx.') . '</p><p><a class="btn" href="?p=domains">← Все сайты</a></p>';
+        layout('Сайт', 'domains', (string) ob_get_clean());
+        return;
+    }
+    $st = cert_state($site);
+    $q = e(rawurlencode($domain));
+    $ci = $site['cert_info'] ?? null;
+    $aliases = array_values(array_diff($site['names'], [$domain]));
+    $shared = !empty($site['group']) && (!empty($site['shared']) || !empty($site['cert_wild']));
+    $url = ($site['ssl'] ? 'https://' : 'http://') . $domain;
+
+    echo '<p><a class="btn" href="?p=domains">← Все сайты</a></p>';
+    echo '<section class="panel site-head">' . site_thumb($domain, 'big') . '<div class="site-facts"><div class="site-title"><a href="' . e($url) . '" target="_blank" rel="noopener">' . e($url) . ' ↗</a>'
+        . '<span class="badge ' . $st[0] . '">' . e($st[1]) . '</span>' . (!empty($site['managed']) ? '<span class="badge none">Создан в панели</span>' : '') . '</div>';
+    if ($aliases) {
+        echo '<div class="chips">' . implode('', array_map(function ($a) {
+            return '<span>' . e($a) . '</span>';
+        }, array_slice($aliases, 0, 8))) . (count($aliases) > 8 ? '<span>+' . (count($aliases) - 8) . '</span>' : '') . '</div>';
+    }
+    echo '<dl><dt>Обработчик</dt><dd>' . e(!empty($site['php_ver']) ? 'PHP ' . $site['php_ver'] : backend_label($site['backend'])) . '</dd>'
+        . '<dt>Каталог</dt><dd class="mono">' . e($site['root'] ?? '—') . '</dd>'
+        . '<dt>Сертификат</dt><dd>' . ($ci ? 'до ' . date('d.m.Y', (int) $ci['not_after']) . ($ci['issuer'] ? ', ' . e($ci['issuer']) : '')
+            . ($shared ? ' · общий: <a href="?p=domains#shared">' . e(cert_label($site)) . '</a>' : '') : 'нет') . '</dd>'
+        . '<dt>Файлы настроек</dt><dd class="mono">' . e(implode(', ', array_map('basename', (array) ($site['files'] ?? [])))) . '</dd></dl>';
+    echo '<div class="site-actions">';
+    if (can('manager')) {
+        echo '<a class="btn" href="?p=config&amp;d=' . $q . '">Настройки и версия PHP</a>';
+        if (!$shared && ($site['cert'] || !empty($site['managed'])) && empty($site['wildcard'])) {
+            echo action_btn('', 'ssl_issue', $domain, $site['cert'] ? 'Продлить SSL' : 'Включить SSL', 'Сертификат для ' . $domain, 'Будет запрошен сертификат Let\'s Encrypt для ' . $domain . ' и установлен в nginx. Обычно это занимает до минуты.');
+        }
+        echo '<a class="btn" href="?p=git&amp;d=' . $q . '">Git</a>';
+        echo action_btn('', 'site_shot', $domain, shot_file($domain) ? 'Обновить снимок' : 'Сделать снимок', 'Снимок сайта', 'Панель откроет главную страницу сайта в браузере на сервере и сохранит её изображение. Занимает до минуты.');
+    }
+    echo '</div></div></section>';
+
+    echo '<div class="two">';
+    // Доступность
+    $chk = null;
+    foreach (helper_json(['sitecheck'])['data'] ?? [] as $x) {
+        if ($x['domain'] === $domain) {
+            $chk = $x;
+        }
+    }
+    echo '<section class="panel"><h2>Доступность</h2>';
+    if ($chk) {
+        echo '<p><span class="badge ' . e($chk['state']) . '">' . e($chk['text']) . '</span> ' . ($chk['code'] ? 'ответ за <b>' . number_format((float) $chk['ms'], 0, ',', ' ') . ' мс</b>' : '') . '</p>'
+            . '<p>' . spark($chk['spark']) . '</p><p class="muted">В среднем ' . number_format((float) $chk['avg'], 0, ',', ' ') . ' мс · в работе '
+            . ($chk['uptime'] >= 99.95 ? '100' : number_format((float) $chk['uptime'], 1, ',', '')) . '% времени. <a href="?p=checks">Все сайты</a></p>';
+    } else {
+        echo '<p class="muted">Проверок пока не было. Первая пройдёт в течение 5 минут.</p>';
+    }
+    echo '</section>';
+    // Посещения
+    $an = helper_json_cached(['analytics', $domain, '24'], 300);
+    echo '<section class="panel"><h2>Посещения за сутки</h2>';
+    if (isset($an['data']['totals'])) {
+        $t = $an['data']['totals'];
+        echo '<div class="site-nums"><div><b>' . number_format((float) $t['hits'], 0, ',', ' ') . '</b><span>запросов</span></div><div><b>' . number_format((float) $t['visitors'], 0, ',', ' ') . '</b><span>посетителей</span></div>'
+            . '<div><b>' . e(fmt_bytes((float) $t['bytes'])) . '</b><span>трафик</span></div><div><b>' . number_format((float) $t['e5'], 0, ',', ' ') . '</b><span>ошибок сервера</span></div></div>'
+            . '<p><a class="btn" href="?p=analytics&amp;d=' . $q . '">Подробная аналитика</a></p>';
+    } else {
+        echo '<p class="muted">Журнал посещений этого сайта не найден или пуст.</p>';
+    }
+    echo '</section></div>';
+    layout($domain, 'domains', (string) ob_get_clean());
+}
