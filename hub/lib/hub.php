@@ -7,7 +7,7 @@
  */
 declare(strict_types=1);
 
-const HUB_VERSION = '1.1';
+const HUB_VERSION = '1.2';
 const HUB_GUARD = "<?php exit; __halt_compiler();\n"; // всё, что ниже этой строки, сервер не выполняет и не разбирает
 
 if (!function_exists('mb_substr')) { // на хостинге может не быть расширения mbstring

@@ -104,7 +104,9 @@
   /* Ответы разработчика на обращения: проверяем в фоне, страницу это не задерживает */
   var fbNew = document.getElementById('fb-new');
   if (fbNew) {
-    fetch('?p=fbpoll', { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (j) {
+    var fbSync = document.getElementById('fb-sync'); // открыт список обращений: проверяем сразу и обновляем его
+    fetch('?p=fbpoll' + (fbSync ? '&now=1' : ''), { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (j) {
+      if (fbSync && j.changed > 0) { location.replace(location.pathname + location.search); return; }
       if (j.unread > 0) { fbNew.hidden = false; fbNew.textContent = 'Сообщение разработчика' + (j.unread > 1 ? ': ' + j.unread : ''); }
     }).catch(function () {});
   }
@@ -184,7 +186,7 @@
   if (q) {
     q.addEventListener('input', function () {
       var v = q.value.trim().toLowerCase();
-      document.querySelectorAll('.card').forEach(function (c) {
+      document.querySelectorAll('[data-names]').forEach(function (c) {
         c.hidden = v !== '' && c.dataset.names.indexOf(v) === -1;
       });
     });

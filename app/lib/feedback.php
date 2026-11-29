@@ -66,12 +66,10 @@ function hub_url(): string
     }
     $f = $c['data_dir'] . '/cache-hub.txt';
     if (!is_file($f) || time() - filemtime($f) > 21600) {
-        $ctx = stream_context_create(['http' => ['timeout' => 6, 'ignore_errors' => true]]);
-        $u = trim((string) @file_get_contents('https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/HUB', false, $ctx));
+        @touch($f); // сразу отмечаем попытку; если GitHub недоступен, остаёмся на прежнем адресе
+        $u = github_raw('HUB');
         if (preg_match('~^https://[A-Za-z0-9._\-]+(/[A-Za-z0-9._\-/]*)?$~', $u)) {
             @file_put_contents($f, rtrim($u, '/') . '/');
-        } else {
-            @touch($f); // GitHub недоступен: остаёмся на прежнем адресе
         }
     }
     $u = trim((string) @file_get_contents($f));
@@ -111,6 +109,10 @@ function hub_call(string $query, ?array $body = null, int $timeout = 12): ?array
         $GLOBALS['http_json_error'] = 'адрес центра неизвестен';
         return null;
     }
+    if (!empty($GLOBALS['hub_down'])) { // центр только что не ответил: в этом же запросе больше не ждём
+        $GLOBALS['http_json_error'] = (string) $GLOBALS['hub_down'];
+        return null;
+    }
     @set_time_limit($timeout * 2 + 30);
     [$rc, $out] = helper(['hub-request'], (string) json_encode(['hub' => $hub, 'query' => $query, 'body' => $body, 'timeout' => $timeout], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE));
     $r = json_decode($out, true);
@@ -122,9 +124,19 @@ function hub_call(string $query, ?array $body = null, int $timeout = 12): ?array
     $d = json_decode((string) ($r['body'] ?? ''), true);
     if (!is_array($d)) {
         $GLOBALS['http_json_error'] = ($r['error'] ?? '') !== '' ? (string) $r['error'] : 'центр ответил не так, как ожидалось (код ' . (int) ($r['code'] ?? 0) . ')';
+        $GLOBALS['hub_down'] = $GLOBALS['http_json_error'];
+        @touch(cfg()['data_dir'] . '/hub-down'); // фоновые проверки подождут 15 минут
         return null;
     }
+    @unlink(cfg()['data_dir'] . '/hub-down');
     return $d;
+}
+
+/** Центр недавно не отвечал: фоновые проверки пока не делаем, чтобы не задерживать страницы. Кнопки работают всегда. */
+function hub_resting(): bool
+{
+    $f = cfg()['data_dir'] . '/hub-down';
+    return is_file($f) && time() - filemtime($f) < 900;
 }
 
 /** Отправка обращения в центр. Возвращает [успех, сообщение]. */
@@ -193,6 +205,8 @@ function fb_inbox(): int
     if (!$r || empty($r['ok']) || !is_array($r['items'] ?? null)) {
         return 0;
     }
+    // Центр заодно называет переписки, где появился ответ: их панель забирает сразу, не дожидаясь очереди.
+    $GLOBALS['fb_news'] = array_values(array_filter((array) ($r['news'] ?? []), 'is_string'));
     $n = 0;
     foreach ($r['items'] as $it) {
         $id = (string) ($it['id'] ?? '');
@@ -235,19 +249,32 @@ function fb_visible(array $t): bool
  * Сколько обращений с непрочитанным ответом. С $poll = true (фоновый запрос страницы) не чаще раза
  * в 20 минут спрашивает центр обращений о новых ответах; обычный показ страницы сеть не трогает.
  */
-function fb_unread(bool $poll = false): int
+function fb_unread(bool $poll = false, bool $now = false): int
 {
-    if ($poll && fb_inbox_due(600)) {
-        fb_inbox();
+    // $now: человек открыл «Обращения» — проверяем сразу, но всё равно в фоне, страница не ждёт
+    $poll = $poll && !hub_resting();
+    $GLOBALS['fb_changed'] = 0;
+    if ($poll && fb_inbox_due($now ? 45 : 600)) {
+        $GLOBALS['fb_changed'] += fb_inbox();
     }
     $all = fb_all();
+    $done = [];
+    $left = 5;
+    foreach ($all as $k => $t) { // переписки, о которых центр сказал: есть новый ответ
+        if ($poll && $left > 0 && !hub_resting() && !empty($t['hub_id']) && in_array($t['hub_id'], (array) ($GLOBALS['fb_news'] ?? []), true)) {
+            $GLOBALS['fb_changed'] += fb_poll($all[$k]) ? 1 : 0;
+            $done[$t['hub_id']] = true;
+            $left--;
+        }
+    }
+    // Остальные открытые обращения — по очереди и редко: на случай, если центр о них не сообщает (старые обращения, панель без лицензии)
     $stamp = cfg()['data_dir'] . '/feedback-poll';
-    if ($poll && $all && (!is_file($stamp) || time() - filemtime($stamp) > 1200)) {
+    if ($poll && $all && (!is_file($stamp) || time() - filemtime($stamp) > ($now ? 45 : 1200))) {
         @touch($stamp);
-        $left = 5;
+        $left = 3;
         foreach ($all as $k => $t) {
-            if ($left > 0 && !empty($t['hub_id']) && ($t['status'] ?? '') !== 'closed' && time() - (int) $t['time'] < 90 * 86400) {
-                fb_poll($all[$k]);
+            if ($left > 0 && !hub_resting() && !empty($t['hub_id']) && !isset($done[$t['hub_id']]) && ($t['status'] ?? '') !== 'closed' && time() - (int) $t['time'] < 90 * 86400) {
+                $GLOBALS['fb_changed'] += fb_poll($all[$k]) ? 1 : 0;
                 $left--;
             }
         }
@@ -302,6 +329,9 @@ function page_feedback(): void
                 $t['diag']['actions'] = array_map(function ($r) {
                     return [date('c', (int) $r[0]), $r[3], $r[5]];
                 }, audit_read(25));
+                $t['diag']['slow_pages'] = array_map(function ($r) { // что задерживало страницы панели
+                    return [date('c', (int) $r[0]), $r[1], $r[3], $r[4]];
+                }, perf_read(20));
             }
             fb_save($t);
             header('Location: ?p=feedback&id=' . $t['lid']);
@@ -336,7 +366,7 @@ function page_feedback(): void
     /* --- одно обращение --- */
     if ($id !== '' && ($t = fb_load($id)) && fb_visible($t)) {
         $mine = $t['type'] !== 'msg'; // переписку начал пользователь панели
-        if (!empty($t['hub_id']) && (!empty($t['unread']) || time() - (int) ($t['polled'] ?? 0) > 20)) {
+        if (!empty($t['hub_id']) && !hub_resting() && (!empty($t['unread']) || time() - (int) ($t['polled'] ?? 0) > 20)) {
             fb_poll($t, true); // заодно разработчик узнаёт, что сообщение открыли
         }
         if (!empty($t['unread'])) {
@@ -399,15 +429,9 @@ function page_feedback(): void
 
     /* --- список --- */
     echo '<div class="toolbar"><span class="grow"></span><a class="btn primary" href="?p=feedback&amp;new=bug">' . icon('bug', 'rose', 20) . ' Сообщить об ошибке</a><a class="btn" href="?p=feedback&amp;new=idea">' . icon('bulb', 'amber', 20) . ' Предложить идею</a></div>';
-    if (fb_inbox_due(60)) {
-        fb_inbox();
-    }
+    // Список строится из сохранённого; новые ответы страница запрашивает в фоне и обновляется, если они есть.
+    echo '<span id="fb-sync" hidden></span>';
     $all = array_values(array_filter(fb_all(), 'fb_visible'));
-    foreach ($all as $k => $t) {
-        if (!empty($t['hub_id']) && $t['status'] !== 'closed' && time() - (int) ($t['polled'] ?? 0) > 120) {
-            fb_poll($all[$k]);
-        }
-    }
     if (!$all) {
         echo '<section class="panel"><p class="muted">Обращений пока нет. Если что-то работает не так или чего-то не хватает, напишите: кнопки с жучком и лампочкой есть на каждой странице.</p></section>';
     } else {

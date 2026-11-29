@@ -328,6 +328,17 @@ function shot_file(string $domain): ?string
 }
 
 /** Картинка-превью сайта: снимок, если он есть, иначе плитка с первой буквой. */
+/** Есть ли на сервере браузер для снимков (или уже сделанные снимки). */
+function shot_ready(): bool
+{
+    foreach (['/usr/bin/google-chrome-stable', '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser', '/usr/local/bin/chromium', '/snap/bin/chromium'] as $b) {
+        if (@is_executable($b)) {
+            return true;
+        }
+    }
+    return (bool) glob(cfg()['data_dir'] . '/shots/*.png');
+}
+
 function site_thumb(string $domain, string $cls = ''): string
 {
     $f = shot_file($domain);
@@ -381,13 +392,16 @@ function page_site_view(): void
     echo '<dl><dt>Обработчик</dt><dd>' . e(!empty($site['php_ver']) ? 'PHP ' . $site['php_ver'] : backend_label($site['backend'])) . '</dd>'
         . '<dt>Каталог</dt><dd class="mono">' . e($site['root'] ?? '—') . '</dd>'
         . '<dt>Сертификат</dt><dd>' . ($ci ? 'до ' . date('d.m.Y', (int) $ci['not_after']) . ($ci['issuer'] ? ', ' . e($ci['issuer']) : '')
-            . ($shared ? ' · общий: <a href="?p=domains#shared">' . e(cert_label($site)) . '</a>' : '') : 'нет') . '</dd>'
+            . ($shared ? ' · общий: <a href="?p=ssl#shared">' . e(cert_label($site)) . '</a>' : '') : 'нет') . '</dd>'
         . '<dt>Файлы настроек</dt><dd class="mono">' . e(implode(', ', array_map('basename', (array) ($site['files'] ?? [])))) . '</dd></dl>';
     echo '<div class="site-actions">';
     if (can('manager')) {
         echo '<a class="btn" href="?p=config&amp;d=' . $q . '">Настройки и версия PHP</a>';
         if (!$shared && ($site['cert'] || !empty($site['managed'])) && empty($site['wildcard'])) {
             echo action_btn('', 'ssl_issue', $domain, $site['cert'] ? 'Продлить SSL' : 'Включить SSL', 'Сертификат для ' . $domain, 'Будет запрошен сертификат Let\'s Encrypt для ' . $domain . ' и установлен в nginx. Обычно это занимает до минуты.');
+        }
+        if ($shared) {
+            echo '<a class="btn" href="?p=ssl#shared">SSL: общий сертификат</a>';
         }
         echo '<a class="btn" href="?p=git&amp;d=' . $q . '">Git</a>';
         echo action_btn('', 'site_shot', $domain, shot_file($domain) ? 'Обновить снимок' : 'Сделать снимок', 'Снимок сайта', 'Панель откроет главную страницу сайта в браузере на сервере и сохранит её изображение. Занимает до минуты.');

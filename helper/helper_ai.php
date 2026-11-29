@@ -67,7 +67,7 @@ function ai_http(string $method, string $url, array $headers, ?string $body, str
     $conf = tempnam(sys_get_temp_dir(), 'dai');
     $bodyFile = null;
     chmod($conf, 0600);
-    $lines = ['url = ' . $q($url), 'request = ' . $q($method), 'silent', 'show-error', 'location', 'max-time = ' . $timeout, 'connect-timeout = 15',
+    $lines = ['url = ' . $q($url), 'request = ' . $q($method), 'silent', 'show-error', 'location', 'max-time = ' . $timeout, 'connect-timeout = ' . min(15, max(3, $timeout)),
         'write-out = "\n%{http_code}"', 'header = "Content-Type: application/json"', 'user-agent = "DewiarServerPanel"'];
     foreach ($headers as $h) {
         $lines[] = 'header = ' . $q($h);

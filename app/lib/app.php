@@ -30,8 +30,60 @@ function e($s): string
 }
 
 /** Вызов привилегированного помощника. Возвращает [код, вывод]. */
+/* ---------- Учёт времени: что задержало страницу ---------- */
+
+/** Запоминает, сколько секунд заняла операция. В журнал попадают только медленные страницы. */
+function perf_add(string $what, float $sec): void
+{
+    $GLOBALS['perf'][] = [$what, round($sec, 2)];
+}
+
+function perf_file(): string
+{
+    return cfg()['data_dir'] . '/slow.log';
+}
+
+/** Вызывается в конце запроса: страницы дольше 3 секунд записываются с разбивкой, на что ушло время. */
+function perf_finish(): void
+{
+    $total = microtime(true) - (float) ($_SERVER['REQUEST_TIME_FLOAT'] ?? microtime(true));
+    $page = (string) ($_GET['p'] ?? 'overview');
+    if ($total < 3 || in_array($page, ['api', 'download', 'bdownload', 'fbpoll', 'shot'], true) || isset($_GET['do'])) {
+        return; // действия и скачивания длятся долго по своей природе
+    }
+    $parts = array_values(array_filter((array) ($GLOBALS['perf'] ?? []), function ($x) {
+        return $x[1] >= 0.3;
+    }));
+    usort($parts, function ($a, $b) {
+        return $b[1] <=> $a[1];
+    });
+    $f = perf_file();
+    if (is_file($f) && filesize($f) > 200000) { // оставляем свежую половину
+        @file_put_contents($f, substr((string) file_get_contents($f), -100000), LOCK_EX);
+    }
+    @file_put_contents($f, json_encode([time(), preg_replace('/[^a-z0-9_\-]/i', '', $page . (isset($_GET['t']) ? '-' . $_GET['t'] : '')), $_SERVER['REQUEST_METHOD'] ?? 'GET', round($total, 1), array_slice($parts, 0, 6)],
+        JSON_UNESCAPED_UNICODE) . "\n", FILE_APPEND | LOCK_EX);
+}
+
+/** Последние медленные открытия страниц: [время, страница, метод, секунд, [[операция, секунд], …]]. */
+function perf_read(int $limit = 20): array
+{
+    $out = [];
+    foreach (array_reverse(array_filter(explode("\n", (string) @file_get_contents(perf_file())))) as $line) {
+        $r = json_decode($line, true);
+        if (is_array($r) && count($r) >= 5 && time() - (int) $r[0] < 14 * 86400) {
+            $out[] = $r;
+            if (count($out) >= $limit) {
+                break;
+            }
+        }
+    }
+    return $out;
+}
+
 function helper(array $args, ?string $stdin = null): array
 {
+    $perfStart = microtime(true);
     $cmd = array_merge(cfg()['helper_cmd'], $args);
     $in = $stdin === null ? ['file', '/dev/null', 'r'] : ['pipe', 'r'];
     $p = @proc_open($cmd, [0 => $in, 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
@@ -47,7 +99,23 @@ function helper(array $args, ?string $stdin = null): array
     fclose($pipes[1]);
     fclose($pipes[2]);
     $rc = proc_close($p);
+    perf_add((string) ($args[0] ?? ''), microtime(true) - $perfStart);
     return [$rc, trim($out . ($err !== '' ? "\n" . $err : ''))];
+}
+
+/** Запрос к GitHub за маленьким файлом настроек. Сначала строго по IPv4: на серверах с неработающим IPv6 обычный запрос зависает. */
+function github_raw(string $name): string
+{
+    $t = microtime(true);
+    $raw = false;
+    foreach ([['socket' => ['bindto' => '0:0']], []] as $extra) {
+        $raw = @file_get_contents('https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/' . $name, false, stream_context_create(['http' => ['timeout' => 4, 'ignore_errors' => true]] + $extra));
+        if ($raw !== false) {
+            break;
+        }
+    }
+    perf_add('github', microtime(true) - $t);
+    return trim((string) $raw);
 }
 
 function helper_json(array $args): array
@@ -77,10 +145,16 @@ function helper_json_cached(array $args, int $ttl): array
     return $res;
 }
 
-function cache_clear(): void
+/**
+ * Сброс кеша после действия. Тяжёлые проверки (безопасность, обновления системы) сбрасываются только
+ * когда действие могло их изменить ($all): иначе после любой кнопки главная страница считала их заново.
+ */
+function cache_clear(bool $all = true): void
 {
     foreach (glob(cfg()['data_dir'] . '/cache-*.json') ?: [] as $f) {
-        @unlink($f);
+        if ($all || !preg_match('~/cache-(security|sec-audit|panel-update-check|usage-info)\.json$~', $f)) {
+            @unlink($f);
+        }
     }
 }
 
@@ -233,7 +307,9 @@ function session_boot(): void
     }
     session_name('dewiarsid');
     session_set_cookie_params(['lifetime' => 0, 'path' => '/', 'httponly' => true, 'samesite' => 'Strict', 'secure' => is_https()]);
+    $t = microtime(true);
     session_start();
+    perf_add('session', microtime(true) - $t); // ожидание, пока другой запрос этого же пользователя отпустит сессию
     if (empty($_SESSION['csrf'])) {
         $_SESSION['csrf'] = bin2hex(random_bytes(24));
     }

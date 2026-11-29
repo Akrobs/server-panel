@@ -14,7 +14,7 @@ curl -fsSL https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/ge
 
 ![Главная страница](docs/home.png)
 
-> **Версия 0.21.0, ранняя.** Панель работает на реальном сервере автора, но ещё не прошла широкую
+> **Версия 0.22.0, ранняя.** Панель работает на реальном сервере автора, но ещё не прошла широкую
 > проверку и независимый аудит безопасности. Она управляет сервером с правами администратора,
 > учитывайте это. Для своих сайтов панель бесплатна, условия в разделе [«Лицензия»](#лицензия).
 
@@ -77,7 +77,7 @@ curl -fsSL https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/ge
 | Раздел | Что умеет |
 |---|---|
 | **ИИ-помощник** | Вопросы и поручения обычными словами. Помощник сам смотрит журналы, службы и настройки; всё, что меняет сервер, выполняется только после вашего подтверждения. К сообщению можно прикрепить снимок экрана, фото, PDF, Word или текстовый файл. Ключ любого поставщика (Anthropic, OpenAI, Google, DeepSeek, Groq, xAI, OpenRouter, Mistral) или своя модель в локальной сети (vLLM, Ollama), прокси |
-| **Сайты** | Карточка со снимком на каждый сайт из действующей конфигурации nginx, включая созданные в FASTPANEL. У каждого сайта своя страница: сертификат, обработчик, каталог, доступность, посещения за сутки |
+| **Сайты** | Витрина: плитка со снимком на каждый сайт из действующей конфигурации nginx, включая созданные в FASTPANEL. Снимки делает сам сервер, браузер для них ставится кнопкой. У каждого сайта своя страница: сертификат, обработчик, каталог, доступность, посещения за сутки |
 | **SSL** | Выпуск и автопродление Let's Encrypt, wildcard-сертификаты через TXT-записи в DNS. Общий сертификат на несколько сайтов (например, `*.example.com` на все поддомены) панель находит сама и продлевает один раз для всех |
 | **Аналитика** | Посещаемость по журналам nginx: запросы, посетители, трафик, ошибки, популярные страницы, источники. Без счётчиков и сторонних сервисов |
 | **Оповещения** (по лицензии) | Telegram: истекающие сертификаты, нехватка места и памяти, перегрузка, упавшие службы, всплески ошибок и трафика, новые письма в выбранных ящиках |
@@ -128,7 +128,7 @@ curl -fsSL https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/ge
 
 **Сайты и сертификаты.** Карточка на каждый сайт, включая созданные в FASTPANEL. Общий сертификат продлевается один раз для всех сайтов.
 
-![Сайты и SSL](docs/sites.png)
+![Сайты](docs/sites.png)
 
 **Аналитика.** Посещаемость по журналам nginx, без счётчиков на сайте.
 
@@ -239,7 +239,7 @@ curl -fsSL https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/ge
 
 A minute later the installer prints the address, login and password. Everything else happens in the browser.
 
-> **Version 0.21.0, early.** The panel runs on the author's production server, but it has not yet
+> **Version 0.22.0, early.** The panel runs on the author's production server, but it has not yet
 > been widely tested or independently audited. It manages the server with administrator
 > privileges, so keep that in mind. It is free for your own sites; see [License](#license).
 
@@ -295,7 +295,7 @@ The AI assistant is part of the license. The panel obtains it by itself on first
 | Area | What it does |
 |---|---|
 | **AI assistant** | Ask and delegate in plain language. The assistant reads logs, services and configs on its own; anything that changes the server runs only after you approve it. Attach screenshots, photos, PDF, Word or text files to a message. Bring a key from any provider (Anthropic, OpenAI, Google, DeepSeek, Groq, xAI, OpenRouter, Mistral) or your own model on the local network (vLLM, Ollama); proxy support |
-| **Sites** | A card with a screenshot for every site in the live nginx configuration, including sites created in FASTPANEL. Each site has its own page: certificate, backend, directory, availability, daily traffic |
+| **Sites** | A showcase: a tile with a screenshot for every site in the live nginx configuration, including sites created in FASTPANEL. The server takes the screenshots itself; the headless browser installs with one button. Each site has its own page: certificate, backend, directory, availability, daily traffic |
 | **SSL** | Let's Encrypt issue and auto-renewal, wildcard certificates through DNS TXT records. A certificate shared by several sites (for example `*.example.com` on every subdomain) is detected and renewed once for all of them |
 | **Analytics** | Traffic from nginx logs: requests, visitors, bandwidth, errors, top pages, referrers. No tracking scripts, no third parties |
 | **Alerts** (licensed) | Telegram: expiring certificates, low disk and memory, overload, stopped services, error and traffic spikes, new mail in selected mailboxes |
@@ -339,7 +339,7 @@ The source is available, but this is **not an open-source license**. Full text: 
 
 ## Screenshots
 
-![Sites and SSL](docs/sites.png)
+![Sites](docs/sites.png)
 ![Traffic analytics](docs/analytics.png)
 ![Security check](docs/security.png)
 ![Telegram alerts](docs/alerts.png)

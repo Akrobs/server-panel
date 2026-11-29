@@ -114,18 +114,23 @@ if ($action === 'inbox') { // панель спрашивает, не напис
         out(['ok' => true, 'items' => []]);
     }
     $have = array_flip(array_filter((array) ($in['have'] ?? []), 'is_string'));
-    $items = [];
+    $items = $news = [];
     foreach (hub_inbox_ids($install) as $id) {
         $t = hub_ticket_load($id);
-        if (!$t || ($t['type'] ?? '') !== 'msg' || ($t['install'] ?? '') !== $install) {
+        if (!$t || ($t['install'] ?? '') !== $install) {
             continue;
         }
-        if (!isset($have[$id])) {
+        if (($t['type'] ?? '') === 'msg' && !isset($have[$id])) { // новое письмо автора: отдаём целиком
             $items[] = ['id' => $t['id'], 'key' => $t['key'], 'text' => $t['text'], 'created' => (int) $t['created'], 'status' => $t['status'], 'messages' => $t['messages']];
+            hub_mark($t, 'delivered');
+            continue;
         }
-        hub_mark($t, 'delivered');
+        $end = $t['messages'] ? end($t['messages']) : null;
+        if ($end && ($end['from'] ?? '') === 'dev' && (int) ($t['delivered'] ?? 0) < hub_last_dev_time($t)) {
+            $news[] = $id; // в известной панели переписке есть ответ, который она ещё не забрала
+        }
     }
-    out(['ok' => true, 'items' => $items]);
+    out(['ok' => true, 'items' => $items, 'news' => $news]);
 }
 
 if ($action === 'submit') {
@@ -146,6 +151,7 @@ if ($action === 'submit') {
         'diag' => is_array($in['diag'] ?? null) ? $in['diag'] : null, 'created' => time(), 'status' => 'new',
         'messages' => [], 'unread' => true, 'from' => substr(sha1(hub_client_addr()), 0, 10)];
     hub_ticket_save($t);
+    hub_inbox_add((string) $t['install'], $t['id']); // чтобы панель одним запросом узнавала, где появился ответ
     $d = hub_device_find((string) $t['install']);
     hub_notify(($type === 'bug' ? '🐞 Ошибка' : '💡 Идея') . ' · ' . ($d ? hub_device_label($d) : 'панель ' . $t['version']) . "\n" . mb_substr($text, 0, 500));
     out(['ok' => true, 'id' => $t['id'], 'key' => $t['key']]);

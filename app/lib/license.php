@@ -77,7 +77,7 @@ function license_auto(int $timeout = 8): array
 function license_check(bool $force = false): array
 {
     $l = license_auto();
-    if ($l['key'] === '' || (!$force && time() - (int) $l['checked'] < 43200)) {
+    if ($l['key'] === '' || (!$force && (time() - (int) $l['checked'] < 43200 || hub_resting()))) {
         return $l;
     }
     $hub = hub_url();
@@ -125,16 +125,14 @@ function license_unverified(): bool
 function license_policy(): array
 {
     $default = ['ai' => false, 'alerts' => false, 'updates' => true];
-    $f = cfg()['data_dir'] . '/cache-policy.json';
+    $f = cfg()['data_dir'] . '/policy-cache.json'; // имя не начинается с cache-: сброс кеша после действий его не трогает
     if (!is_file($f) || time() - filemtime($f) > 21600) {
-        $ctx = stream_context_create(['http' => ['timeout' => 6, 'ignore_errors' => true]]);
-        $raw = isset(cfg()['policy']) ? json_encode(cfg()['policy']) : @file_get_contents('https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/POLICY', false, $ctx);
+        @touch($f); // сразу отмечаем попытку: одновременные страницы не пойдут в сеть следом
+        $raw = isset(cfg()['policy']) ? json_encode(cfg()['policy']) : github_raw('POLICY');
         $p = json_decode((string) $raw, true);
         if (is_array($p) && is_array($p['free'] ?? null)) {
             @file_put_contents($f, json_encode($p));
-        } else {
-            @touch($f); // GitHub недоступен: остаёмся на прежних правилах
-        }
+        } // иначе GitHub недоступен: остаёмся на прежних правилах
     }
     $p = json_decode((string) @file_get_contents($f), true);
     if (!is_array($p)) {

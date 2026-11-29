@@ -1006,7 +1006,79 @@ function shot_dir(): string
 
 function shot_browser(): ?string
 {
-    return which(['chromium', 'chromium-browser', 'google-chrome', 'google-chrome-stable']);
+    return which(['google-chrome-stable', 'google-chrome', 'chromium', 'chromium-browser']);
+}
+
+const SHOT_NEED = "Снимок делает сам сервер, а не браузер на вашем компьютере: серверу нужна своя программа-браузер, которая работает без окна.\nСейчас её на сервере нет. Установите её кнопкой «Установить браузер для снимков» на вкладке «Сайты».";
+
+/**
+ * Ставит на сервер браузер для снимков. В Debian это пакет chromium. В Ubuntu Chromium поставляется только
+ * как snap-пакет, который не запускается от пользователя без прав, поэтому там ставится Google Chrome
+ * из официального пакета Google.
+ */
+function shot_setup(): void
+{
+    if ($b = shot_browser()) {
+        echo "Браузер для снимков уже установлен: $b\n";
+    } else {
+        if (!which(['apt-get'])) {
+            fail('Автоматическая установка поддерживается на Debian и Ubuntu. На этом сервере установите Chromium или Google Chrome вручную.');
+        }
+        putenv('DEBIAN_FRONTEND=noninteractive');
+        $ubuntu = (bool) preg_match('/^ID=ubuntu$/m', (string) @file_get_contents('/etc/os-release'));
+        run(['dpkg', '--print-architecture'], $arch);
+        $arch = trim((string) $arch);
+        $done = false;
+        if (!$ubuntu) {
+            echo "Устанавливаю пакет chromium…\n";
+            $done = run(['apt-get', 'install', '-y', '--no-install-recommends', 'chromium'], $out) === 0 && shot_browser() !== null;
+            if (!$done) {
+                echo "Пакет chromium поставить не удалось:\n" . mb_substr(trim((string) $out), -400) . "\n";
+            }
+        }
+        if (!$done) {
+            if ($arch !== 'amd64') {
+                fail("Для процессора $arch готового пакета нет. Установите Chromium вручную так, чтобы команда chromium запускалась без snap.");
+            }
+            echo "Скачиваю Google Chrome с dl.google.com…\n";
+            $deb = sys_get_temp_dir() . '/dewiar-chrome-' . bin2hex(random_bytes(6)) . '.deb';
+            $url = 'https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb';
+            $rc = run(['curl', '-fsSL', '--max-time', '300', '--connect-timeout', '15', '-o', $deb, $url], $out);
+            $proxy = function_exists('ai_cfg') ? (string) (ai_cfg()['proxy'] ?? '') : '';
+            if ($rc !== 0 && $proxy !== '') { // напрямую не вышло: пробуем через прокси, заданный для ИИ-помощника
+                echo "Напрямую скачать не удалось, пробую через прокси…\n";
+                $k = sys_get_temp_dir() . '/dewiar-curl-' . bin2hex(random_bytes(6));
+                file_put_contents($k, 'proxy = "' . addcslashes($proxy, '"\\') . "\"\n");
+                chmod($k, 0600);
+                $rc = run(['curl', '-fsSL', '--max-time', '300', '--connect-timeout', '15', '-K', $k, '-o', $deb, $url], $out);
+                @unlink($k);
+            }
+            if ($rc !== 0 || run(['dpkg-deb', '--field', $deb, 'Package'], $pkg) !== 0 || trim((string) $pkg) !== 'google-chrome-stable') {
+                @unlink($deb);
+                fail("Не удалось скачать Google Chrome с dl.google.com." . (trim((string) $out) !== '' ? "\n" . mb_substr(trim((string) $out), -300) : '')
+                    . "\nПроверьте, что сервер выходит в интернет. Если Google с сервера недоступен, укажите прокси в разделе «ИИ-помощник» → «Подключение» и повторите.");
+            }
+            echo "Устанавливаю (это занимает 1–3 минуты)…\n";
+            $rc = run(['apt-get', 'install', '-y', '--no-install-recommends', $deb], $out);
+            @unlink($deb);
+            if ($rc !== 0 || !shot_browser()) {
+                fail("Не удалось установить Google Chrome:\n" . mb_substr(trim((string) $out), -700));
+            }
+        }
+        echo 'Браузер установлен: ' . shot_browser() . "\n";
+    }
+    // Проверяем на первом сайте и запускаем снимки остальных в фоне
+    $sites = array_values(array_filter(array_keys(load_sites(false)), function ($d) {
+        return $d[0] !== '*';
+    }));
+    if ($sites) {
+        echo site_shot((string) $sites[0], true) ? "Пробный снимок сделан: {$sites[0]}.\n" : "Браузер установлен, но пробный снимок {$sites[0]} не получился. Откройте страницу сайта и нажмите «Сделать снимок»: панель покажет причину.\n";
+        @unlink(shot_dir() . '/.last');
+        if (count($sites) > 1) {
+            site_shots_schedule();
+            echo 'Снимки остальных сайтов (' . (count($sites) - 1) . ") делаются в фоне: появятся на вкладке «Сайты» в течение нескольких минут.\n";
+        }
+    }
 }
 
 /**
@@ -1026,20 +1098,37 @@ function site_shot(string $domain, bool $quiet = false): bool
     $bin = shot_browser();
     if (!$bin) {
         if (!$quiet) {
-            fail("Чтобы делать снимки сайтов, на сервере нужен браузер Chromium.\nУстановите его: apt install chromium  (в Ubuntu: apt install chromium-browser)\nИли попросите ИИ-помощника: «установи chromium для снимков сайтов».");
+            fail(SHOT_NEED);
         }
         return false;
     }
     $tmp = sys_get_temp_dir() . '/dewiar-shot-' . bin2hex(random_bytes(6));
     mkdir($tmp, 0700);
     @chown($tmp, 'nobody');
-    $url = ($sites[$domain]['ssl'] ? 'https://' : 'http://') . $domain . '/';
+    $site = $sites[$domain];
+    $ssl = $site['ssl'] && $site['cert'];
+    $url = ($ssl ? 'https://' : 'http://') . $domain . '/';
+    // Сайт лежит на этом же сервере, поэтому браузер открывает его напрямую, минуя внешний адрес:
+    // так снимок получается и в закрытой сети, где сервер не видит сам себя по внешнему адресу.
+    $ip = '127.0.0.1';
+    foreach ((array) ($site['listens'] ?? []) as $l) {
+        if ($l[1] === (bool) $ssl && preg_match('/^(\d{1,3}(?:\.\d{1,3}){3}):\d+$/', (string) $l[0], $m)) {
+            $ip = $m[1];
+            break;
+        }
+    }
+    $rules = [];
+    foreach (array_slice((array) ($site['names'] ?? [$domain]), 0, 20) as $name) {
+        if (preg_match('/^[a-z0-9.\-]+$/i', (string) $name)) {
+            $rules[] = "MAP $name $ip";
+        }
+    }
     $ok = false;
     $log = '';
     foreach ([[], ['--no-sandbox']] as $extra) { // второй вариант — для серверов, где изоляция браузера недоступна (контейнеры)
         run(array_merge(['timeout', '-k', '5', '50', 'runuser', '-u', 'nobody', '--', 'env', 'HOME=' . $tmp, 'XDG_RUNTIME_DIR=' . $tmp, 'XDG_CONFIG_HOME=' . $tmp, 'XDG_CACHE_HOME=' . $tmp,
             $bin, '--headless=new', '--disable-gpu', '--hide-scrollbars', '--no-first-run', '--disable-extensions', '--mute-audio', '--disable-dev-shm-usage', '--ignore-certificate-errors',
-            '--user-data-dir=' . $tmp . '/profile', '--window-size=1280,800', '--force-device-scale-factor=0.5', '--virtual-time-budget=8000', '--screenshot=' . $tmp . '/shot.png'], $extra, [$url]), $log);
+            '--user-data-dir=' . $tmp . '/profile', '--window-size=1280,800', '--force-device-scale-factor=0.5', '--virtual-time-budget=8000', '--host-resolver-rules=' . implode(', ', $rules), '--screenshot=' . $tmp . '/shot.png'], $extra, [$url]), $log);
         if (is_file("$tmp/shot.png") && filesize("$tmp/shot.png") > 1500) {
             $ok = true;
             break;
@@ -1143,6 +1232,9 @@ function ext_dispatch(string $cmd, array $argv): bool
         case 'site-shot':
             site_shot($a(2));
             echo "Снимок сайта обновлён.\n";
+            return true;
+        case 'shot-setup':
+            shot_setup();
             return true;
         case 'site-shots-all':
             site_shots_all();
