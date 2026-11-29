@@ -16,6 +16,7 @@ if (function_exists('posix_geteuid') && posix_geteuid() !== 0) {
 putenv('PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin');
 putenv('HOME=/root');
 require __DIR__ . '/helper_ext.php';
+require __DIR__ . '/helper_widget.php';
 require __DIR__ . '/helper_ai.php'; // чтобы клиент MySQL нашёл /root/.my.cnf
 
 const NGINX_BIN  = 'nginx';
@@ -811,6 +812,9 @@ function gen_site_conf(array $m): string
         $body = "    index index.html;\n    location / { try_files \$uri \$uri/ =404; }\n";
     }
     $body .= "    location ~ /\\.(?!well-known) { deny all; }\n";
+    if (is_file(widget_ngx_file($m['domain']))) { // у сайта включён ИИ-виджет: сохраняем его адрес при пересоздании настроек
+        $body = '    ' . widget_include_line($m['domain']) . "\n" . $body;
+    }
     $head = "# Создано Dewiar Server Panel. Сайт: {$m['domain']}\n";
     if (empty($m['ssl'])) {
         return $head . "server {\n    listen {$m['listen80']};\n    server_name $names;\n    root {$m['root']};\n$log$acme$body}\n";
@@ -3054,6 +3058,7 @@ switch ($cmd) {
     case 'alerts-run':
         sitecheck_run(); // доступность сайтов проверяется всегда, даже если оповещения выключены
         site_shots_schedule(); // снимки сайтов для карточек: раз в сутки, отдельной задачей
+        widget_schedule(); // раз в неделю обновляется индекс сайтов с включённым ИИ-виджетом
         alerts_run();
         break;
     case 'panel-info':
@@ -3150,7 +3155,7 @@ switch ($cmd) {
         echo json_encode(site_config((string) ($argv[2] ?? '')), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
         break;
     default:
-        if (!ext_dispatch($cmd, $argv) && !ai_dispatch($cmd)) {
+        if (!ext_dispatch($cmd, $argv) && !ai_dispatch($cmd) && !widget_dispatch($cmd, $argv)) {
             fail('Неизвестная команда');
         }
 }

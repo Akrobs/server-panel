@@ -404,6 +404,9 @@ function page_site_view(): void
             echo '<a class="btn" href="?p=ssl#shared">SSL: общий сертификат</a>';
         }
         echo '<a class="btn" href="?p=git&amp;d=' . $q . '">Git</a>';
+        if (can('admin')) {
+            echo '<a class="btn" href="?p=widget&amp;d=' . $q . '">ИИ-виджет</a>';
+        }
         echo action_btn('', 'site_shot', $domain, shot_file($domain) ? 'Обновить снимок' : 'Сделать снимок', 'Снимок сайта', 'Панель откроет главную страницу сайта в браузере на сервере и сохранит её изображение. Занимает до минуты.');
     }
     echo '</div></div></section>';

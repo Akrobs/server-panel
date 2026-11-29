@@ -101,8 +101,9 @@ install -d -m 700 -o "$PUSER" -g "$PUSER" "$DATA" "$DATA/sessions"
 install -d -m 700 -o root -g root "$ETC/sites" "$ETC/ssl"
 install -d -m 755 -o root -g root /var/lib/dewiar-sockets
 
-rm -rf "$APP/public" "$APP/lib"
+rm -rf "$APP/public" "$APP/lib" "$APP/widget"
 cp -r "$SRC/app/public" "$SRC/app/lib" "$APP/"
+[ -d "$SRC/widget" ] && cp -r "$SRC/widget" "$APP/widget"   # служба ИИ-виджета: запускается, только если виджет включён для сайта
 cp "$SRC/VERSION" "$APP/VERSION"
 [ -f "$SRC/HUB" ] && cp "$SRC/HUB" "$APP/HUB"
 [ -f "$SRC/POLICY" ] && cp "$SRC/POLICY" "$APP/POLICY"
@@ -112,6 +113,7 @@ rm -f "$DATA"/cache-*.json
 install -m 700 -o root -g root "$SRC/helper/helper.php" "$LIB/helper.php"
 install -m 700 -o root -g root "$SRC/helper/helper_ext.php" "$LIB/helper_ext.php"
 install -m 700 -o root -g root "$SRC/helper/helper_ai.php" "$LIB/helper_ai.php"
+install -m 700 -o root -g root "$SRC/helper/helper_widget.php" "$LIB/helper_widget.php"
 cat > /usr/local/sbin/dewiar-helper <<EOF
 #!/bin/sh
 exec "$PHP" -d disable_functions= -d open_basedir= "$LIB/helper.php" "\$@"
@@ -250,6 +252,7 @@ systemctl daemon-reload
 systemctl enable --now dewiar-metrics.timer dewiar-alerts.timer >/dev/null 2>&1
 systemctl enable dewiar-panel >/dev/null 2>&1
 systemctl restart dewiar-panel
+systemctl try-restart dewiar-widget >/dev/null 2>&1 || true   # служба ИИ-виджета, если она включена
 sleep 1
 if ! systemctl is-active --quiet dewiar-panel; then
   echo "Служба панели не запустилась. Журнал: journalctl -u dewiar-panel -n 30"

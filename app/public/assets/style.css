@@ -469,3 +469,10 @@ a.notice:hover { text-decoration: none; } a.notice .go { font-weight: 650; color
 .notice.warn { background: var(--warn-bg); box-shadow: none; } .notice.bad { background: var(--bad-bg); box-shadow: none; }
 h2.sub { font-size: 1.05rem; margin: 30px 4px 16px; }
 @media (max-width: 700px) { .showcase { grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 14px; } }
+
+/* ИИ-виджет для сайтов */
+dl.kv { display: grid; grid-template-columns: 170px 1fr; gap: 9px 14px; margin: 14px 0 0; }
+dl.kv dt { color: var(--muted); } dl.kv dd { margin: 0; min-width: 0; }
+.widget-how .steps li { margin-bottom: 10px; }
+.widget-list a { grid-template-columns: auto 1fr auto auto; }
+@media (max-width: 700px) { dl.kv { grid-template-columns: 1fr; gap: 2px 0; } dl.kv dd { margin-bottom: 8px; } }

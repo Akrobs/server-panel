@@ -38,6 +38,9 @@ function ai_cfg_write(array $c): void
 {
     file_put_contents(AI_CFG, json_encode($c, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), LOCK_EX);
     chmod(AI_CFG, 0600);
+    if (function_exists('widget_sync_ai')) {
+        widget_sync_ai(); // служба ИИ-виджета отвечает той же моделью: обновляем её копию настроек
+    }
 }
 
 function ai_mask_proxy(string $proxy): string

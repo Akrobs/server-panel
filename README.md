@@ -14,7 +14,7 @@ curl -fsSL https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/ge
 
 ![Главная страница](docs/home.png)
 
-> **Версия 0.22.0, ранняя.** Панель работает на реальном сервере автора, но ещё не прошла широкую
+> **Версия 0.23.0, ранняя.** Панель работает на реальном сервере автора, но ещё не прошла широкую
 > проверку и независимый аудит безопасности. Она управляет сервером с правами администратора,
 > учитывайте это. Для своих сайтов панель бесплатна, условия в разделе [«Лицензия»](#лицензия).
 
@@ -72,10 +72,35 @@ curl -fsSL https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/ge
 
 ИИ-помощник входит в лицензию. Панель получает её сама при первом запуске, см. ниже.
 
+## ИИ-виджет для сайтов
+
+Кнопка в углу вашего сайта: посетитель задаёт вопрос, ИИ отвечает по страницам этого сайта.
+Включается для любого сайта на сервере в разделе «ИИ-помощник» → «ИИ-виджет для сайтов».
+
+![ИИ-виджет отвечает посетителю по материалам сайта](docs/widget.png)
+
+- **Отвечает подключённая модель**: по ключу поставщика или ваша собственная, например vLLM в локальной сети.
+- **Сам читает сайт.** При включении панель сканирует страницы сайта и строит по ним поиск. К каждому
+  вопросу модель получает только подходящие фрагменты и обязана отвечать по ним, а не выдумывать.
+  Под ответом виджет показывает страницы-источники.
+- **Свои материалы.** Цены, сроки и ответы на частые вопросы, которых нет на страницах, вписываются в настройках.
+- **Лимиты.** Предел вопросов в сутки на сайт и на одного посетителя защищает платный ключ и видеокарту.
+- **Видно, о чём спрашивают.** В панели лежат последние вопросы посетителей и ответы, без адресов посетителей.
+- **Отдельная служба без прав.** На вопросы отвечает процесс от пользователя без доступа к серверу, панели
+  и файлам сайтов. С ИИ-помощником панели он не связан.
+- **Ничего не меняется, пока не включите.** Сайту добавляется один адрес `/dewiar-ai/`; если nginx не
+  принимает изменение, оно отменяется. На страницы сайта код ставите вы: одна строка перед `</body>`.
+
+![Настройки виджета в панели](docs/widget-panel.png)
+
+ИИ может ошибаться, и виджет предупреждает об этом посетителя. Если сайт рисует страницы скриптами в
+браузере, сканер увидит мало текста: опирайтесь на «Свои материалы».
+
 ## Возможности
 
 | Раздел | Что умеет |
 |---|---|
+| **ИИ-виджет для сайтов** | Помощник на вашем сайте: отвечает посетителям по страницам сайта и вашим материалам. Сканирование сайта, лимиты, список вопросов. Отдельная служба без доступа к серверу |
 | **ИИ-помощник** | Вопросы и поручения обычными словами. Помощник сам смотрит журналы, службы и настройки; всё, что меняет сервер, выполняется только после вашего подтверждения. К сообщению можно прикрепить снимок экрана, фото, PDF, Word или текстовый файл. Ключ любого поставщика (Anthropic, OpenAI, Google, DeepSeek, Groq, xAI, OpenRouter, Mistral) или своя модель в локальной сети (vLLM, Ollama), прокси |
 | **Сайты** | Витрина: плитка со снимком на каждый сайт из действующей конфигурации nginx, включая созданные в FASTPANEL. Снимки делает сам сервер, браузер для них ставится кнопкой. У каждого сайта своя страница: сертификат, обработчик, каталог, доступность, посещения за сутки |
 | **SSL** | Выпуск и автопродление Let's Encrypt, wildcard-сертификаты через TXT-записи в DNS. Общий сертификат на несколько сайтов (например, `*.example.com` на все поддомены) панель находит сама и продлевает один раз для всех |
@@ -190,6 +215,9 @@ Google Диск, веб-почта, файловый менеджер.
   Пока панель открыта в браузере, она примерно раз в 10 минут спрашивает, нет ли письма от автора,
   называя только номер установки и ключ.
   Отключается в «Настройках»: «Отказаться от лицензии»; после этого панель к dewiar.pro не обращается.
+- ИИ-виджет выключен, пока вы не включите его для сайта. После включения выбранному поставщику ИИ уходят
+  вопрос посетителя и найденные фрагменты страниц сайта; со своей моделью в локальной сети наружу не
+  уходит ничего. Служба виджета получает копию ключа ИИ и работает от пользователя без прав.
 - ИИ-помощник выключен, пока вы не вставите ключ поставщика. После подключения выбранному поставщику
   уходят ваши вопросы, прикреплённые файлы и вывод выполненных команд; пароли, токены и ключи из вывода
   вырезаются. Со своей моделью в локальной сети данные сеть не покидают.
@@ -239,7 +267,7 @@ curl -fsSL https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/ge
 
 A minute later the installer prints the address, login and password. Everything else happens in the browser.
 
-> **Version 0.22.0, early.** The panel runs on the author's production server, but it has not yet
+> **Version 0.23.0, early.** The panel runs on the author's production server, but it has not yet
 > been widely tested or independently audited. It manages the server with administrator
 > privileges, so keep that in mind. It is free for your own sites; see [License](#license).
 
@@ -290,10 +318,31 @@ reads logs, services and configs on its own, finds the cause and proposes a fix.
 
 The AI assistant is part of the license. The panel obtains it by itself on first run, see below.
 
+## AI widget for your sites
+
+A button in the corner of your site: a visitor asks a question and the AI answers from that site's pages.
+Turn it on for any site on the server under "AI assistant" → "AI widget for sites".
+
+![The AI widget answers a visitor from the site's content](docs/widget.png)
+
+- **Uses the model you connected**: a provider key or your own model, e.g. vLLM on the local network.
+- **Reads the site itself.** The panel crawls the site and builds a search index. For each question the
+  model gets only the matching fragments and must answer from them. Source pages are shown under the answer.
+- **Your own notes.** Prices, terms and FAQ answers that are not on the pages go into the settings.
+- **Limits** per site per day and per visitor protect a paid key or your GPU.
+- **See what people ask.** The panel keeps recent questions and answers, without visitor addresses.
+- **A separate unprivileged service** answers the questions. It has no access to the server, the panel
+  or site files, and is not connected to the panel's AI assistant.
+- **Nothing changes until you turn it on.** The site gets one `/dewiar-ai/` location; if nginx rejects
+  the change it is rolled back. You add the widget to pages yourself: one line before `</body>`.
+
+The AI can be wrong, and the widget tells visitors so.
+
 ## Features
 
 | Area | What it does |
 |---|---|
+| **AI widget for sites** | An assistant on your site that answers visitors from the site's pages and your notes. Site crawling, limits, a list of questions. A separate service with no access to the server |
 | **AI assistant** | Ask and delegate in plain language. The assistant reads logs, services and configs on its own; anything that changes the server runs only after you approve it. Attach screenshots, photos, PDF, Word or text files to a message. Bring a key from any provider (Anthropic, OpenAI, Google, DeepSeek, Groq, xAI, OpenRouter, Mistral) or your own model on the local network (vLLM, Ollama); proxy support |
 | **Sites** | A showcase: a tile with a screenshot for every site in the live nginx configuration, including sites created in FASTPANEL. The server takes the screenshots itself; the headless browser installs with one button. Each site has its own page: certificate, backend, directory, availability, daily traffic |
 | **SSL** | Let's Encrypt issue and auto-renewal, wildcard certificates through DNS TXT records. A certificate shared by several sites (for example `*.example.com` on every subdomain) is detected and renewed once for all of them |
@@ -366,6 +415,9 @@ These services keep running on the server as before. The missing parts are on th
   contents are never sent. While the panel is open in a browser it asks about every 10 minutes whether
   the author has written to you, sending only the installation number and the key. Turn it off under Settings: "Give up the license"; after that the panel never
   contacts dewiar.pro.
+- The AI widget is off until you enable it for a site. Once enabled, the visitor's question and the
+  matching fragments of the site's pages go to the AI provider you chose; with your own model on the
+  local network nothing leaves it. The widget service gets a copy of the AI key and runs unprivileged.
 - The AI assistant is off until you add a provider key. Once connected, your questions, attached
   files and the output of executed commands go to the provider you chose; passwords, tokens and keys
   are stripped from the output. With your own model on the local network nothing leaves it.
