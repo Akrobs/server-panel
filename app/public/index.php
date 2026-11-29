@@ -403,7 +403,7 @@ function layout(string $title, string $active, string $body, string $intro = '')
   </form>
 </aside>
 <main>
-  <?php $helpId = ($_GET['p'] ?? '') === 'site' ? 'sitepage' : (($_GET['p'] ?? '') === 'files' ? 'files' : PAGE_HELP[$active] ?? (PAGE_HELP[(string) ($_GET['p'] ?? '')] ?? ''))); ?>
+  <?php $helpId = ($_GET['p'] ?? '') === 'site' ? 'sitepage' : (($_GET['p'] ?? '') === 'files' ? 'files' : PAGE_HELP[$active] ?? (PAGE_HELP[(string) ($_GET['p'] ?? '')] ?? '')); ?>
   <h1><?= e($title) ?><?php if ($helpId !== ''): ?> <button type="button" class="help-btn" data-help="<?= e($helpId) ?>" title="Как пользоваться этим разделом" aria-label="Как пользоваться этим разделом">?</button><?php endif; ?></h1>
   <?php if (count($tabs) > 1): ?><div class="tabs" role="tablist">
     <?php foreach ($tabs as $id => $label): ?><a role="tab" href="<?= tab_url((string) $id) ?>"<?= $id === $active ? ' class="on" aria-selected="true"' : '' ?>><?= e($label) ?></a><?php endforeach; ?>
