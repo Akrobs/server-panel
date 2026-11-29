@@ -381,9 +381,114 @@ function stack_install(string $what): void
     }
 }
 
+/* ---------- Компоненты сервера: что установлено и что можно поставить кнопкой ---------- */
+
+/**
+ * Программы, от которых зависят разделы панели. У каждой: название, для чего она нужна, стоит ли она,
+ * и как её поставить — кнопкой здесь ('install'), своей кнопкой в другом разделе ('link') или никак.
+ */
+function components(): array
+{
+    $apt = which(['apt-get']) !== null;
+    $c = [];
+    $add = function (string $id, string $title, string $why, bool $on, array $how = []) use (&$c, $apt): void {
+        $c[] = ['id' => $id, 'title' => $title, 'why' => $why, 'on' => $on, 'install' => !$on && $apt && !isset($how['link']) && !isset($how['action']),
+            'link' => $how['link'] ?? '', 'action' => $how['action'] ?? '', 'size' => $how['size'] ?? ''];
+    };
+    $add('acme', 'acme.sh', 'Выпуск и продление сертификатов Let\'s Encrypt', is_file(ACME), ['size' => 'до 1 МБ']);
+    $add('php', 'PHP для сайтов', 'Сайты на WordPress и других движках, установка приложений', (bool) php_versions(), ['size' => 'около 60 МБ']);
+    $add('db', 'MariaDB', 'Базы данных сайтов, дампы', which(['mariadb', 'mysql']) !== null, ['size' => 'около 200 МБ']);
+    $add('zip', 'zip и unzip', 'Файловый менеджер: архивы; вложения Word в ИИ-помощнике', which(['zip']) !== null && which(['unzip']) !== null, ['size' => 'до 1 МБ']);
+    $add('dig', 'dig', 'Проверка записей DNS перед выпуском сертификата, раздел DNS', which(['dig']) !== null, ['size' => 'около 2 МБ']);
+    $add('git', 'Git', 'Выкладка сайта из репозитория', which(['git']) !== null, ['size' => 'около 40 МБ']);
+    $add('ftp', 'FTP-сервер ProFTPD', 'FTP-аккаунты для загрузки файлов', which(['proftpd']) !== null || which(['vsftpd']) !== null || which(['pure-ftpd']) !== null, ['size' => 'около 5 МБ']);
+    $add('pdf', 'pdftotext', 'Чтение PDF, приложенных к вопросу ИИ-помощнику', which(['pdftotext']) !== null, ['size' => 'около 20 МБ']);
+    $add('docker', 'Docker', 'Раздел «Docker»: контейнеры на сервере', which(['docker']) !== null, ['size' => 'около 300 МБ']);
+    $add('browser', 'Браузер для снимков', 'Снимки сайтов на вкладке «Сайты»', function_exists('shot_browser') && shot_browser() !== null, ['action' => 'shot_setup']);
+    $add('dbtool', 'Adminer', 'Таблицы и запросы SQL в разделе «Базы данных»', is_file(DBTOOL_DIR . '/www/dbtool.php'), ['link' => '?p=databases#dbtool']);
+    $add('ufw', 'Файрвол ufw', 'Закрывает снаружи лишние порты', which(['ufw']) !== null, ['link' => '?p=security&t=fw']);
+    $add('fail2ban', 'fail2ban', 'Блокирует адреса, подбирающие пароли', which(['fail2ban-client']) !== null, ['link' => '?p=security&t=bans']);
+    $add('autoupd', 'Автообновления безопасности', 'Система сама ставит исправления раз в сутки', which(['unattended-upgrade', 'unattended-upgrades']) !== null, ['link' => '?p=security']);
+    $mail = which(['exim4', 'exim']) !== null || which(['postqueue']) !== null;
+    $c[] = ['id' => 'mail', 'title' => 'Почтовый сервер', 'why' => 'Раздел «Почта»: очередь писем и ящики. Панель показывает уже работающий Exim или Postfix, сама почтовый сервер не ставит: ему нужна настройка домена и подписи писем',
+        'on' => $mail, 'install' => false, 'link' => '', 'action' => '', 'size' => ''];
+    return ['apt' => $apt, 'items' => $c];
+}
+
+/** Ставит acme.sh так же, как это делает установщик панели. */
+function acme_install(): void
+{
+    if (is_file(ACME)) {
+        echo "acme.sh уже установлен.\n";
+        return;
+    }
+    foreach (['curl' => 'curl', 'tar' => 'tar', 'crontab' => 'cron'] as $bin => $pkg) {
+        if (!which([$bin])) {
+            apt_install([$pkg]);
+        }
+    }
+    $tmp = (string) tempnam(sys_get_temp_dir(), 'dwacme');
+    $dir = $tmp . '.d';
+    mkdir($dir, 0700);
+    $err = net_fetch('https://github.com/acmesh-official/acme.sh/archive/refs/heads/master.tar.gz', $tmp);
+    if ($err !== '' || run(['tar', '-xzf', $tmp, '-C', $dir], $out) !== 0 || !is_file("$dir/acme.sh-master/acme.sh")) {
+        @unlink($tmp);
+        run(['rm', '-rf', $dir], $o);
+        fail('Не удалось скачать acme.sh с GitHub' . ($err !== '' ? ": $err" : '') . "\nПроверьте, что сервер выходит в интернет, или укажите прокси в разделе «ИИ-помощник» → «Подключение».");
+    }
+    $p = proc_open(['./acme.sh', '--install', '--home', ACME_HOME], [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['redirect', 1]], $pipes, "$dir/acme.sh-master");
+    $log = is_resource($p) ? (string) stream_get_contents($pipes[1]) : '';
+    $rc = is_resource($p) ? proc_close($p) : 1;
+    @unlink($tmp);
+    run(['rm', '-rf', $dir], $o);
+    if ($rc !== 0 || !is_file(ACME)) {
+        fail("acme.sh не установился:\n" . mb_substr(trim($log), -500));
+    }
+    run([ACME, '--home', ACME_HOME, '--set-default-ca', '--server', 'letsencrypt'], $o);
+    echo "Готово: acme.sh установлен. Сертификаты выпускаются на вкладке «SSL» и продлеваются сами.\n";
+}
+
+function component_install(string $id): void
+{
+    switch ($id) {
+        case 'acme':
+            acme_install();
+            return;
+        case 'php':
+        case 'db':
+            stack_install($id);
+            return;
+    }
+    $pkgs = ['zip' => ['zip', 'unzip'], 'dig' => ['dnsutils'], 'git' => ['git'], 'pdf' => ['poppler-utils'], 'docker' => ['docker.io'], 'ftp' => ['proftpd-core']][$id] ?? null;
+    if ($pkgs === null) {
+        fail('Этот компонент ставится в своём разделе панели.');
+    }
+    putenv('DEBIAN_FRONTEND=noninteractive');
+    run(['apt-get', 'update', '-qq'], $o);
+    echo 'Устанавливаю: ' . implode(', ', $pkgs) . "…\n";
+    if ($id === 'ftp' && which(['apt-get']) && run(['apt-get', 'install', '-y', 'proftpd-core'], $out) !== 0) {
+        $pkgs = ['proftpd-basic']; // так пакет называется в более старых выпусках
+    }
+    apt_install($pkgs);
+    if ($id === 'docker') {
+        run(['systemctl', 'enable', '--now', 'docker'], $o);
+    }
+    if ($id === 'ftp') {
+        run(['systemctl', 'enable', '--now', 'proftpd'], $o);
+        echo "FTP-сервер работает. Аккаунты создаются в разделе «Сайты» → «FTP».\n";
+    }
+    echo "Готово.\n";
+}
+
 function tools_dispatch(string $cmd, array $argv): bool
 {
     switch ($cmd) {
+        case 'components':
+            echo json_encode(components(), JSON_UNESCAPED_UNICODE);
+            return true;
+        case 'component-install':
+            component_install((string) ($argv[2] ?? ''));
+            return true;
         case 'stack-state':
             echo json_encode(stack_state());
             return true;

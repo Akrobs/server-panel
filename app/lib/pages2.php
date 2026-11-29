@@ -28,7 +28,7 @@ function page_apps(): void
     } elseif (empty($opt['data']['conf_dir'])) {
         echo '<p class="alert">В nginx.conf не подключён каталог для дополнительных сайтов. Добавьте в блок http строку <code>include /etc/nginx/conf.d/*.conf;</code>, создайте каталог и обновите страницу.</p>';
     } elseif (!$php) {
-        echo '<p class="alert">На сервере не найдены службы PHP-FPM. WordPress требует PHP.</p>';
+        echo '<div class="notice warn"><span><b>На сервере нет PHP для сайтов.</b> WordPress без него не работает.</span><a class="btn" href="?p=components">К компонентам</a></div>';
     } else {
         $keep = $result && $result[0] !== 0;
         echo '<p>Панель создаст сайт, базу данных, загрузит последнюю версию WordPress и свяжет их. Вам останется придумать название сайта и пароль администратора.</p>'
@@ -251,7 +251,7 @@ function page_docker(): void
     if (isset($res['error'])) {
         echo '<p class="alert">' . nl2br(e($res['error'])) . '</p>';
     } elseif (!$res['data']['installed']) {
-        echo '<section class="panel"><p>Docker на этом сервере не установлен. Раздел покажет контейнеры, как только он появится.</p></section>';
+        echo '<section class="panel"><p>Docker на этом сервере не установлен. Раздел покажет контейнеры, как только он появится.</p>' . (can('admin') ? '<p><a class="btn" href="?p=components">Установить в «Компонентах»</a></p>' : '') . '</section>';
     } elseif (!empty($res['data']['error'])) {
         echo '<p class="alert">Docker установлен, но не отвечает:</p><pre class="code">' . e($res['data']['error']) . '</pre>';
     } elseif (!$res['data']['containers']) {

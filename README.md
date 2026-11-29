@@ -14,7 +14,7 @@ curl -fsSL https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/ge
 
 ![Главная страница](docs/home.png)
 
-> **Версия 0.25.1, ранняя.** Панель работает на реальном сервере автора, но ещё не прошла широкую
+> **Версия 0.26.0, ранняя.** Панель работает на реальном сервере автора, но ещё не прошла широкую
 > проверку и независимый аудит безопасности. Она управляет сервером с правами администратора,
 > учитывайте это. Для своих сайтов панель бесплатна, условия в разделе [«Лицензия»](#лицензия).
 
@@ -233,7 +233,7 @@ Google Диск, веб-почта.
 
 Linux с systemd и доступ root по SSH. На Debian и Ubuntu установщик сам ставит недостающее: PHP для панели, nginx, curl, tar.
 
-**Чистый сервер.** Панель ставится и на свежую систему без веб-сервера: установщик поставит nginx, а PHP для сайтов и базу данных MariaDB вы поставите кнопками на главной странице панели, блок «Первые шаги». На других системах nginx и PHP 7.4+ нужно поставить заранее.
+**Чистый сервер.** Панель ставится и на свежую систему без веб-сервера: установщик поставит nginx и acme.sh, а PHP для сайтов и базу данных MariaDB вы поставите кнопками на главной странице панели, блок «Первые шаги». Всё остальное, на что опираются разделы (Git, FTP-сервер, Docker и другое), видно и ставится кнопкой в разделе «Сервер» → «Компоненты». На других системах nginx и PHP 7.4+ нужно поставить заранее.
 Сразу после установки панель работает по HTTP и рассчитана на локальную сеть. Для доступа из интернета
 подключите в «Настройках» свой домен с HTTPS и включите двухфакторный вход.
 
@@ -273,7 +273,7 @@ curl -fsSL https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/ge
 
 A minute later the installer prints the address, login and password. Everything else happens in the browser.
 
-> **Version 0.25.1, early.** The panel runs on the author's production server, but it has not yet
+> **Version 0.26.0, early.** The panel runs on the author's production server, but it has not yet
 > been widely tested or independently audited. It manages the server with administrator
 > privileges, so keep that in mind. It is free for your own sites; see [License](#license).
 
@@ -437,7 +437,7 @@ These services keep running on the server as before. The missing parts are on th
 
 Linux with systemd and root access over SSH. On Debian and Ubuntu the installer adds what is missing: PHP for the panel, nginx, curl, tar.
 
-**Clean server.** The panel also installs on a fresh system with no web server: the installer adds nginx, and you add PHP for sites and MariaDB with buttons on the panel's home page ("First steps"). On other systems install nginx and PHP 7.4+ beforehand.
+**Clean server.** The panel also installs on a fresh system with no web server: the installer adds nginx and acme.sh, and you add PHP for sites and MariaDB with buttons on the panel's home page ("First steps"). Everything else the sections rely on (Git, an FTP server, Docker and more) is listed and installed with a button under "Server" → "Components". On other systems install nginx and PHP 7.4+ beforehand.
 Right after installation the panel runs over HTTP and is meant for the local network. For access
 from the internet, attach your own domain with HTTPS under Settings and enable two-factor login.
 

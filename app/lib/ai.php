@@ -146,7 +146,7 @@ function ai_upload(): void
             $rc = ai_tool(['pdftotext', '-layout', '-q', '-enc', 'UTF-8', $tmp, '-'], $text);
             @unlink($tmp);
             if ($rc === 127 || ($rc !== 0 && trim((string) $text) === '')) {
-                ai_json(['error' => $rc === 127 || !is_executable('/usr/bin/pdftotext') ? "Чтобы читать PDF, на сервере нужна программа pdftotext. Попросите помощника: «установи poppler-utils» — или выполните: apt install poppler-utils"
+                ai_json(['error' => $rc === 127 || !is_executable('/usr/bin/pdftotext') ? "Чтобы читать PDF, на сервере нужна программа pdftotext. Поставьте её кнопкой: «Сервер» → «Компоненты»."
                     : "Не удалось прочитать PDF «{$name}»: файл повреждён или защищён паролем."]);
                 return;
             }
@@ -159,7 +159,7 @@ function ai_upload(): void
             $text = ai_docx_text($tmp);
             @unlink($tmp);
             if ($text === null) {
-                ai_json(['error' => "Не удалось прочитать «{$name}». Нужна программа unzip (apt install unzip) или файл повреждён."]);
+                ai_json(['error' => "Не удалось прочитать «{$name}». Нужна программа unzip («Сервер» → «Компоненты») или файл повреждён."]);
                 return;
             }
         } elseif ($ext === 'doc' || $ext === 'xls' || $ext === 'xlsx' || $ext === 'pptx' || strncmp($data, "PK\x03\x04", 4) === 0 || strncmp($data, "\xD0\xCF\x11\xE0", 4) === 0) {

@@ -62,7 +62,7 @@ function ai_detect(string $key): ?string
 function ai_http(string $method, string $url, array $headers, ?string $body, string $proxy, int $timeout): array
 {
     if (!which(['curl'])) {
-        return [0, '', 'На сервере нет программы curl. Установите её: apt install curl'];
+        return [0, '', 'На сервере нет программы curl. Обновите панель: при обновлении она ставится сама.'];
     }
     $q = function (string $s): string {
         return '"' . addcslashes($s, "\\\"") . '"';

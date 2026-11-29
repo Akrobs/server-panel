@@ -62,6 +62,13 @@ if command -v apt-get >/dev/null; then
   command -v tar >/dev/null || NEED="$NEED tar"
   command -v crontab >/dev/null || NEED="$NEED cron"
   command -v openssl >/dev/null || NEED="$NEED openssl"
+  command -v gzip >/dev/null || NEED="$NEED gzip"
+  command -v zip >/dev/null || NEED="$NEED zip"
+  command -v unzip >/dev/null || NEED="$NEED unzip"
+  command -v dig >/dev/null || NEED="$NEED dnsutils"
+  command -v ss >/dev/null || NEED="$NEED iproute2"
+  command -v ps >/dev/null || NEED="$NEED procps"
+  command -v runuser >/dev/null || NEED="$NEED util-linux"
   [ -d /etc/ssl/certs ] || NEED="$NEED ca-certificates"
   if [ -n "$NEED" ]; then
     echo "Устанавливаю недостающее:$NEED…"
@@ -316,5 +323,6 @@ fi
 if [ "$CLEAN" = "1" ]; then
   echo "Сервер был чистым: установлен только nginx. PHP для сайтов и базу данных MariaDB"
   echo "поставьте кнопками на главной странице панели, блок «Первые шаги»."
+  echo "Остальное (Git, FTP, Docker и другое) ставится там же: «Сервер» → «Компоненты»."
 fi
 echo "Обновление: кнопка в разделе «Настройки» панели или команда dewiar-panel update"

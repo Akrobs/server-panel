@@ -163,7 +163,7 @@ function mysql_exec(string $sql, ?string &$out = null): int
 {
     $bin = which(['mariadb', 'mysql']);
     if (!$bin) {
-        $out = 'Клиент MySQL/MariaDB не найден на сервере';
+        $out = 'На сервере нет базы данных MariaDB. Поставьте её кнопкой: «Сервер» → «Компоненты».';
         return 127;
     }
     return run([$bin, '-N', '-B', '-e', $sql], $out);
@@ -221,7 +221,7 @@ function app_install(): void
     }
     $lang = ($in['lang'] ?? 'ru') === 'en' ? 'en' : 'ru';
     if (!php_versions()) {
-        fail('На сервере не найдены службы PHP-FPM. WordPress требует PHP.');
+        fail('На сервере нет PHP для сайтов, а WordPress без него не работает. Поставьте его кнопкой: «Сервер» → «Компоненты».');
     }
     foreach (['curl', 'tar'] as $t) {
         if (!which([$t])) {

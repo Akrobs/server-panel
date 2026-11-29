@@ -69,14 +69,14 @@ if ($page === 'logout' && $method === 'POST' && csrf_ok()) {
 
 /** Раздел панели => статья справки, которую открывает кнопка «?» у заголовка. */
 const PAGE_HELP = ['overview' => 'overview', 'ai' => 'ai', 'ai-setup' => 'ai', 'widget' => 'widget', 'domains' => 'sitepage', 'ssl' => 'ssl', 'newsite' => 'newsite', 'config' => 'editor', 'apps' => 'apps', 'git' => 'git',
-    'site' => 'sitepage', 'files' => 'files', 'analytics' => 'analytics', 'checks' => 'checks', 'dns' => 'dnshelp', 'ftp' => 'ftp', 'databases' => 'db', 'backups' => 'backups', 'mail' => 'mail', 'services' => 'services',
+    'site' => 'sitepage', 'files' => 'files', 'components' => 'components', 'analytics' => 'analytics', 'checks' => 'checks', 'dns' => 'dnshelp', 'ftp' => 'ftp', 'databases' => 'db', 'backups' => 'backups', 'mail' => 'mail', 'services' => 'services',
     'processes' => 'processes', 'cron' => 'cron', 'docker' => 'docker', 'security' => 'protect', 'security-vuln' => 'vuln', 'security-fw' => 'firewall', 'security-bans' => 'bans',
     'scan' => 'scan', 'settings' => 'access', 'alerts' => 'alerts', 'users' => 'users', 'feedback' => 'feedback'];
 
 /* ---------- Права по ролям ---------- */
 
 const PAGE_ROLE = ['help' => 'site', 'domains' => 'site', 'site' => 'site', 'files' => 'site', 'shot' => 'site', 'settings' => 'site', 'fbpoll' => 'site', 'newsite' => 'manager', 'config' => 'manager', 'apps' => 'manager', 'git' => 'manager', 'ftp' => 'manager', 'download' => 'manager',
-    'bdownload' => 'manager', 'ai' => 'admin', 'widget' => 'admin', 'security' => 'admin', 'scan' => 'admin', 'alerts' => 'admin', 'cron' => 'admin', 'docker' => 'admin', 'users' => 'admin'];
+    'bdownload' => 'manager', 'ai' => 'admin', 'widget' => 'admin', 'components' => 'admin', 'security' => 'admin', 'scan' => 'admin', 'alerts' => 'admin', 'cron' => 'admin', 'docker' => 'admin', 'users' => 'admin'];
 
 if ($page !== 'api' && !can(PAGE_ROLE[$page] ?? 'viewer')) {
     http_response_code(403);
@@ -154,6 +154,7 @@ if ($page === 'api') {
         'alerts_disconnect' => ['alerts-disconnect'],
         'site_shot' => ['site-shot', $arg],
         'sec_stack' => ['stack-install', $arg],
+        'sec_component' => ['component-install', $arg],
         'sec_php_off' => ['php-unit-disable', $arg],
         'sec_php_on' => ['php-unit-enable', $arg],
         'sec_php_harden' => ['php-harden', $arg],
@@ -271,6 +272,9 @@ switch ($page) {
     case 'files':
         page_files();
         break;
+    case 'components':
+        page_components();
+        break;
     case 'fbpoll': // вызывается страницей в фоне: проверяет, не ответил ли разработчик
         header('Content-Type: application/json');
         license_check();
@@ -339,7 +343,7 @@ function nav_groups(): array
         'domains' => ['Сайты', 'sites', 'blue', ['domains' => 'Сайты', 'ssl' => 'SSL', 'apps' => 'Приложения', 'git' => 'Git', 'analytics' => 'Аналитика', 'checks' => 'Доступность', 'dns' => 'DNS', 'ftp' => 'FTP']],
         'databases' => ['Данные', 'db', 'violet', ['databases' => 'Базы данных', 'backups' => 'Резервные копии']],
         'mail' => ['Почта', 'mail', 'sky', ['mail' => 'Почта']],
-        'services' => ['Сервер', 'server', 'orange', ['services' => 'Службы', 'processes' => 'Процессы', 'cron' => 'Планировщик', 'docker' => 'Docker']],
+        'services' => ['Сервер', 'server', 'orange', ['services' => 'Службы', 'processes' => 'Процессы', 'cron' => 'Планировщик', 'docker' => 'Docker', 'components' => 'Компоненты']],
         'security' => ['Безопасность', 'shield', 'rose', ['security' => 'Проверка защиты', 'security-vuln' => 'Уязвимости', 'security-fw' => 'Файрвол', 'security-bans' => 'Блокировки', 'scan' => 'Проверка файлов']],
         'settings' => ['Настройки', 'settings', 'violet', ['settings' => 'Панель', 'alerts' => 'Оповещения', 'users' => 'Пользователи', 'feedback' => 'Обращения', 'help' => 'Справка']],
     ];
@@ -467,6 +471,46 @@ function stack_block(): string
             . ($st['apt'] ? action_btn('primary', 'sec_stack', 'db', 'Установить MariaDB', 'Установка MariaDB', 'Будет установлена база данных MariaDB из хранилища системы. Она принимает подключения только с самого сервера. Занимает 1–2 минуты.') : '') . '</div>';
     }
     return $h . '</section>';
+}
+
+/* ---------- Компоненты сервера ---------- */
+
+function page_components(): void
+{
+    $res = helper_json(['components']);
+    ob_start();
+    if (isset($res['error'])) {
+        echo '<p class="alert">' . nl2br(e($res['error'])) . '</p>';
+        layout('Компоненты', 'components', (string) ob_get_clean());
+        return;
+    }
+    $d = $res['data'];
+    if (!$d['apt']) {
+        echo '<p class="alert">На этой системе нет apt: панель показывает, чего не хватает, но поставить сама не может. Установите недостающее средствами системы.</p>';
+    }
+    $missing = count(array_filter($d['items'], function ($c) {
+        return !$c['on'];
+    }));
+    echo '<section class="panel"><table class="comp-table"><thead><tr><th>Компонент</th><th>Для чего нужен</th><th>Состояние</th><th></th></tr></thead><tbody>';
+    usort($d['items'], function ($a, $b) {
+        return $a['on'] <=> $b['on'];
+    });
+    foreach ($d['items'] as $c) {
+        $btn = '';
+        if (!$c['on']) {
+            if ($c['install']) {
+                $btn = action_btn('primary', 'sec_component', $c['id'], 'Установить', 'Установить: ' . $c['title'],
+                    'Компонент «' . $c['title'] . '» будет установлен' . ($c['size'] !== '' ? ' (' . $c['size'] . ')' : '') . '. Работающие сайты не затрагиваются.');
+            } elseif ($c['action'] !== '') {
+                $btn = action_btn('primary', $c['action'], '', 'Установить', 'Установить: ' . $c['title'], 'Компонент «' . $c['title'] . '» будет установлен. Работающие сайты не затрагиваются.');
+            } elseif ($c['link'] !== '') {
+                $btn = '<a class="btn" href="' . e($c['link']) . '">Включить в разделе</a>';
+            }
+        }
+        echo '<tr><td><b>' . e($c['title']) . '</b></td><td class="muted">' . e($c['why']) . '</td><td><span class="badge ' . ($c['on'] ? 'ok' : 'none') . '">' . ($c['on'] ? 'Установлен' : 'Нет') . '</span></td><td class="right">' . $btn . '</td></tr>';
+    }
+    echo '</tbody></table></section>';
+    layout('Компоненты', 'components', (string) ob_get_clean(), $missing ? 'Программы, на которые опираются разделы панели. Недостающее ставится кнопкой, без терминала.' : 'Всё, на что опираются разделы панели, установлено.');
 }
 
 function page_overview(): void
@@ -1081,7 +1125,7 @@ function help_body(): void
 {
     ?>
 <nav class="toc">
-  <a href="#all"><b>Все возможности</b></a><a href="#license">Лицензия</a><a href="#update">Обновление панели</a><a href="#speed">Скорость панели</a><a href="#access">Доступ по домену и 2FA</a><a href="#overview">Обзор и графики</a><a href="#analytics">Аналитика</a><a href="#widget">ИИ-виджет для сайтов</a><a href="#ai">ИИ-помощник</a><a href="#alerts">Оповещения</a><a href="#feedback">Ошибки и идеи</a><a href="#sitepage">Сайты</a><a href="#files">Файлы сайта</a><a href="#ssl">SSL-сертификаты</a><a href="#shared">Общие сертификаты</a><a href="#wildcard">Wildcard-сертификаты</a><a href="#newsite">Новый сайт</a>
+  <a href="#all"><b>Все возможности</b></a><a href="#license">Лицензия</a><a href="#components">Компоненты сервера</a><a href="#update">Обновление панели</a><a href="#speed">Скорость панели</a><a href="#access">Доступ по домену и 2FA</a><a href="#overview">Обзор и графики</a><a href="#analytics">Аналитика</a><a href="#widget">ИИ-виджет для сайтов</a><a href="#ai">ИИ-помощник</a><a href="#alerts">Оповещения</a><a href="#feedback">Ошибки и идеи</a><a href="#sitepage">Сайты</a><a href="#files">Файлы сайта</a><a href="#ssl">SSL-сертификаты</a><a href="#shared">Общие сертификаты</a><a href="#wildcard">Wildcard-сертификаты</a><a href="#newsite">Новый сайт</a>
   <a href="#editor">Редактор настроек</a><a href="#git">Git</a><a href="#scan">Проверка файлов</a><a href="#protect">Защита сервера</a><a href="#db">Базы данных</a><a href="#backups">Резервные копии</a><a href="#cron">Планировщик</a><a href="#ftp">FTP</a><a href="#mail">Почта</a><a href="#dnshelp">DNS</a><a href="#services">Службы и сервер</a><a href="#vuln">Уязвимости и обновления</a><a href="#security">Доступ к панели</a><a href="#trouble">Если что-то не работает</a>
 </nav>
 
@@ -1154,6 +1198,17 @@ function help_body(): void
   <li><b>В терминале сервера:</b> <span class="mono">dewiar-panel update</span></li>
   <li>Обновление занимает около минуты. Сайты, логин, пароль и все настройки сохраняются.</li>
   <li>Номер установленной версии показан внизу слева под именем пользователя.</li>
+</ul></section>
+
+<section class="panel help" id="components"><h2>Компоненты сервера</h2>
+<p>«Сервер» → «Компоненты». Разделы панели опираются на обычные программы системы. Здесь видно, какие из них стоят, а недостающие ставятся кнопкой, без терминала.</p>
+<ul>
+  <li>Установщик панели сам ставит необходимое: nginx, PHP для самой панели, curl, tar, cron, openssl, zip и unzip, dig, acme.sh. Поэтому панель можно ставить и на чистый сервер.</li>
+  <li><b>PHP для сайтов</b> и <b>MariaDB</b> на чистом сервере ставятся кнопками из блока «Первые шаги» на главной или здесь.</li>
+  <li>Крупные и нужные не всем программы (Git, FTP-сервер, Docker, чтение PDF, браузер для снимков, Adminer) ставятся по желанию.</li>
+  <li>Файрвол, защита от подбора паролей и автообновления включаются в разделе «Безопасность»: им нужна не только установка, но и настройка.</li>
+  <li>Почтовый сервер панель не ставит: ему нужны настройка домена и подписи писем. Раздел «Почта» показывает уже работающий сервер.</li>
+  <li>Всё ставится из хранилища пакетов системы (кроме acme.sh, Adminer и браузера Chrome в Ubuntu: они скачиваются с GitHub и dl.google.com). Автоматическая установка работает на Debian и Ubuntu.</li>
 </ul></section>
 
 <section class="panel help" id="speed"><h2>Если панель открывается медленно</h2>
@@ -1952,7 +2007,8 @@ function page_ftp(): void
     $d = $res['data'];
     if ($d['server'] !== 'proftpd') {
         echo '<section class="panel"><p>' . ($d['server'] ? 'На сервере установлен FTP-сервер <b>' . e($d['server']) . '</b>. Управление аккаунтами из панели пока поддерживается только для ProFTPD.'
-            : 'FTP-сервер на этом сервере не найден. Файлы можно загружать по SFTP, он работает через SSH и не требует настройки.') . '</p></section>';
+            : 'FTP-сервер на этом сервере не найден. Файлы можно загружать через «Файлы» на странице сайта или по SFTP: он работает через SSH и не требует настройки.'
+                . (can('admin') ? ' FTP-сервер ставится кнопкой: <a href="?p=components">«Сервер» → «Компоненты»</a>.' : '')) . '</p></section>';
     } elseif (!$d['confd']) {
         echo '<p class="alert">В настройках ProFTPD не подключён каталог /etc/proftpd/conf.d. Добавьте в proftpd.conf строку <code>Include /etc/proftpd/conf.d/</code> и обновите страницу.</p>';
     } else {
@@ -2398,6 +2454,7 @@ function search_index(): array
         ['Скорость панели: почему страница открывалась долго', 'Настройки', '?p=settings#speed', 'settings', 'медленно тормозит долго открывается зависает скорость ждать'],
         ['Файлы сайта: файловый менеджер', 'Справка', '?p=help#files', 'help', 'файлы файловый менеджер загрузить скачать редактировать права распаковать архив ftp'],
         ['Таблицы и данные (Adminer)', 'Данные', '?p=databases#dbtool', 'databases', 'adminer phpmyadmin таблицы sql запрос импорт экспорт база'],
+        ['Компоненты сервера: что установлено', 'Сервер', '?p=components', 'components', 'компоненты зависимости установить программы пакеты php mariadb git ftp docker acme zip unzip dig pdf чистый сервер'],
         ['Общий сертификат на несколько сайтов', 'Сайты', '?p=ssl#shared', 'ssl', 'wildcard вилкард поддомены один сертификат на все продлить общий маска'],
         ['Версия PHP сайта', 'Сайты', '?p=domains', 'config', 'сменить php настройки сайта конфигурация nginx apache редактор'],
         ['Приложения: WordPress', 'Сайты', '?p=apps', 'apps', 'установить вордпресс cms одной кнопкой блог'],

@@ -273,7 +273,7 @@ switch ((string) ($a['op'] ?? '')) {
         }
         if (preg_match('/\.zip$/i', $f)) {
             if (!$has('unzip')) {
-                $fail('На сервере нет программы unzip. Попросите администратора установить её: apt install unzip');
+                $fail('На сервере нет программы unzip. Администратор ставит её кнопкой: «Сервер» → «Компоненты», строка «zip и unzip».');
             }
             [$rc, $out] = $run(['unzip', '-o', '-q', $f, '-d', $dir], $dir);
         } elseif (preg_match('/\.(tar\.gz|tgz|tar)$/i', $f)) {

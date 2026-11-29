@@ -442,7 +442,7 @@ function ssl_site(string $domain): array
         fail('Некорректное имя домена');
     }
     if (!is_executable(ACME)) {
-        fail('acme.sh не установлен. Запустите install.sh ещё раз.');
+        fail('acme.sh, который выпускает сертификаты, не установлен. Поставьте его кнопкой: «Сервер» → «Компоненты».');
     }
     $sites = load_sites(false);
     if (!isset($sites[$domain])) {
@@ -1081,7 +1081,7 @@ function list_databases(): array
 {
     $bin = which(['mariadb', 'mysql']);
     if (!$bin) {
-        fail('Клиент MySQL/MariaDB не найден на сервере');
+        fail('На сервере нет базы данных MariaDB. Поставьте её кнопкой: «Сервер» → «Компоненты».');
     }
     $sql = 'SELECT s.schema_name, COALESCE(SUM(t.data_length + t.index_length), 0), COUNT(t.table_name) '
         . 'FROM information_schema.schemata s LEFT JOIN information_schema.tables t ON t.table_schema = s.schema_name '
@@ -2570,7 +2570,7 @@ function panel_domain_set(string $domain): void
         fail('Укажите домен без маски, например: panel.example.com');
     }
     if (!is_executable(ACME)) {
-        fail('acme.sh не установлен. Выполните dewiar-panel update и повторите.');
+        fail('acme.sh, который выпускает сертификаты, не установлен. Поставьте его кнопкой: «Сервер» → «Компоненты».');
     }
     $opt = site_options();
     if (!$opt['conf_dir']) {

@@ -512,3 +512,6 @@ dl.kv dt { color: var(--muted); } dl.kv dd { margin: 0; min-width: 0; }
 .btn.ai-ask { color: #5b34c9; }
 .btn.ai-ask::before { content: '✦ '; }
 .check-act { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; align-items: center; }
+
+/* Компоненты сервера */
+.comp-table td { vertical-align: middle; } .comp-table td:nth-child(2) { max-width: 520px; }
