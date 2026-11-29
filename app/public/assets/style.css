@@ -507,3 +507,8 @@ dl.kv dt { color: var(--muted); } dl.kv dd { margin: 0; min-width: 0; }
 .fm-edit-head b { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .fm-edit textarea { width: 100%; height: calc(100vh - 290px); min-height: 320px; font: 13px/1.5 ui-monospace, Menlo, Consolas, monospace; tab-size: 4; white-space: pre; resize: vertical; }
 @media (max-width: 800px) { .fm-table th:nth-child(4), .fm-table td:nth-child(4), .fm-table th:nth-child(5), .fm-table td:nth-child(5) { display: none; } .fm-acts .btn { opacity: 1; } }
+
+/* Кнопка «Разобраться с ИИ» */
+.btn.ai-ask { color: #5b34c9; }
+.btn.ai-ask::before { content: '✦ '; }
+.check-act { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; align-items: center; }

@@ -1258,8 +1258,10 @@ function security_report(): array
     }
 
     $bins = [];
+    $poolDirs = [];
     foreach (php_versions() as $p) {
         $bins[$p['bin']] = $p['unit'];
+        $poolDirs[$p['unit']] = $p['pool_dir'];
     }
     foreach (array_merge(glob('/opt/php*/bin/php') ?: [], array_filter([which(['php'])])) as $b) {
         $bins += [$b => null];
@@ -1273,7 +1275,9 @@ function security_report(): array
         $seen[$m[1]] = true;
         run([$bin, '-i'], $info);
         $pkg = pkg_of($bin);
+        $use = $unit ? php_unit_use((string) $unit, $poolDirs[$unit] ?? '') : null; // работает ли служба и есть ли у неё сайты
         $r['php'][] = ['version' => $m[1], 'unit' => $unit, 'bin' => $bin, 'pkg' => $pkg, 'origin' => pkg_origin($pkg),
+            'active' => $use ? $use['active'] : null, 'enabled' => $use ? $use['enabled'] : null, 'pools' => $use ? $use['pools'] : null, 'used' => $use ? $use['active'] : true, // остановленная служба не обслуживает ни один сайт
             'upload_progress' => (bool) preg_match('/session\.upload_progress\.enabled => On/i', (string) $info),
             'backport' => changelog_has($pkg, 'CVE-2026-129289')];
     }

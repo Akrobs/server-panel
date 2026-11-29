@@ -238,9 +238,121 @@ function dbtool_check(): void
     }
 }
 
+/* ---------- Версии PHP: неиспользуемые службы и защитные настройки ---------- */
+
+/** Служба PHP-FPM из числа найденных на сервере или ошибка. */
+function php_unit_find(string $unit): array
+{
+    $unit = preg_match('/\.service$/', $unit) ? $unit : $unit . '.service';
+    foreach (php_versions() as $p) {
+        if ($p['unit'] === $unit) {
+            return $p;
+        }
+    }
+    fail('Такой службы PHP на сервере нет');
+}
+
+/** Работает ли служба PHP-FPM, включён ли её автозапуск и сколько у неё пулов (по одному на сайт). */
+function php_unit_use(string $unit, string $poolDir = ''): array
+{
+    $pools = 0;
+    foreach ($poolDir !== '' ? (glob($poolDir . '/*.conf') ?: []) : [] as $f) {
+        $pools += preg_match('/^\s*\[[^\]]+\]/m', (string) @file_get_contents($f)) ? 1 : 0;
+    }
+    run(['systemctl', 'is-active', $unit], $a);
+    run(['systemctl', 'is-enabled', $unit], $e);
+    return ['active' => trim((string) $a) === 'active', 'enabled' => trim((string) $e) === 'enabled', 'pools' => $pools];
+}
+
+/** Отключает автозапуск службы PHP, которой не пользуется ни один сайт. Пакет не удаляется: включить можно обратно. */
+function php_unit_disable(string $unit): void
+{
+    $p = php_unit_find($unit);
+    $use = php_unit_use($p['unit'], $p['pool_dir']);
+    if ($use['active'] && $use['pools'] > 0) {
+        fail("Служба {$p['unit']} работает, и у неё есть сайты (пулов: {$use['pools']}). Отключать её нельзя: эти сайты перестанут открываться.\nСначала переведите сайты на другую версию PHP.");
+    }
+    if (run(['systemctl', 'disable', '--now', $p['unit']], $out) !== 0) {
+        fail("Не удалось отключить {$p['unit']}:\n" . trim((string) $out));
+    }
+    echo "Автозапуск {$p['unit']} отключён, служба остановлена. Пакет PHP {$p['ver']} остался на сервере: включить можно обратно.\n";
+}
+
+function php_unit_enable(string $unit): void
+{
+    $p = php_unit_find($unit);
+    run(['systemctl', 'enable', $p['unit']], $out);
+    $rc = run(['systemctl', 'start', $p['unit']], $out2);
+    echo "Автозапуск {$p['unit']} включён." . ($rc === 0 ? ' Служба запущена.' : " Запустить её не удалось: скорее всего, у неё нет ни одного сайта.\n" . mb_substr(trim((string) $out2), -300)) . "\n";
+}
+
+/**
+ * Выключает session.upload_progress для одной версии PHP: через него работает одна из атак на сессии.
+ * Настройка кладётся отдельным файлом; если PHP после этого не принимает конфигурацию, файл убирается.
+ */
+function php_harden(string $unit): void
+{
+    $p = php_unit_find($unit);
+    run([$p['bin'], '-i'], $info);
+    if (!preg_match('/session\.upload_progress\.enabled => On/i', (string) $info)) {
+        echo "У PHP {$p['ver']} эта настройка уже выключена.\n";
+        return;
+    }
+    $dir = preg_match('~Scan this dir for additional \.ini files => (/\S+)~', (string) $info, $m) && is_dir($m[1]) ? $m[1] : '';
+    $ini = preg_match('~Loaded Configuration File => (/\S+)~', (string) $info, $m2) && is_file($m2[1]) ? $m2[1] : '';
+    $restore = null;
+    if ($dir !== '') {
+        $file = $dir . '/zz-dewiar-hardening.ini';
+        file_put_contents($file, "; Dewiar Server Panel: защитные настройки. Чтобы вернуть как было, удалите этот файл и перечитайте конфиг службы.\nsession.upload_progress.enabled = 0\n");
+        $restore = function () use ($file): void {
+            @unlink($file);
+        };
+        $where = $file;
+    } elseif ($ini !== '') {
+        $old = (string) file_get_contents($ini);
+        if (!is_dir(CONF_BAK)) {
+            mkdir(CONF_BAK, 0700, true);
+        }
+        file_put_contents(CONF_BAK . '/' . trim(str_replace('/', '_', $ini), '_') . '.' . date('Ymd-His'), $old);
+        $new = preg_match('/^\s*;?\s*session\.upload_progress\.enabled\s*=.*$/m', $old)
+            ? (string) preg_replace('/^\s*;?\s*session\.upload_progress\.enabled\s*=.*$/m', 'session.upload_progress.enabled = 0', $old, 1)
+            : rtrim($old) . "\n\n; Dewiar Server Panel\nsession.upload_progress.enabled = 0\n";
+        file_put_contents($ini, $new);
+        $restore = function () use ($ini, $old): void {
+            file_put_contents($ini, $old);
+        };
+        $where = $ini;
+    } else {
+        fail("Не удалось найти файл настроек PHP {$p['ver']}. Попросите ИИ-помощника: «выключи session.upload_progress.enabled для PHP {$p['ver']}».");
+    }
+    run([$p['bin'], '-i'], $info2);
+    $okTest = run([$p['bin'], '-t'], $t) === 0;
+    if (!$okTest || preg_match('/session\.upload_progress\.enabled => On/i', (string) $info2)) {
+        $restore();
+        fail("Настройка не применилась, всё возвращено как было.\n" . mb_substr(trim((string) $t), -300));
+    }
+    echo "session.upload_progress выключен для PHP {$p['ver']}: $where\n";
+    if (php_unit_use($p['unit'])['active']) {
+        if (run(['systemctl', 'reload', $p['unit']], $out) !== 0 && run(['systemctl', 'restart', $p['unit']], $out) !== 0) {
+            echo "Служба {$p['unit']} не перечитала настройки сама. Нажмите у неё «Перезапустить» в разделе «Сервер» → «Службы».\n";
+        } else {
+            echo "Служба {$p['unit']} перечитала настройки, сайты не прерывались.\n";
+        }
+    }
+}
+
 function tools_dispatch(string $cmd, array $argv): bool
 {
     switch ($cmd) {
+        case 'php-unit-disable':
+            php_unit_disable((string) ($argv[2] ?? ''));
+            return true;
+        case 'php-unit-enable':
+            php_unit_enable((string) ($argv[2] ?? ''));
+            return true;
+        case 'php-harden':
+            php_harden((string) ($argv[2] ?? ''));
+            return true;
         case 'fm':
             fm_run((string) ($argv[2] ?? ''), (string) ($argv[3] ?? ''));
             return true;

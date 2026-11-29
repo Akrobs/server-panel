@@ -170,6 +170,10 @@ function php_state(array $p): array
     if (version_compare($br, '8.6', '>=') || (isset($fixed[$br]) && version_compare($v, $fixed[$br], '>='))) {
         return ['ok', 'Исправлена', 'Версия не ниже исправленной.'];
     }
+    if (!empty($p['unit']) && isset($p['used']) && !$p['used']) { // служба остановлена и сайтов у неё нет: снаружи до неё не добраться
+        return ['none', 'Не используется', 'Служба этой версии остановлена и ни один сайт не обслуживает: через сайты она недоступна.'
+            . (!empty($p['enabled']) ? ' Автозапуск включён: при загрузке сервера она пытается стартовать впустую.' : ' Автозапуск отключён.')];
+    }
     if (preg_match('/ubuntu\.com|debian\.org/i', (string) ($p['origin'] ?? ''))) {
         return ['warn', 'Проверьте обновления', 'Пакет сопровождает дистрибутив: исправления он получает без смены номера версии. Упоминания этой уязвимости в журнале пакета пока нет. Нажмите «Проверить обновления» ниже и установите их, когда появятся.'];
     }
@@ -373,6 +377,15 @@ function my_sites(): array
 function site_access(string $domain, string $need = 'manager'): bool
 {
     return $domain !== '' && (can($need) || (can_site() && in_array($domain, my_sites(), true)));
+}
+
+/** Кнопка «Разобраться с ИИ»: открывает ИИ-помощника с готовым вопросом об этом пункте. Отправляет его человек сам. */
+function ai_ask_btn(string $question, string $cls = ''): string
+{
+    if (!can('admin')) {
+        return '';
+    }
+    return '<a class="btn ai-ask ' . $cls . '" href="?p=ai&amp;c=new&amp;ask=' . e(rawurlencode(mb_substr(trim((string) preg_replace('/\s+/u', ' ', $question)), 0, 1200))) . '" title="Открыть ИИ-помощника с вопросом об этом пункте">Разобраться с ИИ</a>';
 }
 
 function csrf_ok(): bool

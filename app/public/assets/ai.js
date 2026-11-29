@@ -254,6 +254,15 @@
   document.querySelectorAll('.ai-chip').forEach(function (b) { b.addEventListener('click', function () { send(b.textContent); }); });
 
   /* Показ сохранённого диалога */
+  /* Вопрос, с которым пришли из другого раздела («Разобраться с ИИ»): подставляем в поле, отправляет человек сам */
+  var ask = new URLSearchParams(location.search).get('ask');
+  if (ask && input) {
+    input.value = ask;
+    input.dispatchEvent(new Event('input'));
+    input.focus();
+    history.replaceState(null, '', '?p=ai');
+  }
+
   if (data.chat) {
     data.chat.messages.forEach(function (m) {
       if (m.role === 'user') addUser(m.content, m.files);
