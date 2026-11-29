@@ -181,6 +181,40 @@ function first_deep(array $nodes, string $name): ?string
     return null;
 }
 
+/** Имена, на которые выдан сертификат (из поля subjectAltName). */
+function cert_san(?array $ci): array
+{
+    $out = [];
+    foreach (explode(',', (string) ($ci['san'] ?? '')) as $part) {
+        $n = strtolower(trim((string) preg_replace('/^\s*DNS:/i', '', $part)));
+        if (preg_match('/^(\*\.)?([a-z0-9]([a-z0-9\-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/', $n)) {
+            $out[] = $n;
+        }
+    }
+    return array_values(array_unique($out));
+}
+
+/** Файл с заданием на проверку через DNS. У общего сертификата он один на все сайты. */
+function dns_state_file(array $s): string
+{
+    $own = DNS_STATE . '/' . $s['domain'] . '.json';
+    return $s['cert'] && !is_file($own) ? DNS_STATE . '/cert-' . md5($s['cert']) . '.json' : $own;
+}
+
+/** Другие сайты, которые пользуются тем же файлом сертификата. */
+function cert_sharers(array $s): array
+{
+    $out = [];
+    if ($s['cert']) {
+        foreach (load_sites(false) as $dom => $x) {
+            if ($dom !== $s['domain'] && $x['cert'] === $s['cert']) {
+                $out[] = $dom;
+            }
+        }
+    }
+    return $out;
+}
+
 function cert_info(?string $path): ?array
 {
     if ($path === null || !is_file($path)) {
@@ -313,16 +347,29 @@ function load_sites(bool $withCerts = true): array
         unset($s);
     }
     if ($withCerts) {
+        $users = []; // файл сертификата => сайты, которые им пользуются
+        foreach ($sites as $dom => $x) {
+            if ($x['cert']) {
+                $users[$x['cert']][] = $dom;
+            }
+        }
         foreach ($sites as &$s) {
             $s['cert_info'] = cert_info($s['cert']);
             $s['wildcard'] = (bool) array_filter($s['names'], function ($n) {
                 return $n[0] === '*';
             });
+            // Один сертификат на несколько сайтов (например, *.example.com на все поддомены): продлевается один раз для всех.
+            $s['cert_names'] = cert_san($s['cert_info']);
+            $s['cert_wild'] = (bool) array_filter($s['cert_names'], function ($n) {
+                return $n[0] === '*';
+            });
+            $s['shared'] = $s['cert'] ? array_values(array_diff($users[$s['cert']], [$s['domain']])) : [];
+            $s['group'] = $s['cert'] && ($s['shared'] || $s['cert_wild']) ? md5($s['cert']) : null;
             $meta = site_meta($s['domain']);
             $s['managed'] = $meta !== null;
             $s['type'] = $meta['type'] ?? null;
             $s['php_ver'] = $meta['php_ver'] ?? null;
-            $st = @json_decode((string) @file_get_contents(DNS_STATE . '/' . $s['domain'] . '.json'), true);
+            $st = @json_decode((string) @file_get_contents(dns_state_file($s)), true);
             $s['dns_pending'] = is_array($st) ? $st['records'] : null;
             unset($s['listens'], $s['access_log']);
         }
@@ -413,6 +460,11 @@ function ssl_issue(string $domain, bool $force): void
             fail("У сайта есть имя с маской ($nm). Такой сертификат выпускается через DNS: кнопка «Wildcard SSL» в карточке домена.");
         }
     }
+    $sharers = cert_sharers($s);
+    if ($sharers) { // новый сертификат на одно имя сломал бы HTTPS на остальных сайтах
+        fail("Этим файлом сертификата пользуются и другие сайты (" . count($sharers) . "): " . implode(', ', array_slice($sharers, 0, 6)) . (count($sharers) > 6 ? ' и другие' : '')
+            . ".\nСертификат на одно имя в этом файле сломал бы HTTPS на остальных, поэтому выпуск отменён.\nПродлите общий сертификат: блок «Общие сертификаты» вверху страницы «Сайты и SSL».");
+    }
     if (!$s['cert'] || !$s['key']) {
         if (!$meta) {
             fail('У этого сайта в nginx не настроен SSL (нет ssl_certificate). Добавьте его в редакторе конфигурации.');
@@ -473,6 +525,18 @@ function ssl_issue(string $domain, bool $force): void
 
 function dns_names(array $s): array
 {
+    $hasMask = (bool) array_filter($s['names'], function ($n) {
+        return $n[0] === '*';
+    });
+    $san = cert_san(cert_info($s['cert']));
+    if (!$hasMask && array_filter($san, function ($n) {
+        return $n[0] === '*';
+    })) { // маска есть в сертификате, а не в настройках сайта: перевыпускаем на те же имена
+        usort($san, function ($a, $b) {
+            return ($a[0] === '*' ? 1 : 0) <=> ($b[0] === '*' ? 1 : 0) ?: strlen($a) <=> strlen($b);
+        });
+        return $san;
+    }
     $bases = [];
     foreach ($s['names'] as $nm) {
         if ($nm[0] === '*') {
@@ -517,7 +581,7 @@ function ssl_dns_start(string $domain): void
     if (!array_filter($names, function ($n) {
         return $n[0] === '*';
     })) {
-        fail('У сайта нет имён с маской, используйте обычную кнопку выпуска.');
+        fail('Ни в настройках сайта, ни в его сертификате нет имён с маской. Используйте обычную кнопку выпуска.');
     }
     $cmd = [ACME, '--home', ACME_HOME, '--issue', '--server', 'letsencrypt', '--dns', DNS_MANUAL, '--force'];
     foreach ($names as $nm) {
@@ -535,14 +599,15 @@ function ssl_dns_start(string $domain): void
     if (!is_dir(DNS_STATE)) {
         mkdir(DNS_STATE, 0700, true);
     }
-    file_put_contents(DNS_STATE . '/' . $s['domain'] . '.json', json_encode(['primary' => $names[0], 'names' => $names, 'records' => $records, 'time' => time()]));
+    @unlink(DNS_STATE . '/' . $s['domain'] . '.json');
+    file_put_contents(DNS_STATE . '/cert-' . md5($s['cert']) . '.json', json_encode(['primary' => $names[0], 'names' => $names, 'records' => $records, 'time' => time()]));
     echo 'Сертификат будет выпущен для: ', implode(', ', $names), "\n\n";
     echo "Шаг 1 выполнен. Добавьте у регистратора домена TXT-записи:\n\n";
     foreach ($records as $r) {
         echo '  Имя:      ', $r['name'], "\n  Значение: ", $r['value'], "\n\n";
     }
     echo "Если записей с одним именем две, нужны обе одновременно.\n";
-    echo "После сохранения подождите 5–30 минут и нажмите в карточке домена «Записи добавлены — выпустить».\n";
+    echo "После сохранения подождите 5–30 минут и нажмите «Записи добавлены — выпустить».\n";
     exit(0);
 }
 
@@ -570,7 +635,7 @@ function txt_values(string $name): array
 function ssl_dns_finish(string $domain): void
 {
     $s = ssl_site($domain);
-    $file = DNS_STATE . '/' . $s['domain'] . '.json';
+    $file = dns_state_file($s);
     $st = @json_decode((string) @file_get_contents($file), true);
     if (!is_array($st)) {
         fail('Сначала выполните шаг 1: «Wildcard SSL: получить TXT-записи».');
@@ -594,10 +659,34 @@ function ssl_dns_finish(string $domain): void
     if ($rc !== 0) {
         fail('Let\'s Encrypt не подтвердил записи (код ' . $rc . '). Причина — в журнале выше. Если задания устарели, начните с шага 1.');
     }
+    $oldHash = is_file($s['cert']) ? sha1_file($s['cert']) : '';
+    $sharers = cert_sharers($s);
     install_cert($st['primary'], $s['cert'], $s['key']);
+    // Сайты, у которых лежит копия того же сертификата в другом файле, обновляем тоже.
+    $copies = 0;
+    if ($oldHash !== '') {
+        foreach (load_sites(false) as $x) {
+            if ($x['cert'] && $x['key'] && $x['cert'] !== $s['cert'] && is_file($x['cert']) && sha1_file($x['cert']) === $oldHash) {
+                foreach ([[$s['cert'], $x['cert']], [$s['key'], $x['key']]] as [$from, $to]) {
+                    if (!is_file($to . '.before-dewiar')) {
+                        @copy($to, $to . '.before-dewiar');
+                        @chmod($to . '.before-dewiar', 0600);
+                    }
+                    copy($from, $to);
+                }
+                $copies++;
+            }
+        }
+        if ($copies && run([NGINX_BIN, '-t'], $t) === 0) {
+            run(['systemctl', 'reload', 'nginx'], $t);
+        }
+    }
     @unlink($file);
     $ci = cert_info($s['cert']);
     echo 'Готово. Сертификат действует до ', $ci ? date('d.m.Y', $ci['not_after']) : '—', ".\n";
+    if ($sharers || $copies) {
+        echo 'Сертификат обновлён сразу для ', count($sharers) + $copies + 1, " сайтов.\n";
+    }
     echo "TXT-записи у регистратора теперь можно удалить.\n";
     echo "Важно: такой сертификат не продлевается сам. Перед окончанием срока повторите оба шага.\n";
     exit(0);
@@ -2260,17 +2349,24 @@ function alerts_run(): void
     $sites = load_sites(true);
 
     if ($r['cert']['on']) {
+        $seen = [];
         foreach ($sites as $s) {
-            if (!$s['cert_info']) {
+            if (!$s['cert_info'] || isset($seen[$s['cert']])) {
                 continue;
             }
+            $seen[$s['cert']] = true;
             $days = (int) floor(($s['cert_info']['not_after'] - $now) / 86400);
             // Три сообщения на сертификат: за 3 дня, за 1 день и когда он истёк. Каждое приходит один раз.
             $stage = $days < 0 ? 'x' : ($days <= 1 ? '1' : ($days <= 3 ? '3' : null));
             if ($stage !== null) {
-                $text = $days < 0 ? "Сертификат {$s['domain']} истёк, сайт показывает предупреждение"
-                    : ($days === 0 ? "Сертификат {$s['domain']} истекает сегодня" : "Сертификат {$s['domain']} истекает через $days дн.");
-                $active["cert:{$s['domain']}:$stage"] = [$text, 60 * 86400, false];
+                $n = count($s['shared']) + 1;
+                $wild = array_values(array_filter($s['cert_names'], function ($x) {
+                    return $x[0] === '*';
+                }));
+                $name = $n > 1 ? ($wild[0] ?? $s['domain']) . " (общий для $n сайтов)" : $s['domain'];
+                $text = $days < 0 ? "Сертификат $name истёк, сайты показывают предупреждение"
+                    : ($days === 0 ? "Сертификат $name истекает сегодня" : "Сертификат $name истекает через $days дн.");
+                $active['cert:' . ($n > 1 ? md5($s['cert']) : $s['domain']) . ":$stage"] = [$text, 60 * 86400, false];
             }
         }
     }

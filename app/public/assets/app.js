@@ -76,6 +76,25 @@
     });
   }
 
+  /* Кнопка «?» у заголовка: справка по разделу в окне, не уходя со страницы */
+  var helpDlg = document.getElementById('help-dlg');
+  document.addEventListener('click', function (ev) {
+    var hb = ev.target.closest('.help-btn');
+    if (!hb || !helpDlg) return;
+    var body = document.getElementById('help-body');
+    body.innerHTML = '<p class="muted">Загружаю…</p>';
+    document.getElementById('help-more').href = '?p=help#' + hb.dataset.help;
+    helpDlg.showModal();
+    fetch('?p=help&part=' + encodeURIComponent(hb.dataset.help), { cache: 'force-cache' })
+      .then(function (r) { return r.text(); })
+      .then(function (t) { body.innerHTML = t; body.scrollTop = 0; })
+      .catch(function () { body.innerHTML = '<p class="alert">Не удалось загрузить справку. Откройте её целиком: «Настройки» → «Справка».</p>'; });
+  });
+  if (helpDlg) {
+    document.getElementById('help-close').addEventListener('click', function () { helpDlg.close(); });
+    helpDlg.addEventListener('click', function (ev) { if (ev.target === helpDlg) helpDlg.close(); });
+  }
+
   /* Формы, которые переспрашивают перед отправкой */
   document.addEventListener('submit', function (ev) {
     var q = ev.target && ev.target.dataset ? ev.target.dataset.confirm : '';

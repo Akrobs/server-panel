@@ -475,6 +475,17 @@ function fmt_uptime(int $s): string
 }
 
 /** Состояние сертификата сайта: [класс, подпись, дней]. */
+/** Как назвать сертификат человеку: имя с маской, если оно есть, иначе главное имя. */
+function cert_label(array $site): string
+{
+    foreach ((array) ($site['cert_names'] ?? []) as $n) {
+        if ($n[0] === '*') {
+            return $n;
+        }
+    }
+    return (string) (($site['cert_info']['cn'] ?? '') !== '' ? $site['cert_info']['cn'] : $site['domain']);
+}
+
 function cert_state(array $site): array
 {
     $ci = $site['cert_info'] ?? null;

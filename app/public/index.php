@@ -56,6 +56,12 @@ if ($page === 'logout' && $method === 'POST' && csrf_ok()) {
     exit;
 }
 
+/** Раздел панели => статья справки, которую открывает кнопка «?» у заголовка. */
+const PAGE_HELP = ['overview' => 'overview', 'ai' => 'ai', 'ai-setup' => 'ai', 'domains' => 'ssl', 'newsite' => 'newsite', 'config' => 'editor', 'apps' => 'apps', 'git' => 'git',
+    'analytics' => 'analytics', 'checks' => 'checks', 'dns' => 'dnshelp', 'ftp' => 'ftp', 'databases' => 'db', 'backups' => 'backups', 'mail' => 'mail', 'services' => 'services',
+    'processes' => 'processes', 'cron' => 'cron', 'docker' => 'docker', 'security' => 'protect', 'security-vuln' => 'vuln', 'security-fw' => 'firewall', 'security-bans' => 'bans',
+    'scan' => 'scan', 'settings' => 'access', 'alerts' => 'alerts', 'users' => 'users', 'feedback' => 'feedback'];
+
 /* ---------- Права по ролям ---------- */
 
 const PAGE_ROLE = ['newsite' => 'manager', 'config' => 'manager', 'apps' => 'manager', 'git' => 'manager', 'ftp' => 'manager', 'download' => 'manager',
@@ -364,7 +370,8 @@ function layout(string $title, string $active, string $body, string $intro = '')
   </form>
 </aside>
 <main>
-  <h1><?= e($title) ?></h1>
+  <?php $helpId = PAGE_HELP[$active] ?? (PAGE_HELP[(string) ($_GET['p'] ?? '')] ?? ''); ?>
+  <h1><?= e($title) ?><?php if ($helpId !== ''): ?> <button type="button" class="help-btn" data-help="<?= e($helpId) ?>" title="Как пользоваться этим разделом" aria-label="Как пользоваться этим разделом">?</button><?php endif; ?></h1>
   <?php if (count($tabs) > 1): ?><div class="tabs" role="tablist">
     <?php foreach ($tabs as $id => $label): ?><a role="tab" href="<?= tab_url((string) $id) ?>"<?= $id === $active ? ' class="on" aria-selected="true"' : '' ?>><?= e($label) ?></a><?php endforeach; ?>
   </div><?php endif; ?>
@@ -377,6 +384,10 @@ function layout(string $title, string $active, string $body, string $intro = '')
   <p class="muted search-hint">↑ ↓ выбрать · Enter перейти · Esc закрыть</p>
 </dialog>
 <script type="application/json" id="search-index"><?= json_encode(search_index(), JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP) ?></script>
+<dialog id="help-dlg" aria-label="Справка по разделу">
+  <div id="help-body"></div>
+  <div class="dlg-actions"><a class="btn" id="help-more" href="?p=help">Вся справка</a><button class="btn primary" id="help-close" type="button">Понятно</button></div>
+</dialog>
 <dialog id="dlg">
   <h2 id="dlg-title"></h2>
   <p id="dlg-text"></p>
@@ -506,11 +517,17 @@ function page_overview(): void
     } else {
         $cnt = ['ok' => 0, 'warn' => 0, 'bad' => 0, 'none' => 0];
         $urgent = [];
+        $seenCert = [];
         foreach ($sites['data'] as $site) {
             $st = cert_state($site);
+            $g = (string) ($site['group'] ?? '');
+            if ($g !== '' && isset($seenCert[$g])) {
+                continue; // общий сертификат считаем один раз
+            }
+            $seenCert[$g] = true;
             $cnt[$st[0]]++;
             if ($st[0] === 'bad' || $st[0] === 'warn') {
-                $urgent[] = [$site['domain'], $st];
+                $urgent[] = [$g !== '' && !empty($site['shared']) ? cert_label($site) . ' · общий для ' . (count($site['shared']) + 1) . ' сайтов' : $site['domain'], $st];
             }
         }
         $total = max(1, count($sites['data']));
@@ -570,10 +587,48 @@ function page_domains(): void
     });
     echo '<div class="toolbar"><input id="q" type="search" placeholder="Поиск по домену" aria-label="Поиск по домену">'
         . '<span class="muted grow">Всего: ' . count($list) . '</span><a class="btn primary" href="?p=newsite">Новый сайт</a></div>';
+    // Один сертификат на несколько сайтов (например, *.example.com) продлевается здесь один раз для всех.
+    $groups = [];
+    foreach ($list as $site) {
+        if (!empty($site['group']) && (!empty($site['shared']) || !empty($site['cert_wild']))) {
+            $groups[$site['group']][] = $site;
+        }
+    }
+    if ($groups) {
+        echo '<section class="panel shared-certs" id="shared"><h2>Общие сертификаты</h2><p class="muted">Один сертификат работает сразу на нескольких сайтах. Продлевается он один раз, и все сайты получают новый срок.</p>';
+        foreach ($groups as $gid => $members) {
+            $site = $members[0];
+            $st = cert_state($site);
+            $d = $site['domain'];
+            $doms = array_column($members, 'domain');
+            echo '<div class="shared-cert"><header><h3>' . e(cert_label($site)) . '</h3><span class="badge ' . $st[0] . '">' . e($st[1]) . '</span><span class="muted">сайтов: ' . count($members) . '</span></header>'
+                . '<p class="muted">' . e(implode(', ', array_slice($doms, 0, 8))) . (count($doms) > 8 ? ' и ещё ' . (count($doms) - 8) : '') . '</p>';
+            if (!empty($site['cert_wild']) || !empty($site['wildcard'])) {
+                if (!empty($site['dns_pending'])) {
+                    echo '<div class="dns"><b>Шаг 2. Добавьте TXT-записи у регистратора домена</b>';
+                    foreach ($site['dns_pending'] as $r) {
+                        echo '<div class="rec"><span>Имя</span><code>' . e($r['name']) . '</code><span>Значение</span><code>' . e($r['value']) . '</code></div>';
+                    }
+                    echo '<p class="muted">Если регистратор сам дописывает домен, в поле «Имя» вводите только часть до домена, например <code>_acme-challenge</code>. Две записи с одним именем нужны обе. После сохранения подождите 5–30 минут.</p></div><p>'
+                        . action_btn('primary', 'ssl_dns_finish', $d, 'Записи добавлены — выпустить', 'Выпустить общий сертификат', 'Панель проверит, что TXT-записи видны в DNS, запросит сертификат и установит его сразу на все сайты группы.') . ' '
+                        . action_btn('', 'ssl_dns_start', $d, 'Получить новые записи', 'Получить новые TXT-записи', 'Прежние значения перестанут действовать. Используйте, если задание устарело или записи были введены с ошибкой.') . '</p>';
+                } else {
+                    echo '<p>' . action_btn(in_array($st[0], ['warn', 'bad'], true) ? 'primary' : '', 'ssl_dns_start', $d, 'Продлить: получить TXT-записи', 'Продление общего сертификата, шаг 1',
+                        'Let\'s Encrypt выдаст TXT-записи. Их нужно добавить у регистратора домена, затем подтвердить здесь. Сертификат обновится сразу на всех сайтах группы.')
+                        . ' <a href="?p=help#shared">Как это работает и можно ли без ручных записей</a></p>';
+                }
+            } else {
+                echo '<p class="muted">Этот сертификат выдан на несколько имён без маски. Продлить его из панели пока нельзя: перевыпустите его тем же способом, каким получали. <a href="?p=help#shared">Подробнее</a></p>';
+            }
+            echo '</div>';
+        }
+        echo '</section>';
+    }
     echo '<div class="cards">';
     foreach ($list as $site) {
         $st = cert_state($site);
         $d = $site['domain'];
+        $inGroup = !empty($site['group']) && isset($groups[$site['group']]);
         $aliases = array_values(array_diff($site['names'], [$d]));
         $ci = $site['cert_info'] ?? null;
         echo '<article class="card" data-names="' . e(implode(' ', $site['names'])) . '">';
@@ -596,7 +651,9 @@ function page_domains(): void
         echo '<dt>Обработчик</dt><dd>' . e(!empty($site['php_ver']) ? 'PHP ' . $site['php_ver'] : backend_label($site['backend'])) . '</dd>';
         echo '<dt>Каталог</dt><dd class="mono">' . e($site['root'] ?? '—') . '</dd></dl>';
 
-        if (!empty($site['dns_pending'])) {
+        if ($inGroup) {
+            echo '<p class="shared-note">Сертификат общий: <b>' . e(cert_label($site)) . '</b>' . (!empty($site['shared']) ? ', ещё ' . count($site['shared']) . ' сайтов' : '') . '. <a href="#shared">Продлевается вверху страницы</a></p>';
+        } elseif (!empty($site['dns_pending'])) {
             echo '<div class="dns"><b>Шаг 2. Добавьте TXT-записи у регистратора домена</b>';
             foreach ($site['dns_pending'] as $r) {
                 echo '<div class="rec"><span>Имя</span><code>' . e($r['name']) . '</code><span>Значение</span><code>' . e($r['value']) . '</code></div>';
@@ -605,7 +662,9 @@ function page_domains(): void
                 . 'Две записи с одним именем нужны обе. После сохранения подождите 5–30 минут.</p></div>';
         }
         echo '<footer>';
-        if (!empty($site['wildcard'])) {
+        if ($inGroup) {
+            // кнопки сертификата — в блоке «Общие сертификаты»
+        } elseif (!empty($site['wildcard'])) {
             if (!empty($site['dns_pending'])) {
                 echo action_btn('primary', 'ssl_dns_finish', $d, 'Записи добавлены — выпустить', 'Выпустить wildcard-сертификат',
                     'Панель проверит, что TXT-записи видны в DNS, и только после этого запросит сертификат для ' . $d . '.');
@@ -848,9 +907,21 @@ function page_services(): void
 function page_help(): void
 {
     ob_start();
+    help_body();
+    $html = (string) ob_get_clean();
+    if (isset($_GET['part'])) { // одна статья для окна с кнопки «?»
+        header('Content-Type: text/html; charset=utf-8');
+        echo preg_match('~<section class="panel help" id="' . preg_quote((string) $_GET['part'], '~') . '">(.*?)</section>~s', $html, $m) ? $m[1] : '<p>Статья не найдена.</p>';
+        return;
+    }
+    layout('Справка', 'help', $html, 'Как устроена панель и что делает каждая кнопка.');
+}
+
+function help_body(): void
+{
     ?>
 <nav class="toc">
-  <a href="#all"><b>Все возможности</b></a><a href="#license">Лицензия</a><a href="#update">Обновление панели</a><a href="#access">Доступ по домену и 2FA</a><a href="#overview">Обзор и графики</a><a href="#analytics">Аналитика</a><a href="#ai">ИИ-помощник</a><a href="#alerts">Оповещения</a><a href="#feedback">Ошибки и идеи</a><a href="#ssl">Сайты и SSL</a><a href="#wildcard">Wildcard-сертификаты</a><a href="#newsite">Новый сайт</a>
+  <a href="#all"><b>Все возможности</b></a><a href="#license">Лицензия</a><a href="#update">Обновление панели</a><a href="#access">Доступ по домену и 2FA</a><a href="#overview">Обзор и графики</a><a href="#analytics">Аналитика</a><a href="#ai">ИИ-помощник</a><a href="#alerts">Оповещения</a><a href="#feedback">Ошибки и идеи</a><a href="#ssl">Сайты и SSL</a><a href="#shared">Общие сертификаты</a><a href="#wildcard">Wildcard-сертификаты</a><a href="#newsite">Новый сайт</a>
   <a href="#editor">Редактор настроек</a><a href="#git">Git</a><a href="#scan">Проверка файлов</a><a href="#protect">Защита сервера</a><a href="#db">Базы данных</a><a href="#backups">Резервные копии</a><a href="#cron">Планировщик</a><a href="#ftp">FTP</a><a href="#mail">Почта</a><a href="#dnshelp">DNS</a><a href="#services">Службы и сервер</a><a href="#vuln">Уязвимости и обновления</a><a href="#security">Доступ к панели</a><a href="#trouble">Если что-то не работает</a>
 </nav>
 
@@ -1038,6 +1109,20 @@ function page_help(): void
 <h3>Как вернуть прежний сертификат</h3>
 <p>Перед первой заменой панель сохраняет исходные файлы рядом, с окончанием <span class="mono">.before-dewiar</span>. Скопируйте их обратно под прежним именем и нажмите «Перечитать конфиг» у nginx.</p></section>
 
+<section class="panel help" id="shared"><h2>Общий сертификат на несколько сайтов</h2>
+<p>Один сертификат может работать сразу на многих сайтах, например <span class="mono">*.example.com</span> на всех поддоменах. Панель находит такие сертификаты сама и показывает их вверху страницы «Сайты и SSL», в блоке «Общие сертификаты».</p>
+<ul>
+  <li><b>Продлевается один раз для всех.</b> Кнопка «Продлить: получить TXT-записи» в блоке «Общие сертификаты». После выпуска новый срок получают все сайты группы.</li>
+  <li>В карточках сайтов группы кнопок сертификата нет: обычный выпуск записал бы в общий файл сертификат на одно имя и сломал HTTPS на остальных сайтах. Панель это блокирует.</li>
+  <li>На главной и в оповещениях общий сертификат считается один раз, а не по числу сайтов.</li>
+  <li><b>Продление через TXT-записи ручное:</b> каждые 60–90 дней нужно повторять оба шага, как описано ниже.</li>
+</ul>
+<h3>Можно ли без ручных записей</h3>
+<ul>
+  <li><b>Отдельный сертификат каждому сайту.</b> Он проверяется через сам сайт, без DNS, и продлевается сам. Для этого у сайта в настройках nginx должен быть указан свой файл сертификата, а не общий.</li>
+  <li><b>DNS с доступом по ключу.</b> Если перенести DNS домена к поставщику с программным доступом (например, Cloudflare), сертификат с маской можно продлевать автоматически. В панели этого пока нет.</li>
+</ul></section>
+
 <section class="panel help" id="wildcard"><h2>Wildcard-сертификаты</h2>
 <p>Сертификат для маски вида <span class="mono">*.domain.com</span> покрывает все поддомены. Let's Encrypt выдаёт его только после проверки через TXT-записи в DNS. Если у сайта в nginx есть имя с маской, в карточке вместо обычной кнопки появляется «Wildcard SSL».</p>
 <ol>
@@ -1132,6 +1217,72 @@ function page_help(): void
 </ul>
 <p>Перед действиями с nginx и Apache панель проверяет их настройки. Если в них ошибка, действие отменяется.</p></section>
 
+<section class="panel help" id="apps"><h2>Приложения</h2>
+<p>Установка готового приложения на новый сайт одной кнопкой. Сейчас доступен WordPress.</p>
+<ol>
+  <li>Заранее направьте домен на сервер: A-запись у регистратора.</li>
+  <li>Введите домен нового сайта, выберите версию PHP и язык, нажмите «Установить WordPress».</li>
+  <li>Панель создаст сайт, базу данных и пользователя базы, загрузит WordPress и свяжет их.</li>
+  <li>Откройте сайт в браузере и завершите установку: название сайта и пароль администратора WordPress.</li>
+</ol>
+<ul>
+  <li>Сайт появляется на вкладке «Сайты и SSL». Сертификат включается там же, кнопкой «Включить SSL».</li>
+  <li>Существующие сайты установка не затрагивает. Домен не должен быть занят другим сайтом.</li>
+  <li>Любой другой сайт можно развернуть из репозитория на вкладке «Git».</li>
+</ul></section>
+
+<section class="panel help" id="checks"><h2>Доступность сайтов</h2>
+<ul>
+  <li>Раз в 5 минут панель открывает главную страницу каждого сайта и записывает код ответа и время ответа.</li>
+  <li>Зелёный: сайт ответил. Жёлтый: отвечает медленно или с перенаправлением не туда. Красный: ошибка или нет ответа.</li>
+  <li>График показывает время ответа, процент — долю успешных проверок за период.</li>
+  <li>Кнопка «Проверить сейчас» запускает проверку вне расписания.</li>
+  <li>Если включены оповещения, о сайте, который не ответил два раза подряд, придёт сообщение в Telegram, и ещё одно — когда он восстановится.</li>
+</ul></section>
+
+<section class="panel help" id="processes"><h2>Процессы</h2>
+<ul>
+  <li>Тридцать программ, которые сильнее всего нагружают сервер. Сортировка по процессору или по памяти.</li>
+  <li>«Процессор» — средняя загрузка одного ядра за время работы процесса. «Занимает» — оперативная память.</li>
+  <li>Если на сервере есть видеокарты NVIDIA, вверху показаны их загрузка, видеопамять, температура и потребление.</li>
+  <li>Завершать процессы отсюда нельзя. Службу можно перезапустить на вкладке «Службы»; разобраться, что это за процесс, поможет ИИ-помощник.</li>
+</ul></section>
+
+<section class="panel help" id="docker"><h2>Docker</h2>
+<ul>
+  <li>Список контейнеров на сервере: имя, образ, состояние, порты.</li>
+  <li>Кнопки «Запустить», «Остановить», «Перезапустить» действуют на один контейнер.</li>
+  <li>«Журнал» показывает последние строки вывода контейнера.</li>
+  <li>Создавать и удалять контейнеры панель не умеет: это делается в терминале или через ИИ-помощника.</li>
+  <li>Если Docker на сервере не установлен, раздел сообщит об этом.</li>
+</ul></section>
+
+<section class="panel help" id="users"><h2>Пользователи панели</h2>
+<ul>
+  <li><b>Администратор</b> может всё, включая безопасность, пользователей, ИИ-помощника и обновление панели.</li>
+  <li><b>Менеджер</b> работает с сайтами, базами, копиями и почтой. Раздел «Безопасность», пользователи и настройки сервера ему закрыты.</li>
+  <li><b>Наблюдатель</b> только смотрит: ничего изменить не может.</li>
+  <li>Пароль нового пользователя не короче 10 символов. Двухфакторный вход каждый включает себе сам в «Настройках».</li>
+  <li>Владельца панели, созданного при установке, удалить нельзя. Его пароль меняется командой <span class="mono">dewiar-panel password</span>.</li>
+  <li>Кто что делал, видно в журнале действий в «Настройках».</li>
+</ul></section>
+
+<section class="panel help" id="firewall"><h2>Файрвол</h2>
+<ul>
+  <li>Файрвол закрывает все порты сервера, кроме разрешённых. Панель использует ufw.</li>
+  <li><b>Страховка от потери доступа.</b> После включения у вас есть 3 минуты, чтобы нажать «Подтвердить». Если не нажать (например, вы потеряли связь с сервером), прежние правила вернутся сами.</li>
+  <li>Перед включением панель показывает, какие порты останутся открытыми: SSH, сайты, почта, порт самой панели.</li>
+  <li>«Открыть порт» добавляет разрешение, «Удалить» убирает его. Закрывая порт, убедитесь, что им не пользуется нужная служба.</li>
+</ul></section>
+
+<section class="panel help" id="bans"><h2>Блокировки</h2>
+<ul>
+  <li>Защита от подбора паролей (fail2ban) следит за журналами и на время блокирует адреса, с которых много раз вводили неверный пароль.</li>
+  <li>В списке видно, какие адреса заблокированы и за что: SSH, почта, FTP.</li>
+  <li>«Разблокировать» снимает блокировку с адреса, если под неё попали вы сами или ваш сотрудник.</li>
+  <li>Если защита не установлена, раздел предложит включить её одной кнопкой.</li>
+</ul></section>
+
 <section class="panel help" id="git"><h2>Git: выкладка сайта из репозитория</h2>
 <ol>
   <li>Раздел «Сайты» → вкладка «Git» → выберите сайт и укажите адрес репозитория и ветку.</li>
@@ -1198,7 +1349,6 @@ function page_help(): void
 </ul>
 <p class="muted">Версия панели: <?= DSP_VERSION ?>. Установка и обновление описаны в файле Ustanovka.pdf в репозитории проекта.</p></section>
     <?php
-    layout('Справка', 'help', (string) ob_get_clean(), 'Как устроена панель и что делает каждая кнопка.');
 }
 
 /* ---------- Безопасность ---------- */
@@ -1980,6 +2130,7 @@ function search_index(): array
         ['Сайты и SSL', 'Сайты', '?p=domains', 'domains', 'домены сертификаты продлить выпустить https'],
         ['Новый сайт', 'Сайты', '?p=newsite', 'newsite', 'создать добавить домен php статический прокси'],
         ['Wildcard-сертификат', 'Сайты', '?p=help#wildcard', 'help', 'маска поддомены txt dns звёздочка'],
+        ['Общий сертификат на несколько сайтов', 'Сайты', '?p=domains#shared', 'domains', 'wildcard вилкард поддомены один сертификат на все продлить общий маска'],
         ['Версия PHP сайта', 'Сайты', '?p=domains', 'config', 'сменить php настройки сайта конфигурация nginx apache редактор'],
         ['Приложения: WordPress', 'Сайты', '?p=apps', 'apps', 'установить вордпресс cms одной кнопкой блог'],
         ['Git: развёртывание из репозитория', 'Сайты', '?p=git', 'git', 'github gitlab deploy деплой синхронизация выкладка ключ веб-хук webhook'],

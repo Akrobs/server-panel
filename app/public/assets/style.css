@@ -423,3 +423,14 @@ table.ref tr.ref-group th { padding-top: 20px; border-top: 0; color: var(--accen
 @media (max-width: 700px) { table.ref td:first-child { white-space: normal; width: auto; } }
 .proxy-box { margin: 14px 0; padding: 14px 16px; border-radius: 16px; box-shadow: var(--down); }
 .proxy-box p { margin: 0 0 6px; }
+/* Кнопка справки у заголовка раздела */
+.help-btn { font: inherit; font-size: .95rem; font-weight: 700; width: 30px; height: 30px; margin-left: 10px; vertical-align: 4px; border: 0; border-radius: 50%; background: var(--bg); color: var(--accent-dark); box-shadow: var(--up-sm); cursor: pointer; }
+.help-btn:hover { color: var(--accent); } .help-btn:active { box-shadow: var(--down); }
+#help-dlg { width: min(760px, 94vw); max-height: 86vh; border: 0; border-radius: 22px; padding: 26px 28px 20px; background: var(--bg); color: var(--text); box-shadow: 0 30px 80px rgba(20, 30, 50, .35); }
+#help-dlg::backdrop { background: rgba(30, 40, 60, .35); }
+#help-body { max-height: 64vh; overflow: auto; padding-right: 6px; } #help-body h2 { margin-top: 0; font-size: 1.25rem; } #help-body h3 { font-size: 1rem; margin: 16px 0 6px; }
+#help-body ul, #help-body ol { padding-left: 22px; display: grid; gap: 6px; } #help-dlg .dlg-actions { margin-top: 16px; }
+/* Общие сертификаты */
+.shared-cert { padding: 14px 0 4px; border-top: 1px solid #d8dee7; } .shared-cert:first-of-type { border-top: 0; }
+.shared-cert header { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; } .shared-cert h3 { margin: 0; font-size: 1.05rem; font-family: ui-monospace, Menlo, Consolas, monospace; }
+.shared-note { font-size: .88rem; color: var(--muted); margin: 10px 0 0; }
