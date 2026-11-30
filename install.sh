@@ -160,6 +160,7 @@ install -d -m 755 -o root -g root /var/lib/dewiar-sockets
 
 rm -rf "$APP/public" "$APP/lib" "$APP/widget"
 cp -r "$SRC/app/public" "$SRC/app/lib" "$APP/"
+rm -f "$APP/lib/pages2.php"   # файл прежних версий: его функции разнесены по lib/pages_*.php
 [ -d "$SRC/widget" ] && cp -r "$SRC/widget" "$APP/widget"   # служба ИИ-виджета: запускается, только если виджет включён для сайта
 cp "$SRC/VERSION" "$APP/VERSION"
 [ -f "$SRC/HUB" ] && cp "$SRC/HUB" "$APP/HUB"
