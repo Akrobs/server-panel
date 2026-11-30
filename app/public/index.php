@@ -8,7 +8,7 @@ declare(strict_types=1);
  */
 
 // Библиотеки панели. Порядок не важен: файлы только объявляют функции и константы.
-foreach (['app', 'icons', 'charts', 'license', 'feedback', 'ai', 'widget', 'files', 'ui', 'routes', 'api', 'help', 'changelog', 'pages_overview', 'pages_sites', 'pages_data', 'pages_server', 'pages_security', 'pages_settings'] as $lib) {
+foreach (['app', 'icons', 'charts', 'license', 'feedback', 'ai', 'widget', 'files', 'ui', 'routes', 'api', 'help', 'changelog', 'tools', 'pages_overview', 'pages_sites', 'pages_data', 'pages_server', 'pages_security', 'pages_settings'] as $lib) {
     require __DIR__ . '/../lib/' . $lib . '.php';
 }
 

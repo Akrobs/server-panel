@@ -7,13 +7,13 @@ declare(strict_types=1);
  */
 
 /** Раздел панели => статья справки, которую открывает кнопка «?» у заголовка. */
-const PAGE_HELP = ['overview' => 'overview', 'ai' => 'ai', 'ai-setup' => 'ai', 'widget' => 'widget', 'domains' => 'sitepage', 'ssl' => 'ssl', 'newsite' => 'newsite', 'config' => 'editor', 'apps' => 'apps', 'git' => 'git',
+const PAGE_HELP = ['overview' => 'overview', 'tools' => 'tools', 'ai' => 'ai', 'ai-setup' => 'ai', 'widget' => 'widget', 'domains' => 'sitepage', 'ssl' => 'ssl', 'newsite' => 'newsite', 'config' => 'editor', 'apps' => 'apps', 'git' => 'git',
     'site' => 'sitepage', 'files' => 'files', 'components' => 'components', 'analytics' => 'analytics', 'checks' => 'checks', 'dns' => 'dnshelp', 'ftp' => 'ftp', 'databases' => 'db', 'backups' => 'backups', 'mail' => 'mail', 'services' => 'services',
     'processes' => 'processes', 'cron' => 'cron', 'docker' => 'docker', 'security' => 'protect', 'security-vuln' => 'vuln', 'security-fw' => 'firewall', 'security-bans' => 'bans',
     'scan' => 'scan', 'settings' => 'access', 'alerts' => 'alerts', 'users' => 'users', 'feedback' => 'feedback'];
 
 /** Раздел панели => наименьшая роль, которой он открыт. Разделы, которых здесь нет, открыты с роли «Наблюдатель». */
-const PAGE_ROLE = ['help' => 'site', 'theme' => 'site', 'news' => 'site', 'domains' => 'site', 'site' => 'site', 'files' => 'site', 'shot' => 'site', 'settings' => 'site', 'fbpoll' => 'site', 'newsite' => 'manager', 'config' => 'manager', 'apps' => 'manager', 'git' => 'manager', 'ftp' => 'manager', 'download' => 'manager',
+const PAGE_ROLE = ['help' => 'site', 'theme' => 'site', 'news' => 'site', 'tools' => 'manager', 'tool' => 'manager', 'domains' => 'site', 'site' => 'site', 'files' => 'site', 'shot' => 'site', 'settings' => 'site', 'fbpoll' => 'site', 'newsite' => 'manager', 'config' => 'manager', 'apps' => 'manager', 'git' => 'manager', 'ftp' => 'manager', 'download' => 'manager',
     'bdownload' => 'manager', 'ai' => 'admin', 'widget' => 'admin', 'components' => 'admin', 'security' => 'admin', 'scan' => 'admin', 'alerts' => 'admin', 'cron' => 'admin', 'docker' => 'admin', 'users' => 'admin'];
 
 /** Раздел панели => функция, которая его показывает. Неизвестный раздел открывает главную страницу. */
@@ -56,6 +56,8 @@ function routes(): array
         'fbpoll' => 'route_fbpoll',
         'theme' => 'route_theme',
         'news' => 'route_news',
+        'tools' => 'page_tools',
+        'tool' => 'route_tool',
     ];
 }
 

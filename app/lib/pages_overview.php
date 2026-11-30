@@ -114,6 +114,7 @@ function page_overview(): void
         ['?p=databases', 'db', 'violet', 'Данные', 'базы и копии', 0, ''],
         ['?p=mail', 'mail', 'sky', 'Почта', 'очередь и ящики', 0, ''],
         ['?p=services', 'server', 'orange', 'Сервер', 'службы и процессы', $down, 'остановлено'],
+        ['?p=tools', 'tools', 'amber', 'Инструменты', 'сеть, скорость, почта', 0, ''],
         ['?p=security', 'shield', 'rose', 'Безопасность', 'защита сервера', $secBad + $secWarn, 'требуют внимания'],
         ['?p=settings', 'settings', 'violet', 'Настройки', 'панель и оповещения', 0, ''],
     ];

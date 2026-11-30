@@ -400,6 +400,7 @@ function components(): array
     $add('db', 'MariaDB', 'Базы данных сайтов, дампы', which(['mariadb', 'mysql']) !== null, ['size' => 'около 200 МБ']);
     $add('zip', 'zip и unzip', 'Файловый менеджер: архивы; вложения Word в ИИ-помощнике', which(['zip']) !== null && which(['unzip']) !== null, ['size' => 'до 1 МБ']);
     $add('dig', 'dig', 'Проверка записей DNS перед выпуском сертификата, раздел DNS', which(['dig']) !== null, ['size' => 'около 2 МБ']);
+    $add('traceroute', 'traceroute', 'Инструменты: путь до адреса', which(['traceroute', 'tracepath']) !== null, ['size' => 'до 1 МБ']);
     $add('git', 'Git', 'Выкладка сайта из репозитория', which(['git']) !== null, ['size' => 'около 40 МБ']);
     $add('ftp', 'FTP-сервер ProFTPD', 'FTP-аккаунты для загрузки файлов', which(['proftpd']) !== null || which(['vsftpd']) !== null || which(['pure-ftpd']) !== null, ['size' => 'около 5 МБ']);
     $add('pdf', 'pdftotext', 'Чтение PDF, приложенных к вопросу ИИ-помощнику', which(['pdftotext']) !== null, ['size' => 'около 20 МБ']);
@@ -459,7 +460,7 @@ function component_install(string $id): void
             stack_install($id);
             return;
     }
-    $pkgs = ['zip' => ['zip', 'unzip'], 'dig' => ['dnsutils'], 'git' => ['git'], 'pdf' => ['poppler-utils'], 'docker' => ['docker.io'], 'ftp' => ['proftpd-core']][$id] ?? null;
+    $pkgs = ['zip' => ['zip', 'unzip'], 'dig' => ['dnsutils'], 'traceroute' => ['traceroute'], 'git' => ['git'], 'pdf' => ['poppler-utils'], 'docker' => ['docker.io'], 'ftp' => ['proftpd-core']][$id] ?? null;
     if ($pkgs === null) {
         fail('Этот компонент ставится в своём разделе панели.');
     }

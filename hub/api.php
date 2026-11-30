@@ -119,7 +119,8 @@ if ($action === 'probe') { // панель просит взглянуть на 
         return (bool) filter_var($a, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE);
     };
     if (!$public($ip)) {
-        $ip = trim(explode(',', (string) ($_SERVER['HTTP_X_REAL_IP'] ?? ($_SERVER['HTTP_X_FORWARDED_FOR'] ?? '')))[0]);
+        $fwd = trim(explode(',', (string) ($_SERVER['HTTP_X_REAL_IP'] ?? ($_SERVER['HTTP_X_FORWARDED_FOR'] ?? '')))[0]);
+        $ip = $public($fwd) ? $fwd : $ip;
     }
     if (!$public($ip) && !getenv('DEWIAR_HUB_PROBE_LOCAL')) {
         out(['ok' => false, 'error' => 'Не удалось определить внешний адрес сервера'], 400);

@@ -14,7 +14,7 @@ curl -fsSL https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/ge
 
 ![Главная страница](docs/home.png)
 
-> **Версия 0.28.1, ранняя.** Панель работает на реальном сервере автора, но ещё не прошла широкую
+> **Версия 0.29.0, ранняя.** Панель работает на реальном сервере автора, но ещё не прошла широкую
 > проверку и независимый аудит безопасности. Она управляет сервером с правами администратора,
 > учитывайте это. Для своих сайтов панель бесплатна, условия в разделе [«Лицензия»](#лицензия).
 
@@ -153,6 +153,10 @@ curl -fsSL https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/ge
 
 ## Как это выглядит
 
+**Инструменты.** Сетевые проверки, ради которых обычно открывают сторонние сайты, выполняются с самого сервера: чей IP-адрес и нет ли его в чёрных списках, скорость канала, какие порты видны из интернета, путь до адреса, проверка сайта по шагам, почтовые записи домена с готовыми исправлениями, ответы серверов имён по миру, генераторы паролей и ключей.
+
+![Инструменты](docs/tools.png)
+
 **Светлая и тёмная тема.** Переключается кнопкой в боковом меню или в «Настройках»; есть режим «как в системе». Каждый пользователь панели выбирает тему для себя.
 
 ![Тёмная тема](docs/dark.png)
@@ -289,7 +293,7 @@ curl -fsSL https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/ge
 
 A minute later the installer prints the address, login and password. Everything else happens in the browser.
 
-> **Version 0.28.1, early.** The panel runs on the author's production server, but it has not yet
+> **Version 0.29.0, early.** The panel runs on the author's production server, but it has not yet
 > been widely tested or independently audited. It manages the server with administrator
 > privileges, so keep that in mind. It is free for your own sites; see [License](#license).
 
@@ -411,6 +415,10 @@ The source is available, but this is **not an open-source license**. Full text: 
   Please report vulnerabilities privately, before publishing.
 
 ## Screenshots
+
+Tools: network checks people usually open third-party sites for, run from the server itself: IP owner and mail blacklists, link speed, ports visible from the internet, route to a host, step-by-step site check, a domain's mail records with ready-made fixes, answers from DNS resolvers around the world, password and key generators.
+
+![Tools](docs/tools.png)
 
 Light and dark themes, switched with one button; each panel user picks their own.
 
