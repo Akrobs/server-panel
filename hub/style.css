@@ -93,3 +93,16 @@ table.dev thead th { border-top: 0; color: var(--muted); font-size: .8rem; font-
 table.dev tr.off td { opacity: .6; }
 .confirm { padding: 18px 20px; border-radius: 18px; background: #f8d6d2; margin-bottom: 24px; }
 .confirm p { margin: 0 0 10px; } .confirm .muted { color: #6b2a23; }
+/* Пакетные ответы */
+.pick { display: grid; grid-template-columns: 22px 1fr; gap: 8px; align-items: center; border-top: 1px solid #d8dee7; }
+.pick:first-child { border-top: 0; } .pick .item { border-top: 0; }
+.pick > input { width: 17px; height: 17px; accent-color: var(--accent); }
+.search { display: flex; gap: 10px; margin-bottom: 16px; } .search input[type=search] { flex: 1; min-width: 0; }
+.batch { margin-top: 18px; } .batch .row { justify-content: space-between; }
+.picked { margin: 0 0 14px; padding-left: 0; list-style: none; } .picked li { padding: 4px 0; }
+.btn.small { padding: 5px 10px; font-size: .85rem; }
+select { font: inherit; padding: 10px 14px; border: 0; border-radius: 12px; background: var(--bg); color: var(--text); box-shadow: var(--down); width: 100%; }
+.pick > input { padding: 0; box-shadow: none; }
+label.check { display: inline-flex; align-items: center; gap: 9px; }
+input[type=file] { padding: 8px; }
+.badge.ok, .badge.alert { padding: 4px 11px; margin: 0; border-radius: 999px; }

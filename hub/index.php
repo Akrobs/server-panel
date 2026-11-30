@@ -139,6 +139,41 @@ if (isset($_GET['dl'])) {
 
 /* ---------- Написать владельцу устройства ---------- */
 
+if ($view === 'write' && ($_GET['to'] ?? '') === 'all') { // одно письмо сразу многим устройствам
+    $below = preg_match('/^\d+(\.\d+){1,2}$/', (string) ($_POST['below'] ?? ($_GET['below'] ?? ''))) ? (string) ($_POST['below'] ?? $_GET['below']) : '';
+    $devs = hub_devices_pick($below);
+    $text = hub_clean_text($_POST['text'] ?? '', 6000);
+    $err = '';
+    if ($csrfOk && mb_strlen($text) < 2) {
+        $err = '<p class="alert">Напишите сообщение.</p>';
+    } elseif ($csrfOk && !$devs) {
+        $err = '<p class="alert">Под это условие не подходит ни одно устройство.</p>';
+    } elseif ($csrfOk && empty($_POST['sure'])) { // сначала показываем, кому уйдёт
+        hub_page('Отправить всем?', '<div class="confirm"><p>Письмо получат устройства: <b>' . count($devs) . '</b>' . ($below !== '' ? ' (панель ниже версии ' . hub_h($below) . ')' : ' (все)') . '.</p>'
+            . '<div class="msg dev"><div class="text">' . nl2br(hub_h($text)) . '</div></div>'
+            . '<form method="post" action="index.php?v=write&amp;to=all" class="row">' . $csrf . '<input type="hidden" name="sure" value="1"><input type="hidden" name="below" value="' . hub_h($below) . '">'
+            . '<textarea name="text" hidden>' . hub_h($text) . '</textarea><button class="btn primary" type="submit">Да, отправить</button><a class="btn" href="index.php?v=devices">Отмена</a></form></div>');
+    } elseif ($csrfOk) {
+        $bulk = bin2hex(random_bytes(5));
+        foreach ($devs as $d) {
+            hub_msg_create($d, $text, $bulk);
+        }
+        header('Location: index.php?bulk=' . $bulk);
+        exit;
+    }
+    hub_page('Написать всем', $err . '<p><a class="btn" href="index.php?v=devices">← К устройствам</a></p>'
+        . '<form class="panel form" method="post" action="index.php?v=write&amp;to=all">' . $csrf
+        . '<label>Кому<select name="below"><option value="">Всем устройствам (' . count(hub_devices_pick()) . ')</option>'
+        . implode('', array_map(function ($v) use ($below) {
+            return '<option value="' . hub_h($v) . '"' . ($v === $below ? ' selected' : '') . '>Только с панелью ниже версии ' . hub_h($v) . ' (' . count(hub_devices_pick($v)) . ')</option>';
+        }, array_values(array_unique(array_filter(array_map(function ($d) {
+            return (string) $d['version'];
+        }, hub_devices_pick()))))))
+        . '</select></label>'
+        . '<label>Сообщение<textarea name="text" rows="6" required placeholder="Например: вышла версия 0.27.0, в ней исправлен выпуск сертификата на серверах с IPv6. Обновите панель кнопкой в «Настройках».">' . hub_h($text) . '</textarea></label>'
+        . '<div class="row"><button class="btn primary" type="submit">Дальше</button><span class="muted">Каждый получит письмо в своей панели и сможет ответить. Ответы придут в «Обращения» по отдельности. Панели ниже версии 0.21.0 писем не принимают: у них письмо останется «в пути».</span></div></form>');
+}
+
 if ($view === 'write') {
     $to = substr((string) preg_replace('/[^a-f0-9]/', '', (string) ($_GET['to'] ?? '')), 0, 16);
     $d = hub_device_find($to);
@@ -151,10 +186,7 @@ if ($view === 'write') {
         if (mb_strlen($text) < 2) {
             $err = '<p class="alert">Напишите сообщение.</p>';
         } else {
-            $t = ['id' => bin2hex(random_bytes(6)), 'key' => bin2hex(random_bytes(16)), 'type' => 'msg', 'text' => $text, 'contact' => '', 'page' => '', 'version' => (string) $d['version'],
-                'install' => $to, 'diag' => null, 'created' => time(), 'status' => 'answered', 'messages' => [], 'unread' => false, 'from' => 'dev'];
-            hub_ticket_save($t);
-            hub_inbox_add($to, $t['id']);
+            $t = hub_msg_create($d, $text);
             header('Location: index.php?id=' . $t['id']);
             exit;
         }
@@ -244,7 +276,7 @@ if ($view === 'devices') {
     if (!$dev) {
         $b .= '<p class="muted">Установок пока нет. Панель появляется здесь при первом запуске.</p>';
     } else {
-        $b .= '<div class="scroll"><table class="dev"><thead><tr><th>Владелец</th><th>Где</th><th>Панель</th><th>Система</th><th>Сайтов</th><th>Включено</th><th>Первый запуск</th><th>На связи</th><th>Лицензия</th><th></th></tr></thead><tbody>';
+        $b .= '<div class="scroll"><table class="dev"><thead><tr><th>Владелец</th><th>Где</th><th>Панель</th><th>Система</th><th>Сайтов</th><th>Включено</th><th>Первый запуск</th><th>На связи</th><th>Лицензия</th><th><a class="btn small" href="index.php?v=write&amp;to=all">Написать всем</a></th></tr></thead><tbody>';
         foreach (array_slice($dev, 0, 500) as $d) {
             $place = hub_tz_place((string) $d['tz']);
             $st = $names[$d['status']];
@@ -429,6 +461,95 @@ if ($view === 'settings') {
         . (!HUB_SITE_AUTH && is_file(hub_dir() . '/ADMIN-PASSWORD.php') ? '<p class="alert">Файл data/ADMIN-PASSWORD.php с первым паролем всё ещё лежит на сервере. Удалите его.</p>' : ''));
 }
 
+/* ---------- Готовые ответы из файла: сразу во много обращений ---------- */
+
+if ($view === 'answers') {
+    $json = '';
+    if ($csrfOk) {
+        $json = isset($_FILES['file']) && is_uploaded_file((string) $_FILES['file']['tmp_name']) && $_FILES['file']['size'] <= 400000
+            ? (string) file_get_contents((string) $_FILES['file']['tmp_name']) : (string) ($_POST['json'] ?? '');
+    }
+    $p = $json !== '' ? hub_answers_parse($json) : null;
+    $form = '<form class="panel form" method="post" action="index.php?v=answers" enctype="multipart/form-data">' . $csrf
+        . '<label>Файл ответов (.json)<input type="file" name="file" accept=".json,application/json"></label>'
+        . '<label>или вставьте его содержимое<textarea name="json" rows="5" placeholder="{&quot;answers&quot;:[{&quot;id&quot;:&quot;…&quot;,&quot;text&quot;:&quot;…&quot;}]}"></textarea></label>'
+        . '<div class="row"><button class="btn primary" type="submit">Показать, что будет отправлено</button></div></form>'
+        . '<p class="muted">Порядок работы: «Скачать все, ждущие ответа» в списке обращений → разбор → файл ответов → загрузка сюда. Перед отправкой вы увидите каждый ответ. '
+        . 'В файле могут быть ответы по номерам обращений и одна рассылка всем устройствам.</p>'
+        . '<details class="panel"><summary><b>Как устроен файл ответов</b></summary><pre class="mono">' . hub_h("{\n  \"answers\": [\n    {\"id\": \"номер обращения\", \"text\": \"Текст ответа\"},\n    {\"id\": \"номер другого обращения\", \"text\": \"Текст ответа\", \"close\": true}\n  ],\n"
+            . "  \"broadcast\": {\"text\": \"Письмо всем устройствам\", \"below\": \"0.27.0\"}\n}") . '</pre>'
+        . '<p class="muted">Номер обращения виден в скачанном файле (поле id) и в адресе страницы обращения. «close» закрывает обращение после ответа. Раздел broadcast необязателен; «below» ограничивает рассылку панелями ниже указанной версии.</p></details>';
+    if ($p === null || $p['error'] !== '') {
+        hub_page('Готовые ответы', ($p ? '<p class="alert">' . hub_h($p['error']) . '</p>' : (HUB_FORM_REJECTED ? '' : '')) . '<p><a class="btn" href="index.php">← К списку</a></p>' . $form);
+    }
+    $good = array_values(array_filter($p['answers'], function ($a) {
+        return $a[0] !== null;
+    }));
+    if (!empty($_POST['sure'])) {
+        foreach ($good as $a) {
+            hub_reply($a[0], $a[2], $a[3]);
+        }
+        $sent = 0;
+        if ($p['broadcast'] && !empty($_POST['with_broadcast'])) {
+            $bulk = bin2hex(random_bytes(5));
+            foreach ($p['broadcast'][2] as $d) {
+                hub_msg_create($d, $p['broadcast'][0], $bulk);
+                $sent++;
+            }
+        }
+        hub_page('Готово', '<p class="ok">Ответов отправлено: ' . count($good) . ($sent ? ', писем в рассылке: ' . $sent : '') . '.</p><p><a class="btn" href="index.php">К списку обращений</a></p>');
+    }
+    $b = '<p><a class="btn" href="index.php?v=answers">← Другой файл</a></p>';
+    foreach ($p['answers'] as $a) {
+        $b .= '<section class="panel">' . ($a[0]
+            ? '<div class="meta"><span class="badge ' . ($a[0]['type'] === 'bug' ? 'bad' : 'info') . '">' . ['bug' => 'Ошибка', 'idea' => 'Идея', 'msg' => 'Сообщение'][$a[0]['type']] . '</span>'
+                . ($a[3] ? '<span class="badge none">закрыть после ответа</span>' : '') . '<span class="muted">' . hub_h($a[1]) . ' · панель ' . hub_h($a[0]['version'] ?: '?') . '</span></div>'
+                . '<p class="muted">' . hub_h(mb_substr((string) preg_replace('/\s+/', ' ', $a[0]['text']), 0, 260)) . '…</p>'
+            : '<p class="alert">Обращения ' . hub_h($a[1]) . ' нет (удалено?). Этот ответ отправлен не будет.</p>')
+            . '<div class="msg dev"><div class="text">' . nl2br(hub_h($a[2])) . '</div></div></section>';
+    }
+    if ($p['broadcast']) {
+        $b .= '<section class="panel"><div class="meta"><span class="badge ok">Рассылка</span><span class="muted">устройств: ' . count($p['broadcast'][2])
+            . ($p['broadcast'][1] !== '' ? ' · только панель ниже версии ' . hub_h($p['broadcast'][1]) : ' · всем') . '</span></div><div class="msg dev"><div class="text">' . nl2br(hub_h($p['broadcast'][0])) . '</div></div></section>';
+    }
+    $b .= '<form method="post" action="index.php?v=answers" class="panel row">' . $csrf . '<input type="hidden" name="sure" value="1"><textarea name="json" hidden>' . hub_h($json) . '</textarea>'
+        . ($p['broadcast'] ? '<label class="check"><input type="checkbox" name="with_broadcast" value="1" checked> отправить и рассылку (' . count($p['broadcast'][2]) . ')</label>' : '')
+        . '<button class="btn primary" type="submit">Отправить ответов: ' . count($good) . '</button><a class="btn" href="index.php">Отмена</a></form>';
+    hub_page('Проверьте ответы', $b);
+}
+
+/* ---------- Одна рассылка: кому ушла и что с ней ---------- */
+
+if (isset($_GET['bulk'])) {
+    $bulk = substr((string) preg_replace('/[^a-f0-9]/', '', (string) $_GET['bulk']), 0, 10);
+    $rows = array_values(array_filter(hub_tickets_all(), function ($x) use ($bulk) {
+        return $bulk !== '' && ($x['bulk'] ?? '') === $bulk;
+    }));
+    if (!$rows) {
+        hub_page('Не найдено', '<p class="alert">Такой рассылки нет.</p><p><a class="btn" href="index.php">← К списку</a></p>');
+    }
+    $n = ['read' => 0, 'got' => 0, 'reply' => 0];
+    $list = '';
+    foreach ($rows as $x) {
+        $ld = hub_last_dev_time($x);
+        $replied = (bool) array_filter((array) $x['messages'], function ($m) {
+            return ($m['from'] ?? '') === 'user';
+        });
+        $read = (int) ($x['read'] ?? 0) >= $ld;
+        $got = (int) ($x['delivered'] ?? 0) >= $ld;
+        $n['reply'] += $replied ? 1 : 0;
+        $n['read'] += $read ? 1 : 0;
+        $n['got'] += $got ? 1 : 0;
+        $d = hub_device_find((string) $x['install']);
+        $st = $replied ? ['warn', 'Ответил'] : ($read ? ['ok', 'Прочитано'] : ($got ? ['info', 'Доставлено'] : ['none', 'В пути']));
+        $list .= '<a class="item" href="index.php?id=' . hub_h($x['id']) . '"><span class="badge ' . $st[0] . '">' . $st[1] . '</span><span class="title">' . hub_h($d ? hub_device_label($d) : 'устройство ' . substr((string) $x['install'], 0, 8))
+            . '</span><span class="muted">' . hub_h($x['version']) . '</span><span></span></a>';
+    }
+    hub_page('Рассылка', '<p><a class="btn" href="index.php">← К списку</a></p><section class="panel"><div class="meta"><span class="badge ok">Рассылка</span><span class="muted">' . date('d.m.Y H:i', (int) $rows[0]['created'])
+        . ' · устройств: ' . count($rows) . ' · доставлено: ' . $n['got'] . ' · прочитано: ' . $n['read'] . ' · ответили: ' . $n['reply'] . '</span></div>'
+        . '<div class="msg dev"><div class="text">' . nl2br(hub_h($rows[0]['text'])) . '</div></div></section><section class="panel list">' . $list . '</section>');
+}
+
 /* ---------- Одно обращение ---------- */
 
 $typeName = ['bug' => 'Ошибка', 'idea' => 'Идея', 'msg' => 'Сообщение'];
@@ -453,18 +574,10 @@ if (isset($_GET['id'])) {
             header('Location: index.php');
             exit;
         }
-        $text = hub_clean_text($_POST['text'] ?? '', 6000);
-        if ($text !== '') {
-            $t['messages'][] = ['from' => 'dev', 'text' => $text, 'time' => time()];
-            $t['status'] = 'answered';
-        }
-        if ($op === 'close') {
-            $t['status'] = 'closed';
-        } elseif ($op === 'reopen') {
+        if ($op === 'reopen') {
             $t['status'] = 'new';
         }
-        $t['unread'] = false;
-        hub_ticket_save($t);
+        hub_reply($t, hub_clean_text($_POST['text'] ?? '', 6000), $op === 'close');
         header('Location: index.php?id=' . $t['id']);
         exit;
     }
@@ -519,8 +632,15 @@ $owners = [];
 foreach (hub_devices() as $d) {
     $owners[$d['install']] = $d['owner'];
 }
+$bulkCnt = [];
 foreach ($all as $x) {
     $cnt['new'] += $x['status'] === 'new' ? 1 : 0;
+    if (!empty($x['bulk']) && $x['status'] === 'answered') { // рассылка считается одним сообщением, а не по числу устройств
+        if (isset($bulkCnt[$x['bulk']])) {
+            continue;
+        }
+        $bulkCnt[$x['bulk']] = true;
+    }
     $cnt[$x['type']] += $x['status'] !== 'closed' ? 1 : 0;
 }
 $list = array_filter($all, function ($x) use ($ft, $fs) {
@@ -529,25 +649,91 @@ $list = array_filter($all, function ($x) use ($ft, $fs) {
 $link = function (string $t, string $s, string $label) use ($ft, $fs): string {
     return '<a href="index.php?t=' . $t . '&amp;s=' . $s . '"' . ($t === $ft && $s === $fs ? ' class="on"' : '') . '>' . $label . '</a>';
 };
+$q = mb_strtolower(trim((string) ($_GET['q'] ?? '')));
+if ($q !== '') {
+    $list = array_filter($list, function ($x) use ($q, $owners) {
+        return mb_strpos(mb_strtolower($x['text'] . ' ' . $x['id'] . ' ' . ($x['contact'] ?? '') . ' ' . ($x['version'] ?? '') . ' ' . ($owners[$x['install'] ?? ''] ?? '')), $q) !== false;
+    });
+}
+
+// Один ответ сразу в несколько обращений: сначала показываем, куда он уйдёт
+if ($csrfOk && ($_POST['op'] ?? '') === 'batch') {
+    $ids = array_slice(array_unique(array_filter(array_map('strval', (array) ($_POST['ids'] ?? [])))), 0, 300);
+    $text = hub_clean_text($_POST['text'] ?? '', 6000);
+    $close = !empty($_POST['close']);
+    $picked = array_values(array_filter(array_map('hub_ticket_load', $ids)));
+    if (!$picked) {
+        $batchErr = 'Отметьте галочками обращения, в которые нужно ответить.';
+    } elseif ($text === '' && !$close) {
+        $batchErr = 'Напишите ответ или отметьте «закрыть».';
+    } elseif (empty($_POST['sure'])) {
+        $rows = '';
+        foreach ($picked as $t) {
+            $rows .= '<li><span class="badge ' . $typeBadge[$t['type']] . '">' . $typeName[$t['type']] . '</span> ' . hub_h(mb_substr((string) preg_replace('/\s+/', ' ', $t['text']), 0, 120)) . '<input type="hidden" name="ids[]" value="' . hub_h($t['id']) . '"></li>';
+        }
+        hub_page('Отправить ответ?', '<form method="post" action="index.php" class="confirm">' . $csrf . '<input type="hidden" name="op" value="batch"><input type="hidden" name="sure" value="1">'
+            . ($close ? '<input type="hidden" name="close" value="1">' : '')
+            . '<p>' . ($text !== '' ? 'Ответ уйдёт в обращения: <b>' . count($picked) . '</b>' : 'Будут закрыты обращения: <b>' . count($picked) . '</b>') . ($close && $text !== '' ? ', после ответа они будут закрыты' : '') . '.</p><ul class="picked">' . $rows . '</ul>'
+            . ($text !== '' ? '<div class="msg dev"><div class="text">' . nl2br(hub_h($text)) . '</div></div>' : '') . '<textarea name="text" hidden>' . hub_h($text) . '</textarea>'
+            . '<div class="row"><button class="btn primary" type="submit">Да, отправить</button><a class="btn" href="index.php">Отмена</a></div></form>');
+    } else {
+        foreach ($picked as $t) {
+            hub_reply($t, $text, $close);
+        }
+        header('Location: index.php?done=' . count($picked));
+        exit;
+    }
+}
+
 $ne = hub_data_read(hub_dir() . '/notify.php');
+$qs = ($ft !== '' ? '&amp;t=' . $ft : '') . '&amp;s=' . hub_h($fs);
 $b = ($ne ? '<p class="alert">Уведомление в Telegram (' . date('d.m H:i', (int) $ne['time']) . ') не доставлено. ' . hub_h($ne['error']) . ' <a href="index.php?v=settings">Настройки</a></p>' : '')
+    . (!empty($batchErr) ? '<p class="alert">' . hub_h($batchErr) . '</p>' : '') . (isset($_GET['done']) ? '<p class="ok">Ответ отправлен в обращения: ' . (int) $_GET['done'] . '.</p>' : '')
     . '<div class="bar"><div class="seg">' . $link('', 'open', 'Открытые') . $link('bug', 'open', 'Ошибки: ' . $cnt['bug']) . $link('idea', 'open', 'Идеи: ' . $cnt['idea']) . $link('msg', 'open', 'Мои сообщения: ' . $cnt['msg']) . $link('', 'new', 'Ждут ответа: ' . $cnt['new']) . $link('', 'all', 'Все') . '</div>'
-    . ($cnt['new'] ? '<a class="btn" href="index.php?dl=new">Скачать все, ждущие ответа</a>' : '') . '</div>';
+    . '<div class="row">' . ($cnt['new'] ? '<a class="btn" href="index.php?dl=new">Скачать все, ждущие ответа</a>' : '') . '<a class="btn" href="index.php?v=answers">Загрузить готовые ответы</a></div></div>'
+    . '<form class="search" method="get" action="index.php"><input type="hidden" name="t" value="' . hub_h($ft) . '"><input type="hidden" name="s" value="' . hub_h($fs) . '">'
+    . '<input type="search" name="q" value="' . hub_h((string) ($_GET['q'] ?? '')) . '" placeholder="Поиск по тексту, владельцу, версии, номеру обращения"><button class="btn" type="submit">Найти</button>'
+    . ($q !== '' ? '<a class="btn" href="index.php?' . ltrim($qs, '&amp;') . '">Сбросить</a>' : '') . '</form>';
 if (!$list) {
     $b .= '<section class="panel"><p class="muted">Обращений нет.</p></section>';
 } else {
-    $b .= '<section class="panel list">';
+    $b .= '<form method="post" action="index.php?' . ltrim($qs, '&amp;') . '" id="batch">' . $csrf . '<input type="hidden" name="op" value="batch"><section class="panel list">';
+    $bulkSeen = [];
     foreach ($list as $x) {
+        $userWrote = (bool) array_filter((array) ($x['messages'] ?? []), function ($m) {
+            return ($m['from'] ?? '') === 'user';
+        });
+        if (!empty($x['bulk']) && !$userWrote) { // рассылка: одна строка на все письма, пока на них не ответили
+            if (isset($bulkSeen[$x['bulk']])) {
+                continue;
+            }
+            $bulkSeen[$x['bulk']] = true;
+            $same = array_filter($all, function ($y) use ($x) {
+                return ($y['bulk'] ?? '') === $x['bulk'];
+            });
+            $readN = count(array_filter($same, function ($y) {
+                return (int) ($y['read'] ?? 0) >= hub_last_dev_time($y);
+            }));
+            $b .= '<div class="pick"><span></span><a class="item" href="index.php?bulk=' . hub_h($x['bulk']) . '"><span class="badge ok">Рассылка</span><span class="title">' . hub_h(mb_substr((string) preg_replace('/\s+/', ' ', $x['text']), 0, 110))
+                . '</span><span class="muted">устройств: ' . count($same) . ' · ' . date('d.m H:i', (int) $x['created']) . '</span><span class="badge ' . ($readN ? 'ok' : 'none') . '">прочитали: ' . $readN . '</span></a></div>';
+            continue;
+        }
         $st = $statusName[$x['status']] ?? $statusName['new'];
         if ($x['type'] === 'msg' && $x['status'] === 'answered') {
             $ld = hub_last_dev_time($x);
             $st = (int) ($x['read'] ?? 0) >= $ld ? ['ok', 'Прочитано'] : ((int) ($x['delivered'] ?? 0) >= $ld ? ['info', 'Доставлено'] : ['none', 'В пути']);
         }
         $who = (string) ($owners[$x['install'] ?? ''] ?? '');
-        $b .= '<a class="item' . (!empty($x['unread']) ? ' unread' : '') . '" href="index.php?id=' . hub_h($x['id']) . '"><span class="badge ' . $typeBadge[$x['type']] . '">' . $typeName[$x['type']] . '</span>'
+        $b .= '<div class="pick"><input type="checkbox" name="ids[]" value="' . hub_h($x['id']) . '" aria-label="Выбрать обращение">'
+            . '<a class="item' . (!empty($x['unread']) ? ' unread' : '') . '" href="index.php?id=' . hub_h($x['id']) . '"><span class="badge ' . $typeBadge[$x['type']] . '">' . $typeName[$x['type']] . '</span>'
             . '<span class="title">' . ($who !== '' ? '<b>' . hub_h($who) . ':</b> ' : '') . hub_h(mb_substr((string) preg_replace('/\s+/', ' ', $x['text']), 0, 110)) . '</span><span class="muted">' . hub_h($x['version']) . ' · ' . date('d.m H:i', (int) $x['updated']) . '</span>'
-            . '<span class="badge ' . $st[0] . '">' . $st[1] . '</span></a>';
+            . '<span class="badge ' . $st[0] . '">' . $st[1] . '</span></a></div>';
     }
-    $b .= '</section>';
+    $b .= '</section><section class="panel form batch"><b>Один ответ в несколько обращений</b>'
+        . '<p class="muted">Отметьте галочками обращения об одном и том же, напишите ответ один раз. Каждый пользователь увидит его в своей панели, в своём обращении.</p>'
+        . '<textarea name="text" rows="4" placeholder="Например: исправлено в версии 0.27.0. Обновите панель кнопкой в «Настройках» и повторите действие.">' . hub_h((string) ($_POST['text'] ?? '')) . '</textarea>'
+        . '<div class="row"><button class="btn" type="button" id="pick-all">Отметить все в списке</button><label class="check"><input type="checkbox" name="close" value="1"> закрыть после ответа</label>'
+        . '<button class="btn primary" type="submit">Ответить выбранным<span id="pick-n"></span></button></div></section></form><script src="hub.js"></script>';
 }
-hub_page('Обращения', $b . '<p class="muted">Написать первым можно из раздела «Устройства»: кнопка «Написать» в строке устройства. «Скачать пакет» сохраняет обращение вместе с диагностикой одним файлом: его удобно приложить к разбору ошибки.</p>');
+hub_page('Обращения', $b . '<p class="muted">Написать первым можно из раздела «Устройства»: «Написать» в строке устройства или «Написать всем». «Скачать все, ждущие ответа» сохраняет обращения с диагностикой одним файлом для разбора; '
+    . 'готовые ответы на них загружаются обратно одним файлом.</p>');

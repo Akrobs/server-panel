@@ -7,7 +7,7 @@
  */
 declare(strict_types=1);
 
-const HUB_VERSION = '1.2';
+const HUB_VERSION = '1.3';
 const HUB_GUARD = "<?php exit; __halt_compiler();\n"; // всё, что ниже этой строки, сервер не выполняет и не разбирает
 
 if (!function_exists('mb_substr')) { // на хостинге может не быть расширения mbstring
@@ -163,6 +163,79 @@ function hub_tickets_all(): array
         return $b['updated'] <=> $a['updated'];
     });
     return $out;
+}
+
+/* ---------- Пакетные ответы и рассылки ---------- */
+
+/** Ответ автора в обращение. $close закрывает его; пустой текст с $close просто закрывает. */
+function hub_reply(array $t, string $text, bool $close = false): void
+{
+    if ($text !== '') {
+        $t['messages'][] = ['from' => 'dev', 'text' => $text, 'time' => time()];
+        $t['status'] = 'answered';
+    }
+    if ($close) {
+        $t['status'] = 'closed';
+    }
+    $t['unread'] = false;
+    hub_ticket_save($t);
+}
+
+/** Новое сообщение автора владельцу устройства. $bulk — номер рассылки, если письмо уходит сразу многим. */
+function hub_msg_create(array $d, string $text, string $bulk = ''): array
+{
+    $t = ['id' => bin2hex(random_bytes(6)), 'key' => bin2hex(random_bytes(16)), 'type' => 'msg', 'text' => $text, 'contact' => '', 'page' => '', 'version' => (string) $d['version'],
+        'install' => (string) $d['install'], 'diag' => null, 'created' => time(), 'status' => 'answered', 'messages' => [], 'unread' => false, 'from' => 'dev'];
+    if ($bulk !== '') {
+        $t['bulk'] = $bulk;
+    }
+    hub_ticket_save($t);
+    hub_inbox_add((string) $d['install'], $t['id']);
+    return $t;
+}
+
+/** Устройства для рассылки: все или только с панелью старше указанной версии. Одно устройство — одно письмо. */
+function hub_devices_pick(string $below = ''): array
+{
+    $out = [];
+    foreach (hub_devices() as $d) {
+        if (!preg_match('/^[a-f0-9]{16}$/', (string) $d['install']) || isset($out[$d['install']])) {
+            continue;
+        }
+        if ($below !== '' && !version_compare((string) ($d['version'] ?: '0'), $below, '<')) {
+            continue;
+        }
+        $out[$d['install']] = $d;
+    }
+    return array_values($out);
+}
+
+/**
+ * Разбор файла с готовыми ответами. Формат:
+ * {"answers":[{"id":"…","text":"…","close":false}],"broadcast":{"text":"…","below":"0.27.0"}}
+ * Возвращает ['answers' => [[обращение|null, id, текст, закрыть]], 'broadcast' => [текст, версия, устройства]|null, 'error' => '']
+ */
+function hub_answers_parse(string $json): array
+{
+    $d = json_decode($json, true);
+    if (!is_array($d) || (!isset($d['answers']) && !isset($d['broadcast']))) {
+        return ['answers' => [], 'broadcast' => null, 'error' => 'Это не файл ответов: нужен JSON с разделом answers или broadcast.'];
+    }
+    $answers = [];
+    foreach (array_slice((array) ($d['answers'] ?? []), 0, 500) as $a) {
+        $id = is_array($a) ? (string) ($a['id'] ?? '') : '';
+        $text = is_array($a) ? hub_clean_text($a['text'] ?? '', 6000) : '';
+        if ($id === '' || ($text === '' && empty($a['close']))) {
+            continue;
+        }
+        $answers[] = [hub_ticket_load($id), $id, $text, !empty($a['close'])];
+    }
+    $bc = null;
+    if (is_array($d['broadcast'] ?? null) && ($text = hub_clean_text($d['broadcast']['text'] ?? '', 6000)) !== '') {
+        $below = preg_match('/^\d+(\.\d+){1,2}$/', (string) ($d['broadcast']['below'] ?? '')) ? (string) $d['broadcast']['below'] : '';
+        $bc = [$text, $below, hub_devices_pick($below)];
+    }
+    return ['answers' => $answers, 'broadcast' => $bc, 'error' => !$answers && !$bc ? 'В файле нет ни одного ответа.' : ''];
 }
 
 /** Не больше $max обращений в час с одного адреса. */

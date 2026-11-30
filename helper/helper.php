@@ -497,6 +497,13 @@ function ssl_issue(string $domain, bool $force): void
     });
     echo 'Выпуск сертификата для: ', implode(', ', $names), "\n";
 
+    $dnsHint = '';
+    foreach ($names as $nm) {
+        $dnsHint = $dnsHint !== '' ? $dnsHint : dns_precheck($nm);
+    }
+    if ($meta && conf_add_ipv6((string) $meta['conf'])) { // сайт создан до поддержки IPv6: иначе проверка по IPv6 не найдёт его
+        echo "В настройки сайта добавлен приём подключений по IPv6.\n";
+    }
     $cmd = [ACME, '--home', ACME_HOME, '--issue', '--server', 'letsencrypt', '-w', $s['root']];
     foreach ($names as $nm) {
         $cmd[] = '-d';
@@ -508,7 +515,7 @@ function ssl_issue(string $domain, bool $force): void
     $rc = run($cmd, $out);
     echo $out, "\n";
     if ($rc !== 0 && $rc !== 2) { // 2 = сертификат ещё свежий, обновление не требуется
-        fail('Let\'s Encrypt не выдал сертификат (код ' . $rc . '). Причина — в журнале выше.');
+        fail('Let\'s Encrypt не выдал сертификат (код ' . $rc . '). Причина — в журнале выше.' . ($dnsHint !== '' ? "\n\n" . $dnsHint : ''));
     }
     install_cert($names[0], $s['cert'], $s['key']);
     if ($enable) {
@@ -747,6 +754,9 @@ function site_options(): array
     $cnt443 = [];
     foreach ($sites as $s) {
         foreach ($s['listens'] as $l) {
+            if (($l[0][0] ?? '') === '[') { // адреса IPv6 добавляет ngx_listen(), основной адрес сайта — IPv4
+                continue;
+            }
             if ($l[1]) {
                 $cnt443[$l[0]] = ($cnt443[$l[0]] ?? 0) + 1;
             } elseif (preg_match('/(^|:)80$/', $l[0])) {
@@ -818,19 +828,146 @@ function gen_site_conf(array $m): string
     }
     $head = "# Создано Dewiar Server Panel. Сайт: {$m['domain']}\n";
     if (empty($m['ssl'])) {
-        return $head . "server {\n    listen {$m['listen80']};\n    server_name $names;\n    root {$m['root']};\n$log$acme$body}\n";
+        return $head . "server {\n" . ngx_listen((string) $m['listen80']) . "    server_name $names;\n    root {$m['root']};\n$log$acme$body}\n";
     }
-    return $head . "server {\n    listen {$m['listen80']};\n    server_name $names;\n$acme    location / { return 301 https://\$host\$request_uri; }\n}\n"
-        . "server {\n    listen {$m['listen443']} ssl;\n    server_name $names;\n    root {$m['root']};\n"
+    return $head . "server {\n" . ngx_listen((string) $m['listen80']) . "    server_name $names;\n$acme    location / { return 301 https://\$host\$request_uri; }\n}\n"
+        . "server {\n" . ngx_listen((string) $m['listen443'], true) . "    server_name $names;\n    root {$m['root']};\n"
         . "    ssl_certificate " . SSL_DIR . "/{$m['domain']}.crt;\n    ssl_certificate_key " . SSL_DIR . "/{$m['domain']}.key;\n$log$body}\n";
 }
 
 /** Записывает конфиг сайта, проверяет nginx и откатывает при ошибке. */
+// Отметка «nginx на этом сервере не принимает listen [::]»: ставится сама, если проверка настроек на этом споткнулась
+const NO_IPV6 = '/etc/dewiar-panel/no-ipv6';
+
+/** Внешние адреса IPv6 этого сервера (без локальных и служебных). */
+function ipv6_addrs(): array
+{
+    static $list = null;
+    if ($list !== null) {
+        return $list;
+    }
+    $list = [];
+    foreach (explode("\n", (string) @file_get_contents('/proc/net/if_inet6')) as $line) {
+        $f = preg_split('/\s+/', trim($line)) ?: [];
+        if (count($f) >= 6 && $f[3] === '00' && $f[5] !== 'lo' && strlen($f[0]) === 32) { // 00 = глобальная область
+            $bin = @hex2bin($f[0]);
+            $addr = $bin !== false ? @inet_ntop($bin) : false;
+            if ($addr !== false && stripos($addr, 'fd') !== 0 && stripos($addr, 'fc') !== 0) {
+                $list[] = strtolower($addr);
+            }
+        }
+    }
+    return $list = array_values(array_unique($list));
+}
+
+/**
+ * Строки listen для блока server. Если у сервера есть внешний адрес IPv6, сайт слушает и по нему:
+ * иначе запрос по IPv6 (например, проверка Let's Encrypt у домена с записью AAAA) попадает в чужой блок.
+ */
+function ngx_listen(string $listen, bool $ssl = false): string
+{
+    $line = '    listen ' . $listen . ($ssl ? ' ssl' : '') . ";\n";
+    if (ipv6_addrs() && !is_file(NO_IPV6) && preg_match('/(\d+)$/', $listen, $m) && strpos($listen, '[') === false) {
+        foreach (ipv6_listens($m[1]) as $addr) {
+            $line .= '    listen ' . $addr . ($ssl ? ' ssl' : '') . ";\n";
+        }
+    }
+    return $line;
+}
+
+/**
+ * Какими адресами IPv6 слушать порт. Повторяем то, как уже настроены сайты на сервере:
+ * если они слушают конкретные адреса ([2a01::1]:80) и общего [::] нет, берём те же адреса.
+ * Общий [::] рядом с уже занятыми конкретными адресами nginx не смог бы открыть без перезапуска.
+ */
+function ipv6_listens(string $port): array
+{
+    static $seen = null;
+    if ($seen === null) {
+        $seen = [];
+        foreach (load_sites(false) as $s) {
+            foreach ($s['listens'] as $l) {
+                if (preg_match('/^\[([0-9a-f:.]+)\]:(\d+)$/i', (string) $l[0], $m)) {
+                    $seen[$m[2]][strtolower($m[1])] = ($seen[$m[2]][strtolower($m[1])] ?? 0) + 1;
+                }
+            }
+        }
+    }
+    $have = $seen[$port] ?? [];
+    if (!$have || isset($have['::'])) {
+        return ["[::]:$port"];
+    }
+    arsort($have);
+    return array_map(function ($a) use ($port) {
+        return "[$a]:$port";
+    }, array_slice(array_keys($have), 0, 4));
+}
+
+/**
+ * Дописывает строки listen для IPv6 в готовый файл сайта, не трогая остального (правки владельца сохраняются).
+ * Возвращает true, если файл изменён и nginx его принял; при отказе nginx файл возвращается как был.
+ */
+function conf_add_ipv6(string $file): bool
+{
+    $old = (string) @file_get_contents($file);
+    if ($old === '' || !ipv6_addrs() || is_file(NO_IPV6) || strpos($old, 'listen [') !== false) {
+        return false;
+    }
+    $new = preg_replace_callback('/^([ \t]*)listen[ \t]+(?:[0-9.]+:)?(\d+)((?:[ \t]+[a-z0-9_=]+)*)[ \t]*;[ \t]*$/m', function ($m) {
+        $add = '';
+        foreach (ipv6_listens($m[2]) as $addr) {
+            $add .= "\n{$m[1]}listen $addr{$m[3]};";
+        }
+        return $m[0] . $add;
+    }, $old);
+    if (!is_string($new) || $new === $old) {
+        return false;
+    }
+    file_put_contents($file, $new);
+    if (nginx_test_reload() !== null) {
+        file_put_contents($file, $old);
+        nginx_test_reload();
+        return false;
+    }
+    return true;
+}
+
+/**
+ * Что видно в DNS по имени перед выпуском сертификата. Печатает записи A и AAAA и возвращает подсказку,
+ * если запись AAAA ведёт не на этот сервер: Let's Encrypt в первую очередь идёт по IPv6.
+ */
+function dns_precheck(string $name): string
+{
+    $a = array_column(@dns_get_record($name, DNS_A) ?: [], 'ip');
+    $aaaa = array_map(function ($x) {
+        $bin = @inet_pton((string) $x);
+        return $bin !== false ? strtolower((string) inet_ntop($bin)) : strtolower((string) $x);
+    }, array_column(@dns_get_record($name, DNS_AAAA) ?: [], 'ipv6'));
+    $mine = ipv6_addrs();
+    if ($a || $aaaa) {
+        echo "DNS $name: A → " . ($a ? implode(', ', $a) : 'нет') . '; AAAA → ' . ($aaaa ? implode(', ', $aaaa) : 'нет') . "\n";
+    }
+    if ($aaaa && !array_intersect($aaaa, $mine)) {
+        $hint = "У домена $name есть запись AAAA (IPv6): " . implode(', ', $aaaa) . '. '
+            . ($mine ? 'Адреса IPv6 этого сервера другие: ' . implode(', ', $mine) . '.' : 'У этого сервера адреса IPv6 нет.')
+            . " Let's Encrypt в первую очередь проверяет домен по IPv6 и может попасть не на этот сервер.\n"
+            . 'Если домен не идёт через Cloudflare или другой прокси, удалите запись AAAA у регистратора или укажите в ней адрес этого сервера.';
+        echo "Внимание: $hint\n";
+        return $hint;
+    }
+    return '';
+}
+
 function write_site(array $m): void
 {
     $old = is_file($m['conf']) ? file_get_contents($m['conf']) : null;
     file_put_contents($m['conf'], gen_site_conf($m));
     $err = nginx_test_reload();
+    if ($err !== null && strpos($err, '[::]') !== false && !is_file(NO_IPV6)) { // nginx не умеет IPv6: больше его не предлагаем
+        @file_put_contents(NO_IPV6, date('c') . "\n" . $err);
+        file_put_contents($m['conf'], gen_site_conf($m));
+        $err = nginx_test_reload();
+    }
     if ($err !== null) {
         if ($old === null) {
             unlink($m['conf']);
@@ -2556,10 +2693,10 @@ function panel_ui_conf(string $domain, array $opt, string $listen, bool $ssl): s
     $acme = "    location ^~ /.well-known/acme-challenge/ { root " . PANEL_ACME . "; default_type text/plain; }\n";
     $head = "# Dewiar Server Panel: доступ к панели по домену. Файл создаётся панелью.\n";
     if (!$ssl) {
-        return $head . "server {\n    listen {$opt['listen80']};\n    server_name $domain;\n$acme    location / {\n$proxy    }\n}\n";
+        return $head . "server {\n" . ngx_listen((string) $opt['listen80']) . "    server_name $domain;\n$acme    location / {\n$proxy    }\n}\n";
     }
-    return $head . "server {\n    listen {$opt['listen80']};\n    server_name $domain;\n$acme    location / { return 301 https://\$host\$request_uri; }\n}\n"
-        . "server {\n    listen {$opt['listen443']} ssl;\n    server_name $domain;\n    ssl_certificate " . SSL_DIR . "/panel.crt;\n    ssl_certificate_key " . SSL_DIR . "/panel.key;\n"
+    return $head . "server {\n" . ngx_listen((string) $opt['listen80']) . "    server_name $domain;\n$acme    location / { return 301 https://\$host\$request_uri; }\n}\n"
+        . "server {\n" . ngx_listen((string) $opt['listen443'], true) . "    server_name $domain;\n    ssl_certificate " . SSL_DIR . "/panel.crt;\n    ssl_certificate_key " . SSL_DIR . "/panel.key;\n"
         . "    client_max_body_size 64m;\n    add_header Strict-Transport-Security \"max-age=15552000\" always;\n    location / {\n$proxy    }\n}\n";
 }
 
@@ -2604,15 +2741,22 @@ function panel_domain_set(string $domain): void
         nginx_test_reload();
     };
     file_put_contents($conf, panel_ui_conf($domain, $opt, $listen, false));
-    if (($err = nginx_test_reload()) !== null) {
+    $err = nginx_test_reload();
+    if ($err !== null && strpos($err, '[::]') !== false && !is_file(NO_IPV6)) {
+        @file_put_contents(NO_IPV6, date('c') . "\n" . $err);
+        file_put_contents($conf, panel_ui_conf($domain, $opt, $listen, false));
+        $err = nginx_test_reload();
+    }
+    if ($err !== null) {
         $restore();
         fail("nginx не принял настройки, изменения отменены:\n$err");
     }
     echo "Шаг 1 из 3: домен $domain подключён к панели.\n";
+    $dnsHint = dns_precheck($domain);
     $rc = run([ACME, '--home', ACME_HOME, '--issue', '--server', 'letsencrypt', '-w', PANEL_ACME, '-d', $domain], $out);
     if ($rc !== 0 && $rc !== 2) {
         $restore();
-        fail("Let's Encrypt не выдал сертификат, изменения отменены.\nЧаще всего домен указывает не на этот сервер или порт 80 закрыт снаружи.\n\n$out");
+        fail("Let's Encrypt не выдал сертификат, изменения отменены.\n" . ($dnsHint !== '' ? $dnsHint : 'Чаще всего домен указывает не на этот сервер или порт 80 закрыт снаружи.') . "\n\n$out");
     }
     echo "Шаг 2 из 3: сертификат получен.\n";
     install_cert($domain, SSL_DIR . '/panel.crt', SSL_DIR . '/panel.key');
