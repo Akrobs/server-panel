@@ -7,7 +7,7 @@
  */
 declare(strict_types=1);
 
-const HUB_VERSION = '1.4';
+const HUB_VERSION = '1.5';
 const HUB_GUARD = "<?php exit; __halt_compiler();\n"; // всё, что ниже этой строки, сервер не выполняет и не разбирает
 
 if (!function_exists('mb_substr')) { // на хостинге может не быть расширения mbstring
@@ -165,6 +165,47 @@ function hub_tickets_all(): array
     return $out;
 }
 
+/** Короткий ответ «исправлено в версии X» для тех, кому ещё не ответили. */
+function hub_fixed_text(string $ver): string
+{
+    return "Исправлено в версии $ver. Обновите панель кнопкой в «Настройках», затем повторите действие.\nЕсли не поможет, напишите здесь же.";
+}
+
+/** Номер версии панели в виде 0.27.0 или пустая строка. */
+function hub_version_clean($v): string
+{
+    $v = trim((string) $v);
+    return preg_match('/^\d+(\.\d+){1,2}$/', $v) ? $v : '';
+}
+
+/**
+ * Закрывает обращения с отметкой «исправлено в версии X», когда панель пользователя обновилась до этой версии.
+ * Если после обновления человек напишет снова, обращение вернётся в «Нужен ваш ответ» обычным порядком.
+ */
+function hub_autoclose(): int
+{
+    $ver = [];
+    foreach (hub_devices() as $d) {
+        $ver[$d['install']] = (string) $d['version'];
+    }
+    $n = 0;
+    foreach (hub_tickets_all() as $x) {
+        $have = $ver[$x['install'] ?? ''] ?? '';
+        if (empty($x['fixed_in']) || $x['status'] !== 'answered' || $have === '' || !version_compare($have, (string) $x['fixed_in'], '>=')) {
+            continue;
+        }
+        $t = hub_ticket_load((string) $x['id']);
+        if ($t) {
+            $t['status'] = 'closed';
+            $t['closed_auto'] = $have;
+            $t['unread'] = false;
+            hub_ticket_save($t);
+            $n++;
+        }
+    }
+    return $n;
+}
+
 /**
  * Сводка для владельца: сколько обращений ждут ответа, сколько отвечено, но не решено, сколько закрыто.
  * wait — последнее слово за пользователем; work — ошибки и идеи, на которые ответили, но не закрыли;
@@ -172,7 +213,7 @@ function hub_tickets_all(): array
  */
 function hub_counts(?array $all = null): array
 {
-    $c = ['wait' => 0, 'work' => 0, 'done' => 0, 'mine' => 0, 'bug' => 0, 'idea' => 0, 'wait_bug' => 0, 'wait_idea' => 0, 'wait_msg' => 0];
+    $c = ['wait' => 0, 'work' => 0, 'upd' => 0, 'done' => 0, 'mine' => 0, 'bug' => 0, 'idea' => 0, 'wait_bug' => 0, 'wait_idea' => 0, 'wait_msg' => 0];
     $bulk = [];
     foreach ($all ?? hub_tickets_all() as $x) {
         $type = (string) ($x['type'] ?? 'bug');
@@ -188,6 +229,7 @@ function hub_counts(?array $all = null): array
             $bulk[(string) ($x['bulk'] ?? '')] = true;
         } else {
             $c['work']++;
+            $c['upd'] += empty($x['fixed_in']) ? 0 : 1;
         }
         if ($x['status'] !== 'closed' && isset($c[$type]) && $type !== 'msg') {
             $c[$type]++;
@@ -199,14 +241,22 @@ function hub_counts(?array $all = null): array
 /* ---------- Пакетные ответы и рассылки ---------- */
 
 /** Ответ автора в обращение. $close закрывает его; пустой текст с $close просто закрывает. */
-function hub_reply(array $t, string $text, bool $close = false): void
+function hub_reply(array $t, string $text, bool $close = false, string $fixedIn = ''): void
 {
+    if ($fixedIn !== '' && $text === '' && $t['status'] === 'new' && ($t['type'] ?? '') !== 'msg') { // человеку ещё не ответили: сообщаем об исправлении
+        $text = hub_fixed_text($fixedIn);
+    }
     if ($text !== '') {
         $t['messages'][] = ['from' => 'dev', 'text' => $text, 'time' => time()];
         $t['status'] = 'answered';
     }
+    if ($fixedIn !== '' && ($t['type'] ?? '') !== 'msg') { // исправление вышло в этой версии: закроется, когда пользователь обновится
+        $t['fixed_in'] = $fixedIn;
+        $t['status'] = $t['status'] === 'closed' ? 'closed' : 'answered';
+    }
     if ($close) {
         $t['status'] = 'closed';
+        unset($t['closed_auto']);
     }
     $t['unread'] = false;
     hub_ticket_save($t);
@@ -243,8 +293,8 @@ function hub_devices_pick(string $below = ''): array
 
 /**
  * Разбор файла с готовыми ответами. Формат:
- * {"answers":[{"id":"…","text":"…","close":false}],"broadcast":{"text":"…","below":"0.27.0"}}
- * Возвращает ['answers' => [[обращение|null, id, текст, закрыть]], 'broadcast' => [текст, версия, устройства]|null, 'error' => '']
+ * {"answers":[{"id":"…","text":"…","close":false,"fixed_in":"0.27.0"}],"broadcast":{"text":"…","below":"0.27.0"}}
+ * Возвращает ['answers' => [[обращение|null, id, текст, закрыть, исправлено в версии]], 'broadcast' => [текст, версия, устройства]|null, 'error' => '']
  */
 function hub_answers_parse(string $json): array
 {
@@ -256,10 +306,11 @@ function hub_answers_parse(string $json): array
     foreach (array_slice((array) ($d['answers'] ?? []), 0, 500) as $a) {
         $id = is_array($a) ? (string) ($a['id'] ?? '') : '';
         $text = is_array($a) ? hub_clean_text($a['text'] ?? '', 6000) : '';
-        if ($id === '' || ($text === '' && empty($a['close']))) {
+        $fixed = is_array($a) ? hub_version_clean($a['fixed_in'] ?? '') : '';
+        if ($id === '' || ($text === '' && empty($a['close']) && $fixed === '')) {
             continue;
         }
-        $answers[] = [hub_ticket_load($id), $id, $text, !empty($a['close'])];
+        $answers[] = [hub_ticket_load($id), $id, $text, !empty($a['close']), $fixed];
     }
     $bc = null;
     if (is_array($d['broadcast'] ?? null) && ($text = hub_clean_text($d['broadcast']['text'] ?? '', 6000)) !== '') {

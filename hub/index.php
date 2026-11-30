@@ -103,6 +103,8 @@ if (!HUB_SITE_AUTH && empty($_SESSION['hub_admin'])) {
         . (is_file(hub_dir() . '/ADMIN-PASSWORD.php') ? '<p class="muted">Первый пароль лежит на сервере в файле <span class="mono">data/ADMIN-PASSWORD.php</span>. Откройте его по FTP: в браузере он не показывается.</p>' : ''), false);
 }
 
+hub_autoclose(); // исправленное в новой версии закрывается само, когда пользователь обновился
+
 /* ---------- Выгрузка пакетов (чтобы приложить к разбору) ---------- */
 
 function hub_package(array $t): array
@@ -114,14 +116,14 @@ function hub_package(array $t): array
 
 if (isset($_GET['dl'])) {
     $dl = (string) $_GET['dl'];
-    if ($dl === 'new') {
+    if ($dl === 'new' || $dl === 'open') {
         $data = [];
         foreach (hub_tickets_all() as $x) {
-            if ($x['status'] === 'new') {
+            if ($x['status'] === 'new' || ($dl === 'open' && $x['status'] === 'answered' && $x['type'] !== 'msg')) {
                 $data[] = hub_package((array) hub_ticket_load($x['id']));
             }
         }
-        $name = 'dewiar-hub-new-' . date('Ymd-Hi') . '.json';
+        $name = 'dewiar-na-razbor-' . date('Ymd-Hi') . '.json';
     } else {
         $t = hub_ticket_load($dl);
         if (!$t) {
@@ -474,20 +476,20 @@ if ($view === 'answers') {
         . '<label>Файл ответов (.json)<input type="file" name="file" accept=".json,application/json"></label>'
         . '<label>или вставьте его содержимое<textarea name="json" rows="5" placeholder="{&quot;answers&quot;:[{&quot;id&quot;:&quot;…&quot;,&quot;text&quot;:&quot;…&quot;}]}"></textarea></label>'
         . '<div class="row"><button class="btn primary" type="submit">Показать, что будет отправлено</button></div></form>'
-        . '<p class="muted">Порядок работы: «Скачать все, ждущие ответа» в списке обращений → разбор → файл ответов → загрузка сюда. Перед отправкой вы увидите каждый ответ. '
+        . '<p class="muted">Это шаг 2: сюда загружается файл ответов, который вернул помощник после разбора. Сам файл обращений для разбора скачивается на странице «Обращения» (шаг 1). Перед отправкой вы увидите каждый ответ. '
         . 'В файле могут быть ответы по номерам обращений и одна рассылка всем устройствам.</p>'
-        . '<details class="panel"><summary><b>Как устроен файл ответов</b></summary><pre class="mono">' . hub_h("{\n  \"answers\": [\n    {\"id\": \"номер обращения\", \"text\": \"Текст ответа\"},\n    {\"id\": \"номер другого обращения\", \"text\": \"Текст ответа\", \"close\": true}\n  ],\n"
+        . '<details class="panel"><summary><b>Как устроен файл ответов</b></summary><pre class="mono">' . hub_h("{\n  \"answers\": [\n    {\"id\": \"номер обращения\", \"text\": \"Текст ответа\", \"fixed_in\": \"0.27.0\"},\n    {\"id\": \"номер другого обращения\", \"text\": \"Текст ответа\", \"close\": true}\n  ],\n"
             . "  \"broadcast\": {\"text\": \"Письмо всем устройствам\", \"below\": \"0.27.0\"}\n}") . '</pre>'
-        . '<p class="muted">Номер обращения виден в скачанном файле (поле id) и в адресе страницы обращения. «close» закрывает обращение после ответа. Раздел broadcast необязателен; «below» ограничивает рассылку панелями ниже указанной версии.</p></details>';
+        . '<p class="muted">Номер обращения виден в скачанном файле (поле id) и в адресе страницы обращения. «fixed_in» — версия панели с исправлением: обращение закроется само, когда пользователь обновится до неё. «close» закрывает обращение сразу. Раздел broadcast необязателен; «below» ограничивает рассылку панелями ниже указанной версии.</p></details>';
     if ($p === null || $p['error'] !== '') {
-        hub_page('Готовые ответы', ($p ? '<p class="alert">' . hub_h($p['error']) . '</p>' : (HUB_FORM_REJECTED ? '' : '')) . '<p><a class="btn" href="index.php">← К списку</a></p>' . $form);
+        hub_page('Загрузить готовые ответы', ($p ? '<p class="alert">' . hub_h($p['error']) . '</p>' : (HUB_FORM_REJECTED ? '' : '')) . '<p><a class="btn" href="index.php">← К списку</a></p>' . $form);
     }
     $good = array_values(array_filter($p['answers'], function ($a) {
         return $a[0] !== null;
     }));
     if (!empty($_POST['sure'])) {
         foreach ($good as $a) {
-            hub_reply($a[0], $a[2], $a[3]);
+            hub_reply($a[0], $a[2], $a[3], $a[4]);
         }
         $sent = 0;
         if ($p['broadcast'] && !empty($_POST['with_broadcast'])) {
@@ -503,7 +505,7 @@ if ($view === 'answers') {
     foreach ($p['answers'] as $a) {
         $b .= '<section class="panel">' . ($a[0]
             ? '<div class="meta"><span class="badge ' . ($a[0]['type'] === 'bug' ? 'bad' : 'info') . '">' . ['bug' => 'Ошибка', 'idea' => 'Идея', 'msg' => 'Сообщение'][$a[0]['type']] . '</span>'
-                . ($a[3] ? '<span class="badge none">закрыть после ответа</span>' : '') . '<span class="muted">' . hub_h($a[1]) . ' · панель ' . hub_h($a[0]['version'] ?: '?') . '</span></div>'
+                . ($a[3] ? '<span class="badge none">закрыть после ответа</span>' : '') . ($a[4] !== '' ? '<span class="badge info">закроется после обновления до ' . hub_h($a[4]) . '</span>' : '') . '<span class="muted">' . hub_h($a[1]) . ' · панель ' . hub_h($a[0]['version'] ?: '?') . '</span></div>'
                 . '<p class="muted">' . hub_h(mb_substr((string) preg_replace('/\s+/', ' ', $a[0]['text']), 0, 260)) . '…</p>'
             : '<p class="alert">Обращения ' . hub_h($a[1]) . ' нет (удалено?). Этот ответ отправлен не будет.</p>')
             . '<div class="msg dev"><div class="text">' . nl2br(hub_h($a[2])) . '</div></div></section>';
@@ -554,7 +556,7 @@ if (isset($_GET['bulk'])) {
 
 $typeName = ['bug' => 'Ошибка', 'idea' => 'Идея', 'msg' => 'Сообщение'];
 $typeBadge = ['bug' => 'bad', 'idea' => 'info', 'msg' => 'ok'];
-$statusName = ['new' => ['warn', 'Ждёт ответа'], 'answered' => ['ok', 'Отвечено'], 'closed' => ['none', 'Закрыто']];
+$statusName = ['new' => ['warn', 'Нужен ответ'], 'answered' => ['ok', 'Отвечено'], 'closed' => ['none', 'Закрыто']];
 
 if (isset($_GET['id'])) {
     $t = hub_ticket_load((string) $_GET['id']);
@@ -574,10 +576,15 @@ if (isset($_GET['id'])) {
             header('Location: index.php');
             exit;
         }
-        if ($op === 'reopen') {
-            $t['status'] = 'new';
+        if ($op === 'reopen') { // возвращаем туда, где обращение было: ждёт ответа или отвечено
+            $last = $t['messages'] ? end($t['messages']) : null;
+            $t['status'] = ($last ? $last['from'] === 'dev' : $t['type'] === 'msg') ? 'answered' : 'new';
+            unset($t['closed_auto']);
         }
-        hub_reply($t, hub_clean_text($_POST['text'] ?? '', 6000), $op === 'close');
+        if ($op === 'unfix') {
+            unset($t['fixed_in']);
+        }
+        hub_reply($t, hub_clean_text($_POST['text'] ?? '', 6000), $op === 'close', $op === 'fixed' ? hub_version_clean($_POST['fixed_in'] ?? '') : '');
         header('Location: index.php?id=' . $t['id']);
         exit;
     }
@@ -589,16 +596,27 @@ if (isset($_GET['id'])) {
     $mine = $t['type'] === 'msg'; // переписку начали вы
     if ($mine && $t['status'] === 'answered') {
         $st = ['info', 'Отправлено'];
+    } elseif ($t['status'] === 'answered' && !empty($t['fixed_in'])) {
+        $st = ['info', 'Ждёт обновления до ' . $t['fixed_in']];
     }
+    // Что делать с обращением дальше: одна строка, чтобы не гадать
+    $nextStep = $mine ? '' : ($t['status'] === 'new' ? 'Пользователь ждёт вашего ответа.'
+        : ($t['status'] === 'closed' ? (!empty($t['closed_auto']) ? 'Закрыто само: панель пользователя обновилась до ' . hub_h($t['closed_auto']) . '.' : 'Закрыто.') . ' Если пользователь напишет снова, обращение вернётся в «Нужен ваш ответ».'
+        : (!empty($t['fixed_in']) ? 'Делать ничего не нужно: обращение закроется само, когда пользователь обновит панель до ' . hub_h($t['fixed_in']) . '.'
+            : 'Вы ответили, но обращение открыто. Если вопрос решён — закройте. Если исправление вышло в новой версии — укажите её, и обращение закроется само после обновления. Если обещали сделать позже — оставьте открытым как напоминание.')));
     $dev = hub_device_find((string) ($t['install'] ?? ''));
-    $b = '<p><a class="btn" href="index.php">← К списку</a> <a class="btn" href="index.php?dl=' . hub_h($t['id']) . '">Скачать пакет</a>'
-        . ($dev ? ' <a class="btn" href="index.php?v=write&amp;to=' . hub_h($dev['install']) . '">Новое сообщение этому устройству</a>' : '') . '</p>';
+    $b = '<form class="row actions" method="post" action="index.php?id=' . hub_h($t['id']) . '">' . $csrf . '<a class="btn" href="index.php">← К списку</a>'
+        . '<a class="btn" href="index.php?dl=' . hub_h($t['id']) . '" title="Обращение с диагностикой одним файлом: его можно передать на разбор">Скачать для разбора</a>'
+        . ($dev ? '<a class="btn" href="index.php?v=write&amp;to=' . hub_h($dev['install']) . '">Новое сообщение этому устройству</a>' : '')
+        . ($mine ? '' : ($t['status'] === 'closed' ? '<button class="btn push" type="submit" name="op" value="reopen">Открыть снова</button>'
+            : '<button class="btn primary push" type="submit" name="op" value="close">Закрыть: вопрос решён</button>')) . '</form>';
     $b .= '<section class="panel"><div class="meta"><span class="badge ' . $typeBadge[$t['type']] . '">' . $typeName[$t['type']] . '</span><span class="badge ' . $st[0] . '">' . $st[1] . '</span>'
         . '<span class="muted">' . date('d.m.Y H:i', (int) $t['created']) . ' · панель ' . hub_h($t['version'] ?: '?') . ($t['page'] !== '' ? ' · страница ' . hub_h($t['page']) : '') . '</span></div>'
         . '<p class="muted">' . ($mine ? 'Кому: ' : 'От кого: ') . ($dev ? '<a href="index.php?v=licenses#k' . substr(md5($dev['key']), 0, 8) . '"><b>' . hub_h($dev['owner'] !== '' ? $dev['owner'] : 'владелец не представился') . '</b></a> · ' . hub_h(hub_device_label($dev, false))
             : 'устройства нет в списке (лицензия удалена или панель без лицензии)') . '</p>'
         . '<div class="msg ' . ($mine ? 'dev' : 'user') . '">' . ($mine ? '<div class="who">Вы · ' . date('d.m.Y H:i', (int) $t['created']) . '</div>' : '') . '<div class="text">' . nl2br(hub_h($t['text'])) . '</div></div>'
-        . ($t['contact'] !== '' ? '<p class="muted">Контакт для связи: ' . hub_h($t['contact']) . '</p>' : '') . '</section>';
+        . ($t['contact'] !== '' ? '<p class="muted">Контакт для связи: ' . hub_h($t['contact']) . '</p>' : '') . '</section>'
+        . ($nextStep !== '' ? '<p class="next"><b>Что дальше.</b> ' . $nextStep . '</p>' : '');
     foreach ($t['messages'] as $m) {
         $b .= '<div class="msg ' . ($m['from'] === 'dev' ? 'dev' : 'user') . '"><div class="who">' . ($m['from'] === 'dev' ? 'Вы' : 'Пользователь') . ' · ' . date('d.m.Y H:i', (int) $m['time']) . '</div><div class="text">' . nl2br(hub_h($m['text'])) . '</div></div>';
     }
@@ -613,8 +631,12 @@ if (isset($_GET['id'])) {
     }
     $b .= '<form class="panel form" method="post" action="index.php?id=' . hub_h($t['id']) . '">' . $csrf . '<label>' . ($mine ? 'Ещё сообщение' : 'Ответ пользователю') . '<textarea name="text" rows="5" placeholder="Появится у пользователя прямо в панели"></textarea></label><div class="row">'
         . '<button class="btn primary" type="submit" name="op" value="reply">' . ($mine ? 'Отправить' : 'Ответить') . '</button>'
-        . ($t['status'] === 'closed' ? '<button class="btn" type="submit" name="op" value="reopen">Открыть снова</button>' : '<button class="btn" type="submit" name="op" value="close">' . ($mine ? 'Закрыть переписку' : 'Ответить и закрыть') . '</button>')
-        . '<button class="btn danger" type="submit" name="op" value="delete" formnovalidate>Удалить обращение</button></div></form>';
+        . ($t['status'] === 'closed' ? '<button class="btn" type="submit" name="op" value="reopen">Открыть снова</button>' : '<button class="btn" type="submit" name="op" value="close">' . ($mine ? 'Закрыть переписку' : 'Закрыть: вопрос решён') . '</button>')
+        . '<button class="btn danger" type="submit" name="op" value="delete" formnovalidate>Удалить обращение</button></div>'
+        . (!$mine && $t['status'] !== 'closed' ? '<div class="row fixrow"><span>Исправление вышло в версии</span><input type="text" name="fixed_in" value="' . hub_h((string) ($t['fixed_in'] ?? '')) . '" placeholder="0.27.0" inputmode="decimal">'
+            . '<button class="btn" type="submit" name="op" value="fixed">Закрыть после обновления</button>' . (!empty($t['fixed_in']) ? '<button class="btn" type="submit" name="op" value="unfix">Убрать отметку</button>' : '')
+            . '<span class="muted">Обращение закроется само, когда пользователь обновит панель. Если вы ему ещё не отвечали и поле ответа пустое, уйдёт короткое «Исправлено в версии…, обновите панель».</span></div>' : '')
+        . '</form>';
     if (!empty($t['diag'])) {
         $b .= '<details class="panel"><summary><b>Диагностика с сервера пользователя</b> <span class="muted">' . number_format(strlen((string) json_encode($t['diag'])) / 1024, 0, ',', ' ') . ' КБ</span></summary><pre>'
             . hub_h(json_encode($t['diag'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT | JSON_INVALID_UTF8_SUBSTITUTE)) . '</pre></details>';
@@ -659,9 +681,9 @@ $parts = function (array $p): string {
     return implode(' · ', $out);
 };
 $tiles = '<div class="stats">'
-    . $tile('new', $cnt['wait'], 'Ждут вашего ответа', $cnt['wait'] ? $parts(['ошибки' => $cnt['wait_bug'], 'идеи' => $cnt['wait_idea'], 'ответы на письма' => $cnt['wait_msg']]) : 'всем ответили', $cnt['wait'] ? 'warn' : 'calm')
-    . $tile('work', $cnt['work'], 'Отвечено, но не решено', $cnt['work'] ? 'закройте, когда вопрос решён' : 'нерешённых нет', $cnt['work'] ? 'info' : 'calm')
-    . $tile('closed', $cnt['done'], 'Решено и закрыто', 'архив', 'calm') . '</div>';
+    . $tile('new', $cnt['wait'], 'Нужен ваш ответ', $cnt['wait'] ? $parts(['ошибки' => $cnt['wait_bug'], 'идеи' => $cnt['wait_idea'], 'ответы на письма' => $cnt['wait_msg']]) : 'всем ответили', $cnt['wait'] ? 'warn' : 'calm')
+    . $tile('work', $cnt['work'], 'Отвечено, не закрыто', $cnt['work'] ? ($parts(['закроются сами после обновления' => $cnt['upd'], 'на ваше решение' => $cnt['work'] - $cnt['upd']])) : 'открытых нет', $cnt['work'] - $cnt['upd'] ? 'info' : 'calm')
+    . $tile('closed', $cnt['done'], 'Закрыто', 'архив', 'calm') . '</div>';
 $q = mb_strtolower(trim((string) ($_GET['q'] ?? '')));
 if ($q !== '') {
     $list = array_filter($list, function ($x) use ($q, $owners) {
@@ -669,42 +691,59 @@ if ($q !== '') {
     });
 }
 
-// Один ответ сразу в несколько обращений: сначала показываем, куда он уйдёт
+// Действия со списком: закрыть одно, закрыть отмеченные, отметить версию с исправлением, ответить отмеченным
 if ($csrfOk && ($_POST['op'] ?? '') === 'batch') {
-    $ids = array_slice(array_unique(array_filter(array_map('strval', (array) ($_POST['ids'] ?? [])))), 0, 300);
-    $text = hub_clean_text($_POST['text'] ?? '', 6000);
-    $close = !empty($_POST['close']);
+    $do = (string) ($_POST['do'] ?? 'reply');
+    $one = (string) ($_POST['closeone'] ?? '');
+    $ids = $one !== '' ? [$one] : array_slice(array_unique(array_filter(array_map('strval', (array) ($_POST['ids'] ?? [])))), 0, 300);
+    $do = $one !== '' ? 'close' : $do;
+    $text = $do === 'reply' ? hub_clean_text($_POST['text'] ?? '', 6000) : '';
+    $close = $do === 'close' || ($do === 'reply' && !empty($_POST['close']));
+    $fixed = $do === 'fixed' ? hub_version_clean($_POST['fixed_in'] ?? '') : '';
     $picked = array_values(array_filter(array_map('hub_ticket_load', $ids)));
+    $back = 'index.php?' . ($ft !== '' ? 't=' . $ft . '&' : '') . 's=' . rawurlencode($fs);
     if (!$picked) {
-        $batchErr = 'Отметьте галочками обращения, в которые нужно ответить.';
-    } elseif ($text === '' && !$close) {
-        $batchErr = 'Напишите ответ или отметьте «закрыть».';
-    } elseif (empty($_POST['sure'])) {
+        $batchErr = 'Сначала отметьте обращения галочками.';
+    } elseif ($do === 'reply' && $text === '') {
+        $batchErr = 'Напишите текст ответа.';
+    } elseif ($do === 'fixed' && $fixed === '') {
+        $batchErr = 'Укажите версию панели, в которой вышло исправление, например 0.27.0.';
+    } elseif ($do === 'reply' && empty($_POST['sure'])) { // текст уходит людям: сначала показываем, куда
         $rows = '';
         foreach ($picked as $t) {
             $rows .= '<li><span class="badge ' . $typeBadge[$t['type']] . '">' . $typeName[$t['type']] . '</span> ' . hub_h(mb_substr((string) preg_replace('/\s+/', ' ', $t['text']), 0, 120)) . '<input type="hidden" name="ids[]" value="' . hub_h($t['id']) . '"></li>';
         }
-        hub_page('Отправить ответ?', '<form method="post" action="index.php" class="confirm">' . $csrf . '<input type="hidden" name="op" value="batch"><input type="hidden" name="sure" value="1">'
+        hub_page('Отправить ответ?', '<form method="post" action="' . hub_h($back) . '" class="confirm">' . $csrf . '<input type="hidden" name="op" value="batch"><input type="hidden" name="do" value="reply"><input type="hidden" name="sure" value="1">'
             . ($close ? '<input type="hidden" name="close" value="1">' : '')
-            . '<p>' . ($text !== '' ? 'Ответ уйдёт в обращения: <b>' . count($picked) . '</b>' : 'Будут закрыты обращения: <b>' . count($picked) . '</b>') . ($close && $text !== '' ? ', после ответа они будут закрыты' : '') . '.</p><ul class="picked">' . $rows . '</ul>'
-            . ($text !== '' ? '<div class="msg dev"><div class="text">' . nl2br(hub_h($text)) . '</div></div>' : '') . '<textarea name="text" hidden>' . hub_h($text) . '</textarea>'
-            . '<div class="row"><button class="btn primary" type="submit">Да, отправить</button><a class="btn" href="index.php">Отмена</a></div></form>');
+            . '<p>Ответ уйдёт в обращения: <b>' . count($picked) . '</b>' . ($close ? ', после ответа они будут закрыты' : '') . '.</p><ul class="picked">' . $rows . '</ul>'
+            . '<div class="msg dev"><div class="text">' . nl2br(hub_h($text)) . '</div></div><textarea name="text" hidden>' . hub_h($text) . '</textarea>'
+            . '<div class="row"><button class="btn primary" type="submit">Да, отправить</button><a class="btn" href="' . hub_h($back) . '">Отмена</a></div></form>');
     } else {
         foreach ($picked as $t) {
-            hub_reply($t, $text, $close);
+            hub_reply($t, $text, $close, $fixed);
         }
-        header('Location: index.php?done=' . count($picked));
+        header('Location: ' . $back . '&done=' . count($picked) . '&what=' . ($fixed !== '' ? 'fixed' : ($text !== '' ? 'reply' : 'close')));
         exit;
     }
+}
+$doneMsg = '';
+if (isset($_GET['done'])) {
+    $doneMsg = ['fixed' => 'Отмечено исправленными: %d. Они закроются сами, когда пользователи обновят панель.', 'close' => 'Закрыто обращений: %d.', 'reply' => 'Ответ отправлен в обращения: %d.'][(string) ($_GET['what'] ?? 'reply')] ?? 'Готово: %d.';
+    $doneMsg = '<p class="ok">' . sprintf($doneMsg, (int) $_GET['done']) . '</p>';
 }
 
 $ne = hub_data_read(hub_dir() . '/notify.php');
 $qs = ($ft !== '' ? '&amp;t=' . $ft : '') . '&amp;s=' . hub_h($fs);
 $b = ($ne ? '<p class="alert">Уведомление в Telegram (' . date('d.m H:i', (int) $ne['time']) . ') не доставлено. ' . hub_h($ne['error']) . ' <a href="index.php?v=settings">Настройки</a></p>' : '')
-    . (!empty($batchErr) ? '<p class="alert">' . hub_h($batchErr) . '</p>' : '') . (isset($_GET['done']) ? '<p class="ok">Ответ отправлен в обращения: ' . (int) $_GET['done'] . '.</p>' : '')
+    . (!empty($batchErr) ? '<p class="alert">' . hub_h($batchErr) . '</p>' : '') . $doneMsg
     . $tiles
     . '<div class="bar"><div class="seg">' . $link('', 'open', 'Все открытые') . $link('bug', 'open', 'Ошибки: ' . $cnt['bug']) . $link('idea', 'open', 'Идеи: ' . $cnt['idea']) . $link('msg', 'open', 'Мои письма: ' . $cnt['mine']) . $link('', 'all', 'Все, с закрытыми') . '</div>'
-    . '<div class="row">' . ($cnt['wait'] ? '<a class="btn" href="index.php?dl=new">Скачать все, ждущие ответа</a>' : '') . '<a class="btn" href="index.php?v=answers">Загрузить готовые ответы</a></div></div>'
+    . '</div>'
+    . '<section class="panel flow"><div class="step"><i>1</i><div><b>Скачать обращения для разбора</b><p class="muted">Файл с текстами и диагностикой. Его вы передаёте помощнику, чтобы он разобрал ошибки и подготовил ответы. Пользователям ничего не отправляется.</p>'
+    . '<div class="row">' . ($cnt['wait'] ? '<a class="btn" href="index.php?dl=new">Скачать ждущие ответа: ' . $cnt['wait'] . '</a>' : '<span class="btn off">Ждущих ответа нет</span>')
+    . ($cnt['work'] ? '<a class="btn" href="index.php?dl=open">Скачать все открытые: ' . ($cnt['wait'] + $cnt['work']) . '</a>' : '') . '</div></div></div>'
+    . '<div class="step"><i>2</i><div><b>Загрузить готовые ответы</b><p class="muted">Файл ответов, который вернул помощник. Вы увидите каждый ответ рядом с обращением; пользователям он уйдёт только после вашего подтверждения.</p>'
+    . '<div class="row"><a class="btn" href="index.php?v=answers">Загрузить файл ответов</a></div></div></div></section>'
     . '<form class="search" method="get" action="index.php"><input type="hidden" name="t" value="' . hub_h($ft) . '"><input type="hidden" name="s" value="' . hub_h($fs) . '">'
     . '<input type="search" name="q" value="' . hub_h((string) ($_GET['q'] ?? '')) . '" placeholder="Поиск по тексту, владельцу, версии, номеру обращения"><button class="btn" type="submit">Найти</button>'
     . ($q !== '' ? '<a class="btn" href="index.php?' . ltrim($qs, '&amp;') . '">Сбросить</a>' : '') . '</form>';
@@ -713,7 +752,7 @@ if (!$list) {
 } else {
     $b .= '<form method="post" action="index.php?' . ltrim($qs, '&amp;') . '" id="batch">' . $csrf . '<input type="hidden" name="op" value="batch"><section class="panel list">';
     $bulkSeen = [];
-    $groupName = ['Ждут вашего ответа', 'Отвечено, но не решено', 'Мои письма пользователям', 'Решено и закрыто'];
+    $groupName = ['Нужен ваш ответ', 'Отвечено, не закрыто', 'Мои письма пользователям', 'Закрыто'];
     $groupSize = array_count_values(array_map($rank, $list));
     $prev = -1;
     foreach ($list as $x) {
@@ -744,17 +783,30 @@ if (!$list) {
             $ld = hub_last_dev_time($x);
             $st = (int) ($x['read'] ?? 0) >= $ld ? ['ok', 'Прочитано'] : ((int) ($x['delivered'] ?? 0) >= $ld ? ['info', 'Доставлено'] : ['none', 'В пути']);
         }
+        if ($r === 1 && !empty($x['fixed_in'])) {
+            $st = ['info', 'Ждёт обновления до ' . hub_h($x['fixed_in'])];
+        } elseif ($r === 3 && !empty($x['closed_auto'])) {
+            $st = ['none', 'Закрыто после обновления'];
+        }
         $who = (string) ($owners[$x['install'] ?? ''] ?? '');
         $b .= '<div class="pick"><input type="checkbox" name="ids[]" value="' . hub_h($x['id']) . '" aria-label="Выбрать обращение">'
             . '<a class="item' . (!empty($x['unread']) ? ' unread' : '') . '" href="index.php?id=' . hub_h($x['id']) . '"><span class="badge ' . $typeBadge[$x['type']] . '">' . $typeName[$x['type']] . '</span>'
             . '<span class="title">' . ($who !== '' ? '<b>' . hub_h($who) . ':</b> ' : '') . hub_h(mb_substr((string) preg_replace('/\s+/', ' ', $x['text']), 0, 110)) . '</span><span class="muted">' . hub_h($x['version']) . ' · ' . date('d.m H:i', (int) $x['updated']) . '</span>'
-            . '<span class="badge ' . $st[0] . '">' . $st[1] . '</span></a></div>';
+            . '<span class="badge ' . $st[0] . '">' . $st[1] . '</span></a>'
+            . ($r === 1 ? '<button class="btn small" type="submit" name="closeone" value="' . hub_h($x['id']) . '" title="Вопрос решён, убрать из открытых">Закрыть</button>' : '<span></span>') . '</div>';
     }
-    $b .= '</section><section class="panel form batch"><b>Один ответ в несколько обращений</b>'
-        . '<p class="muted">Отметьте галочками обращения об одном и том же, напишите ответ один раз. Каждый пользователь увидит его в своей панели, в своём обращении.</p>'
-        . '<textarea name="text" rows="4" placeholder="Например: исправлено в версии 0.27.0. Обновите панель кнопкой в «Настройках» и повторите действие.">' . hub_h((string) ($_POST['text'] ?? '')) . '</textarea>'
-        . '<div class="row"><button class="btn" type="button" id="pick-all">Отметить все в списке</button><label class="check"><input type="checkbox" name="close" value="1"> закрыть после ответа</label>'
-        . '<button class="btn primary" type="submit">Ответить выбранным<span id="pick-n"></span></button></div></section></form><script src="hub.js?v=' . (int) @filemtime(__DIR__ . '/hub.js') . '"></script>';
+    $b .= '</section><p class="muted" id="pick-hint">Отметьте обращения галочками, чтобы закрыть несколько сразу или ответить всем одним сообщением.</p>'
+        . '<section class="panel form batch" id="pick-panel"><b>Что сделать с отмеченными<span id="pick-n"></span></b>'
+        . '<div class="act"><button class="btn" type="submit" name="do" value="close">Закрыть: вопрос решён</button><span class="muted">Уйдут в «Закрыто». Если человек напишет снова, обращение вернётся.</span></div>'
+        . '<div class="act"><span class="row"><input type="text" name="fixed_in" placeholder="0.27.0" inputmode="decimal" aria-label="Версия панели с исправлением">'
+        . '<button class="btn" type="submit" name="do" value="fixed">Исправлено в этой версии</button></span><span class="muted">Закроются сами, когда пользователь обновит панель до этой версии. Тем, кому вы ещё не ответили, уйдёт короткое сообщение «Исправлено в версии…, обновите панель».</span></div>'
+        . '<div class="act wide"><textarea name="text" rows="3" placeholder="Один ответ всем отмеченным. Каждый увидит его в своей панели, в своём обращении.">' . hub_h((string) ($_POST['text'] ?? '')) . '</textarea>'
+        . '<span class="row"><button class="btn primary" type="submit" name="do" value="reply">Ответить отмеченным</button><label class="check"><input type="checkbox" name="close" value="1"> и сразу закрыть</label>'
+        . '<button class="btn" type="button" id="pick-all">Отметить все в списке</button></span></div></section></form><script src="hub.js?v=' . (int) @filemtime(__DIR__ . '/hub.js') . '"></script>';
 }
-hub_page('Обращения', $b . '<p class="muted">Написать первым можно из раздела «Устройства»: «Написать» в строке устройства или «Написать всем». «Скачать все, ждущие ответа» сохраняет обращения с диагностикой одним файлом для разбора; '
-    . 'готовые ответы на них загружаются обратно одним файлом.</p>');
+hub_page('Обращения', $b . '<details class="panel how"><summary><b>Как здесь всё устроено</b></summary>'
+    . '<p><b>Нужен ваш ответ</b> — человек написал и ждёт. Ответьте: по одному, нескольким сразу или файлом готовых ответов.</p>'
+    . '<p><b>Отвечено, не закрыто</b> — вы ответили. Дальше одно из трёх: вопрос решён — «Закрыть»; исправление вышло в новой версии — укажите версию, и обращение закроется само, когда человек обновит панель; '
+    . 'обещали сделать позже — оставьте открытым, оно будет напоминать о себе в этом счётчике.</p>'
+    . '<p><b>Закрыто</b> — архив. Если человек напишет в закрытое обращение, оно вернётся в «Нужен ваш ответ».</p>'
+    . '<p class="muted">Написать первым можно из раздела «Устройства»: «Написать» в строке устройства или «Написать всем».</p></details>');

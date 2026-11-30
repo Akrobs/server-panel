@@ -121,3 +121,24 @@ nav a .count { display: inline-block; min-width: 20px; padding: 1px 6px; margin-
 .group span { display: inline-block; min-width: 20px; padding: 1px 7px; margin-left: 6px; border-radius: 999px; box-shadow: var(--down); text-align: center; letter-spacing: 0; }
 .group.g0 { color: #8a5200; } .group + .pick { border-top: 0; }
 .list .pick + .group { border-top: 1px solid #d8dee7; margin-top: 6px; }
+/* Понятные действия: закрыть, отметить версию, ответить; разбор пачкой в два шага */
+.pick { grid-template-columns: 22px 1fr auto; }
+.pick .btn.small { margin-right: 6px; }
+.batch { gap: 0; } .batch > b { margin-bottom: 6px; }
+.act { display: grid; grid-template-columns: minmax(250px, auto) 1fr; gap: 16px; align-items: center; padding: 14px 0; border-top: 1px solid #d8dee7; }
+.act.wide { grid-template-columns: 1fr; gap: 12px; } .act .row { flex-wrap: nowrap; } .act.wide .row { flex-wrap: wrap; }
+.act input[type=text], .fixrow input[type=text] { width: 96px; flex: none; text-align: center; }
+.act .muted, .fixrow .muted { font-size: .88rem; }
+.act > .btn { justify-self: start; }
+#pick-hint { margin: 14px 4px 0; }
+.next { margin: 0 0 22px; padding: 13px 17px; border-radius: 14px; box-shadow: var(--down); }
+.fixrow { padding-top: 14px; border-top: 1px solid #d8dee7; } .fixrow > span:first-child { font-weight: 550; font-size: .9rem; }
+.actions { margin-bottom: 20px; gap: 12px; } .actions .push { margin-left: auto; }
+.flow { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; margin-bottom: 20px; }
+.step { display: flex; gap: 14px; align-items: flex-start; } .step p { margin: 4px 0 12px; font-size: .9rem; }
+.step > i { flex: none; width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; font-style: normal; font-weight: 700; color: var(--accent-dark); box-shadow: var(--up-sm); }
+.step + .step { padding-left: 28px; border-left: 1px solid #d8dee7; }
+.btn.off { color: var(--muted); box-shadow: var(--down); cursor: default; }
+.how { margin-top: 22px; } .how p { margin: 10px 0 0; }
+@media (max-width: 800px) { .flow, .act { grid-template-columns: 1fr; } .step + .step { padding-left: 0; border-left: 0; } .actions .push { margin-left: 0; } }
+[hidden] { display: none !important; }
