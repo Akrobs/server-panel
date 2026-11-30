@@ -7,7 +7,7 @@
  */
 declare(strict_types=1);
 
-const HUB_VERSION = '1.6';
+const HUB_VERSION = '1.7';
 const HUB_GUARD = "<?php exit; __halt_compiler();\n"; // всё, что ниже этой строки, сервер не выполняет и не разбирает
 
 if (!function_exists('mb_substr')) { // на хостинге может не быть расширения mbstring
@@ -15,9 +15,87 @@ if (!function_exists('mb_substr')) { // на хостинге может не б
     function mb_strlen($s) { return strlen($s); }
 }
 
+/**
+ * Где лежат данные центра (обращения, лицензии, настройки).
+ * Надёжное место — папка рядом с папкой центра: её не затрагивает ни замена файлов центра, ни выкладка сайта.
+ * Пока её нет, данные лежат по-старому, внутри папки центра; перенос — одной кнопкой в разделе «Данные».
+ */
 function hub_dir(): string
 {
-    return getenv('DEWIAR_HUB_DATA') ?: dirname(__DIR__) . '/data';
+    $env = getenv('DEWIAR_HUB_DATA');
+    if ($env) {
+        return $env;
+    }
+    return is_file(hub_dir_safe() . '/settings.php') || is_file(hub_dir_safe() . '/licenses.php') || is_dir(hub_dir_safe() . '/tickets') ? hub_dir_safe() : hub_dir_inside();
+}
+
+function hub_dir_inside(): string
+{
+    return dirname(__DIR__) . '/data';
+}
+
+function hub_dir_safe(): string
+{
+    return dirname(__DIR__, 2) . '/' . basename(dirname(__DIR__)) . '-data';
+}
+
+/* ---------- Защита от отката данных ---------- */
+
+/** Файл-отметка вне папки данных: помнит номер последней записи. По нему видно, если данные заменили старой копией. */
+function hub_mark_file(): string
+{
+    return rtrim((string) sys_get_temp_dir(), '/') . '/dewiar-hub-' . substr(sha1(dirname(__DIR__)), 0, 12) . '.mark';
+}
+
+/** Номер и время последней записи в данных: [номер, время]. */
+function hub_seq(): array
+{
+    $d = hub_data_read(hub_dir() . '/seq.php');
+    return [(int) ($d[0] ?? 0), (int) ($d[1] ?? 0)];
+}
+
+/** Каждая запись обращения или лицензии увеличивает номер в данных и в отметке снаружи. */
+function hub_seq_bump(): void
+{
+    hub_rollback(); // если данные откатили, сначала запоминаем это: следующая запись сравняла бы номера
+    $n = hub_seq()[0] + 1;
+    hub_data_write(hub_dir() . '/seq.php', [$n, time()]);
+    @file_put_contents(hub_mark_file(), json_encode([$n, time()]), LOCK_EX);
+}
+
+function hub_mark_read(): array
+{
+    $m = json_decode((string) @file_get_contents(hub_mark_file()), true);
+    return is_array($m) ? $m : [];
+}
+
+/**
+ * Если отметка снаружи новее, чем номер в данных, данные вернулись к более раннему состоянию:
+ * папку data заменили старой копией или сайт выложили поверх. Возвращает [сколько записей потеряно, когда была последняя].
+ * Обнаруженный откат записывается в данные и показывается владельцу, пока тот не подтвердит, что видел.
+ */
+function hub_rollback(): ?array
+{
+    $flag = hub_dir() . '/rollback.php';
+    $saved = hub_data_read($flag);
+    if ($saved) {
+        return [(int) $saved[0], (int) $saved[1]];
+    }
+    $m = hub_mark_read();
+    $have = hub_seq()[0];
+    if ($m && (int) $m[0] > $have) {
+        $found = [(int) $m[0] - $have, (int) ($m[1] ?? 0)];
+        hub_data_write($flag, $found);
+        return $found;
+    }
+    return null;
+}
+
+/** Владелец увидел предупреждение: дальше считаем текущие данные верными. */
+function hub_rollback_ack(): void
+{
+    @unlink(hub_dir() . '/rollback.php');
+    @file_put_contents(hub_mark_file(), json_encode(hub_seq()), LOCK_EX);
 }
 
 /** Чтение и запись файла данных с защитной первой строкой. */
@@ -147,6 +225,7 @@ function hub_ticket_save(array $t): void
 {
     $t['updated'] = time();
     hub_data_write(hub_dir() . "/tickets/{$t['id']}.php", $t);
+    hub_seq_bump();
 }
 
 function hub_tickets_all(): array
@@ -557,6 +636,7 @@ function hub_licenses(): array
 function hub_licenses_save(array $l): void
 {
     hub_data_write(hub_dir() . '/licenses.php', $l);
+    hub_seq_bump();
 }
 
 function hub_license_new_key(): string

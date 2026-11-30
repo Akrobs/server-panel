@@ -48,7 +48,7 @@ function hub_page(string $title, string $body, bool $nav = true): void
 <header class="top">
   <a class="brand" href="index.php"><svg class="mark" viewBox="4 4 24 24" aria-hidden="true"><rect x="4" y="4" width="24" height="24" rx="5.5" fill="#141414"/><path fill="#fff" d="M8.500 8.500H14.800V12.500H12.500V19.700H19.700V12.500H17.500V8.500H23.500V23.500H8.500Z"/></svg> Dewiar Hub</a>
   <?php if ($nav): $cur = (string) ($_GET['v'] ?? ''); $cur = $cur === 'write' ? 'devices' : (in_array($cur, ['devices', 'licenses', 'settings'], true) ? $cur : ''); ?><nav>
-  <?php foreach (['' => 'Обращения', 'devices' => 'Устройства', 'licenses' => 'Лицензии', 'settings' => 'Настройки'] as $k => $name): ?><a href="index.php<?= $k !== '' ? '?v=' . $k : '' ?>"<?= $k === $cur ? ' class="on" aria-current="page"' : '' ?>><?= $name ?><?= $k === '' && $hubWait ? ' <i class="count" title="Ждут вашего ответа">' . $hubWait . '</i>' : '' ?></a><?php endforeach; ?>
+  <?php foreach (['' => 'Обращения', 'devices' => 'Устройства', 'licenses' => 'Лицензии', 'storage' => 'Данные', 'settings' => 'Настройки'] as $k => $name): ?><a href="index.php<?= $k !== '' ? '?v=' . $k : '' ?>"<?= $k === $cur ? ' class="on" aria-current="page"' : '' ?>><?= $name ?><?= $k === '' && $hubWait ? ' <i class="count" title="Ждут вашего ответа">' . $hubWait . '</i>' : '' ?></a><?php endforeach; ?>
   <?php if (HUB_SITE_AUTH): ?><a class="btn" href="/dashboard">← На сайт</a><?php else: ?>
   <form method="post" action="index.php?v=logout"><input type="hidden" name="csrf" value="<?= HUB_CSRF ?>"><button class="btn" type="submit">Выйти</button></form><?php endif; ?></nav><?php endif; ?>
 </header>
@@ -374,6 +374,61 @@ if ($view === 'licenses') {
         $b .= '</section>';
     }
     hub_page('Лицензии', $b . '<p class="muted">Ключ не блокирует панель: без ключа или после отзыва сайты и управление ими продолжают работать. Ключ открывает то, что вы отнесли к лицензии, и подтверждает право на коммерческое использование.</p>');
+}
+
+/* ---------- Данные: где лежат, не откатывались ли, перенос в надёжное место ---------- */
+
+if ($view === 'storage') {
+    $msg = '';
+    $inside = hub_dir_inside();
+    $safe = hub_dir_safe();
+    if ($csrfOk && ($_POST['op'] ?? '') === 'ack') {
+        hub_rollback_ack();
+        $msg = '<p class="ok">Принято: центр продолжает работать с текущими данными.</p>';
+    } elseif ($csrfOk && ($_POST['op'] ?? '') === 'move') {
+        if (getenv('DEWIAR_HUB_DATA')) {
+            $msg = '<p class="alert">Место данных задано в настройках сервера, переносить нечего.</p>';
+        } elseif (hub_dir() === $safe) {
+            $msg = '<p class="ok">Данные уже лежат в надёжном месте.</p>';
+        } elseif (file_exists($safe) && count((array) @scandir($safe)) > 2) {
+            $msg = '<p class="alert">Папка ' . hub_h($safe) . ' уже существует и не пуста. Центр её не трогает: проверьте, что в ней.</p>';
+        } else {
+            @rmdir($safe);
+            if (@rename($inside, $safe)) {
+                hub_rollback_ack();
+                $msg = '<p class="ok">Данные перенесены. Теперь замена файлов центра и выкладка сайта их не затрагивают.</p>';
+            } else {
+                $msg = '<p class="alert">Перенести не удалось: веб-серверу не разрешено создавать папку рядом с папкой центра. Создайте вручную пустую папку <b>' . hub_h(basename($safe))
+                    . '</b> рядом с папкой <b>' . hub_h(basename(dirname($inside))) . '</b>, дайте веб-серверу право записи в неё и нажмите кнопку ещё раз.</p>';
+            }
+        }
+    }
+    $dir = hub_dir();
+    $files = glob($dir . '/tickets/*.php') ?: [];
+    $last = $files ? max(array_map('filemtime', $files)) : 0;
+    $git = '';
+    for ($p = dirname($dir), $i = 0; $i < 7 && $p !== dirname($p); $p = dirname($p), $i++) {
+        if (file_exists($p . '/.git')) {
+            $git = $p;
+            break;
+        }
+    }
+    $rb = hub_rollback();
+    $isSafe = $dir === $safe || (bool) getenv('DEWIAR_HUB_DATA');
+    $b = $msg . '<p><a class="btn" href="index.php">← К списку</a></p>'
+        . ($rb ? '<section class="panel"><p class="alert"><b>Данные центра вернулись к более раннему состоянию.</b> Последняя запись была ' . date('d.m.Y H:i', $rb[1])
+            . ', после возврата потеряно записей: ' . $rb[0] . ' (ответы, новые обращения, отметки).</p><p>Так бывает, когда папку с данными заменяют старой копией или сайт выкладывается из репозитория или резервной копии поверх работающего. '
+            . 'Сам центр данные не откатывает. Потерянные ответы нужно отправить заново.</p><form method="post" action="index.php?v=storage" class="row">' . $csrf
+            . '<input type="hidden" name="op" value="ack"><button class="btn" type="submit">Понятно, продолжить с текущими данными</button></form></section>' : '')
+        . '<section class="panel"><h2>Где лежат данные</h2><p class="mono">' . hub_h($dir) . '</p>'
+        . '<p>' . ($isSafe ? '<span class="badge ok">Надёжное место</span> Папка лежит отдельно от файлов центра: при обновлении центра её ничто не заменяет.'
+            : '<span class="badge warn">Внутри папки центра</span> При замене файлов центра или выкладке сайта эту папку легко затронуть: тогда пропадают ответы и новые обращения.') . '</p>'
+        . ($git !== '' ? '<p><span class="badge warn">Репозиторий Git</span> Папка сайта ' . hub_h($git) . ' находится под управлением Git. Если данные центра попали в репозиторий, каждая выкладка сайта возвращает их к сохранённому состоянию. '
+            . ($isSafe ? 'Добавьте папку ' . hub_h(basename($dir)) . ' в .gitignore.' : 'Перенесите данные кнопкой ниже и добавьте папку ' . hub_h(basename($safe)) . ' в .gitignore.') . '</p>' : '')
+        . '<p class="muted">Обращений: ' . count($files) . ($last ? ' · последнее изменение ' . date('d.m.Y H:i', $last) : '') . ' · записей с начала учёта: ' . hub_seq()[0] . '</p>'
+        . ($isSafe ? '' : '<form method="post" action="index.php?v=storage" class="row">' . $csrf . '<input type="hidden" name="op" value="move"><button class="btn primary" type="submit">Перенести данные в надёжное место</button>'
+            . '<span class="muted">Папка переедет в ' . hub_h($safe) . '. Обращения, лицензии и настройки сохранятся.</span></form>') . '</section>';
+    hub_page('Данные центра', $b);
 }
 
 /* ---------- Настройки ---------- */
@@ -735,6 +790,8 @@ if (isset($_GET['done'])) {
 $ne = hub_data_read(hub_dir() . '/notify.php');
 $qs = ($ft !== '' ? '&amp;t=' . $ft : '') . '&amp;s=' . hub_h($fs);
 $b = ($ne ? '<p class="alert">Уведомление в Telegram (' . date('d.m H:i', (int) $ne['time']) . ') не доставлено. ' . hub_h($ne['error']) . ' <a href="index.php?v=settings">Настройки</a></p>' : '')
+    . (hub_rollback() ? '<p class="alert"><b>Данные центра вернулись к более раннему состоянию:</b> часть ответов и обращений потеряна. <a href="index.php?v=storage">Что случилось и что делать</a></p>'
+        : (hub_dir() === hub_dir_inside() && !getenv('DEWIAR_HUB_DATA') ? '<p class="notice">Данные центра лежат внутри папки с его файлами и могут пропасть при обновлении. <a href="index.php?v=storage">Перенести в надёжное место</a></p>' : ''))
     . (!empty($batchErr) ? '<p class="alert">' . hub_h($batchErr) . '</p>' : '') . $doneMsg
     . $tiles
     . '<div class="bar"><div class="seg">' . $link('', 'open', 'Все открытые') . $link('bug', 'open', 'Ошибки: ' . $cnt['bug']) . $link('idea', 'open', 'Идеи: ' . $cnt['idea']) . $link('msg', 'open', 'Мои письма: ' . $cnt['mine']) . $link('', 'all', 'Все, с закрытыми') . '</div>'
