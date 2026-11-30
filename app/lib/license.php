@@ -2,7 +2,8 @@
 /**
  * Лицензия. Ключ ничего не блокирует: без ключа или после отзыва сайты и управление ими работают.
  * Ключ открывает то, что автор отнёс к лицензии (см. файл POLICY в репозитории), и подтверждает право
- * на коммерческое использование. К dewiar.pro панель обращается, только если ключ введён.
+ * на коммерческое использование. Бесплатную лицензию панель получает сама при первом запуске (license_auto);
+ * после отказа от лицензии она к dewiar.pro не обращается.
  */
 declare(strict_types=1);
 
@@ -64,7 +65,7 @@ function license_auto(int $timeout = 8): array
     $r = $hub !== '' ? hub_call('a=license_request', ['install' => install_id(), 'info' => license_info()], $timeout) : null;
     if (is_array($r) && !empty($r['ok']) && !empty($r['key'])) {
         $l = ['key' => (string) $r['key'], 'status' => (string) $r['status'], 'owner' => (string) ($r['owner'] ?? ''), 'expires' => (string) ($r['expires'] ?? ''), 'checked' => time(), 'error' => '',
-            'via' => (string) ($GLOBALS['hub_via'] ?? '')];
+            'via' => (string) ($GLOBALS['hub_via'] ?? ''), 'auto' => true];
         license_save($l);
         @unlink($stamp);
     } else {
@@ -182,6 +183,8 @@ function license_block(string $back): string
         $h .= '<p><span class="badge ' . $st[0] . '">' . $st[1] . '</span> ' . ($l['owner'] !== '' ? 'Владелец: <b>' . e($l['owner']) . '</b> · ' : '')
             . ($l['status'] === 'active' ? ($l['expires'] !== '' ? 'до ' . e(date('d.m.Y', (int) strtotime($l['expires']))) : 'бессрочно') . ' · ' : '')
             . 'ключ <span class="mono">' . e($l['key']) . '</span>' . (($l['via'] ?? '') === 'proxy' ? ' · связь через прокси' : '') . '</p>'
+            . (!empty($l['auto']) && $l['status'] === 'active' ? '<p class="muted">Этот ключ панель получила сама, вводить его не требовалось: для своих сайтов лицензия бесплатна и выдаётся сразу. '
+                . 'Она открывает ИИ-помощника и оповещения в Telegram. Если лицензия вам не нужна, нажмите «Отказаться от лицензии» ниже.</p>' : '')
             . ($l['status'] === 'pending' ? '<p>Лицензия ждёт одобрения автора. Панель проверит ответ сама; можно проверить и сейчас.</p>' : '')
             . (in_array($l['status'], ['revoked', 'paused'], true) ? '<p>Сайты и управление ими продолжают работать. По вопросам лицензии напишите автору: <a href="https://dewiar.pro" target="_blank" rel="noopener">dewiar.pro</a>.</p>' : '')
             . ($l['status'] === '' ? '<p>ИИ-помощник и оповещения работают. Панель проверит ключ сама, как только появится связь.</p>' : '')

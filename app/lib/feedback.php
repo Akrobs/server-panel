@@ -142,12 +142,16 @@ function hub_resting(): bool
 /** Отправка обращения в центр. Возвращает [успех, сообщение]. */
 function fb_send(array &$t): array
 {
+    if (!in_array($t['status'], ['draft', 'local'], true)) { // уже отправлено: повторная отправка формы (обновили страницу) второе обращение не создаёт
+        return [true, 'Обращение уже отправлено. Ответ появится здесь же.'];
+    }
     $hub = hub_url();
     if ($hub === '') {
         return [false, 'Центр обращений ещё не подключён. Скачайте пакет и передайте его разработчику любым удобным способом.'];
     }
+    // lid — номер черновика: по нему центр узнаёт повторную отправку и не заводит второе обращение
     $r = hub_call('a=submit', ['type' => $t['type'], 'text' => $t['text'], 'contact' => $t['contact'], 'page' => $t['page'],
-        'version' => DSP_VERSION, 'install' => install_id(), 'diag' => $t['diag']], 25);
+        'version' => DSP_VERSION, 'install' => install_id(), 'lid' => $t['lid'], 'diag' => $t['diag']], 25);
     if (!$r) {
         return [false, 'Центр обращений не ответил. Обращение сохранено в панели, отправку можно повторить позже.'];
     }
@@ -337,15 +341,40 @@ function page_feedback(): void
             header('Location: ?p=feedback&id=' . $t['lid']);
             exit;
         }
-    } elseif (in_array($op, ['send', 'reply', 'delete', 'read'], true) && ($t = fb_load((string) ($_POST['id'] ?? ''))) && fb_visible($t)) {
+    } elseif (in_array($op, ['send', 'save', 'savedl', 'nodiag', 'reply', 'delete', 'read'], true) && ($t = fb_load((string) ($_POST['id'] ?? ''))) && fb_visible($t)) {
         $id = $t['lid'];
-        if ($op === 'send') {
+        $editable = in_array($t['status'], ['draft', 'local'], true); // пока обращение не ушло, его можно править
+        $bad = null;
+        if ($editable && in_array($op, ['send', 'save', 'savedl'], true) && isset($_POST['text'])) {
+            $text = trim((string) $_POST['text']);
+            if (mb_strlen($text) < 5) {
+                $bad = [1, 'Опишите подробнее: что вы делали и что получилось.'];
+            } else {
+                $t['text'] = mb_substr($text, 0, 6000);
+                $t['contact'] = mb_substr(trim((string) ($_POST['contact'] ?? $t['contact'])), 0, 200);
+                fb_save($t);
+            }
+        }
+        if ($bad) {
+            $result = $bad;
+        } elseif ($op === 'send') {
             [$ok, $msg] = fb_send($t);
             if (!$ok && $t['status'] === 'draft') {
                 $t['status'] = 'local';
                 fb_save($t);
             }
             $result = [$ok ? 0 : 1, $msg];
+        } elseif ($op === 'savedl') { // пакет скачивается с тем текстом, который сейчас в поле
+            header('Location: ?p=feedback&dl=' . $id);
+            exit;
+        } elseif ($op === 'save') {
+            $result = $editable ? [0, 'Черновик сохранён. Разработчику он уйдёт, когда вы нажмёте «Отправить».'] : [1, 'Обращение уже отправлено: дополнить его можно сообщением ниже.'];
+        } elseif ($op === 'nodiag') {
+            if ($editable) {
+                $t['diag'] = null;
+                fb_save($t);
+            }
+            $result = [0, 'Диагностика убрана: уйдут только текст, версия панели и название страницы.'];
         } elseif ($op === 'reply') {
             $text = trim((string) ($_POST['text'] ?? ''));
             $r = ($text !== '' && !empty($t['hub_id'])) ? hub_call('a=reply&id=' . $t['hub_id'] . '&key=' . $t['hub_key'], ['text' => mb_substr($text, 0, 6000)]) : null;
@@ -356,6 +385,15 @@ function page_feedback(): void
             header('Location: ?p=feedback');
             exit;
         }
+        if ($result && !$bad && ($result[0] === 0 || $op === 'send')) { // после действия открываем страницу заново: обновление страницы не повторит отправку
+            $_SESSION['flash'] = $result;
+            header('Location: ?p=feedback&id=' . $id);
+            exit;
+        }
+    }
+    if ($result === null && isset($_SESSION['flash'])) {
+        $result = $_SESSION['flash'];
+        unset($_SESSION['flash']);
     }
 
     ob_start();
@@ -378,24 +416,41 @@ function page_feedback(): void
             return '<form method="post" action="?p=feedback&amp;id=' . e($t['lid']) . '" style="display:inline">' . csrf_field() . '<input type="hidden" name="op" value="' . $op . '"><input type="hidden" name="id" value="' . e($t['lid'])
                 . '"><button class="btn ' . $cls . '" type="submit">' . $label . '</button></form>';
         };
+        $draft = in_array($t['status'], ['draft', 'local'], true);
+        $head = '<div class="fb-meta">' . icon($types[$t['type']][1], $types[$t['type']][2], 26) . '<b>' . $types[$t['type']][0] . '</b><span class="badge ' . $st[0] . '">' . $st[1] . '</span><span class="muted">'
+            . date('d.m.Y H:i', (int) $t['time']) . '</span></div>';
         echo '<p><a class="btn" href="?p=feedback">← Все обращения</a></p>';
-        echo '<section class="panel"><div class="fb-meta">' . icon($types[$t['type']][1], $types[$t['type']][2], 26) . '<b>' . $types[$t['type']][0] . '</b><span class="badge ' . $st[0] . '">' . $st[1] . '</span><span class="muted">'
-            . date('d.m.Y H:i', (int) $t['time']) . '</span></div><div class="bubble ' . ($mine ? 'me' : 'dev') . '">' . ($mine ? '' : '<small>Разработчик панели · ' . date('d.m.Y H:i', (int) $t['time']) . '</small>') . nl2br(e($t['text'])) . '</div>';
-        foreach ($t['messages'] as $m) {
-            echo '<div class="bubble ' . ($m['from'] === 'dev' ? 'dev' : 'me') . '"><small>' . ($m['from'] === 'dev' ? 'Разработчик' : 'Вы') . ' · ' . date('d.m.Y H:i', (int) $m['time']) . '</small>' . nl2br(e($m['text'])) . '</div>';
-        }
-        echo '</section>';
-        if (in_array($t['status'], ['draft', 'local'], true)) {
+        if ($draft) {
+            // Черновик: текст и контакт правятся прямо здесь. Кнопки «Удалить» и «Убрать диагностику» относятся к своим формам (атрибут form).
             $hub = hub_url();
-            echo '<section class="panel"><h2>Что будет отправлено</h2><p>' . ($hub !== '' ? 'Сообщение уйдёт разработчику панели на <span class="mono">' . e((string) parse_url($hub, PHP_URL_HOST)) . '</span>.' : 'Центр обращений ещё не подключён: скачайте пакет и передайте разработчику.')
+            $here = '?p=feedback&amp;id=' . e($t['lid']);
+            $hid = csrf_field() . '<input type="hidden" name="id" value="' . e($t['lid']) . '">';
+            $posted = isset($_POST['text']) && $result && $result[0] !== 0; // правка не принята: показываем то, что человек ввёл
+            echo '<form id="fb-del" method="post" action="' . $here . '" data-confirm="Удалить черновик? Текст и приложенная диагностика пропадут.">' . $hid . '<input type="hidden" name="op" value="delete"></form>'
+                . '<form id="fb-nodiag" method="post" action="' . $here . '">' . $hid . '<input type="hidden" name="op" value="nodiag"></form>';
+            echo '<form class="panel form wide" method="post" action="' . $here . '" data-fb-draft>' . $hid . '<button type="submit" name="op" value="save" hidden></button>' . $head
+                . '<label>' . ($t['type'] === 'bug' ? 'Что пошло не так' : 'Ваша идея') . ' <span class="muted">пока обращение не отправлено, текст можно править и дополнять</span>'
+                . '<textarea name="text" rows="' . max(5, min(16, substr_count((string) $t['text'], "\n") + 3)) . '" required>' . e($posted ? (string) $_POST['text'] : (string) $t['text']) . '</textarea></label>'
+                . '<label>Как с вами связаться <span class="muted">необязательно: ответ и так придёт в панель</span><input name="contact" placeholder="почта или Telegram" value="' . e($posted ? (string) ($_POST['contact'] ?? '') : (string) $t['contact']) . '"></label>'
+                . '<h2 style="margin:8px 0 -8px">Что будет отправлено</h2><p>' . ($hub !== '' ? 'Сообщение уйдёт разработчику панели на <span class="mono">' . e((string) parse_url($hub, PHP_URL_HOST)) . '</span>.' : 'Центр обращений ещё не подключён: скачайте пакет и передайте его разработчику любым удобным способом.')
                 . ' Вместе с текстом отправляются версия панели и название страницы.' . ($t['diag'] ? ' Ниже — диагностика, которую вы приложили. Пароли, токены, ключи и почтовые адреса из неё вырезаны.' : ' Диагностика не приложена.') . '</p>';
             if ($t['diag']) {
                 echo '<details><summary class="muted" style="cursor:pointer">Показать диагностику целиком (' . number_format(strlen((string) json_encode($t['diag'])) / 1024, 0, ',', ' ') . ' КБ)</summary><pre class="code" style="margin-top:10px">'
                     . e((string) json_encode($t['diag'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT | JSON_INVALID_UTF8_SUBSTITUTE)) . '</pre></details>';
             }
-            echo '<div class="fb-actions">' . ($hub !== '' ? $form('send', $t['status'] === 'local' ? 'Повторить отправку' : 'Отправить', 'primary') : '')
-                . '<a class="btn" href="?p=feedback&amp;dl=' . e($t['lid']) . '">Скачать пакет</a>' . $form('delete', 'Удалить', 'danger') . '</div></section>';
+            echo '<div class="fb-actions">' . ($hub !== '' ? '<button class="btn primary" type="submit" name="op" value="send">' . ($t['status'] === 'local' ? 'Повторить отправку' : 'Отправить') . '</button>' : '')
+                . '<button class="btn" type="submit" name="op" value="save">Сохранить черновик</button>'
+                . '<button class="btn" type="submit" name="op" value="savedl">Скачать пакет</button>'
+                . ($t['diag'] ? '<button class="btn" type="submit" form="fb-nodiag">Убрать диагностику</button>' : '')
+                . '<span class="grow"></span><button class="btn danger" type="submit" form="fb-del">Удалить</button></div></form>';
         } else {
+            echo '<section class="panel">' . $head . '<div class="bubble ' . ($mine ? 'me' : 'dev') . '">' . ($mine ? '' : '<small>Разработчик панели · ' . date('d.m.Y H:i', (int) $t['time']) . '</small>') . nl2br(e($t['text'])) . '</div>';
+            foreach ($t['messages'] as $m) {
+                echo '<div class="bubble ' . ($m['from'] === 'dev' ? 'dev' : 'me') . '"><small>' . ($m['from'] === 'dev' ? 'Разработчик' : 'Вы') . ' · ' . date('d.m.Y H:i', (int) $m['time']) . '</small>' . nl2br(e($m['text'])) . '</div>';
+            }
+            echo '</section>';
+        }
+        if (!$draft) {
             if ($t['status'] !== 'closed') {
                 echo '<form class="panel form" method="post" action="?p=feedback&amp;id=' . e($t['lid']) . '">' . csrf_field() . '<input type="hidden" name="op" value="reply"><input type="hidden" name="id" value="' . e($t['lid']) . '">'
                     . '<label>' . ($mine ? 'Дополнить или ответить' : 'Ответить разработчику') . '<textarea name="text" rows="3" required></textarea></label><div><button class="btn primary" type="submit">Отправить</button></div></form>';

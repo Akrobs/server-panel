@@ -4,14 +4,21 @@ declare(strict_types=1);
 require __DIR__ . '/lib/hub.php';
 hub_init();
 
-// Страховка от потери данных: после ответа, не задерживая его, центр при необходимости отправляет копию данных в Telegram.
+// После ответа панели, не задерживая его: уведомления в Telegram и, при необходимости, копия данных в Telegram.
 register_shutdown_function(function () {
     if (function_exists('session_write_close')) {
         @session_write_close();
     }
     if (function_exists('fastcgi_finish_request')) {
         @fastcgi_finish_request();
+    } else { // без FastCGI: ответ уже целиком отправлен с длиной, панель его дочитает и не будет ждать
+        @ignore_user_abort(true);
+        while (ob_get_level() > 0) {
+            @ob_end_flush();
+        }
+        @flush();
     }
+    hub_later_run();
     hub_backup_auto();
 });
 
@@ -21,7 +28,9 @@ header('X-Content-Type-Options: nosniff');
 function out(array $d, int $code = 200): void
 {
     http_response_code($code);
-    echo json_encode($d, JSON_UNESCAPED_UNICODE);
+    $body = (string) json_encode($d, JSON_UNESCAPED_UNICODE);
+    header('Content-Length: ' . strlen($body)); // панель получает ответ сразу, а не когда центр закончит уведомления
+    echo $body;
     exit;
 }
 
@@ -64,7 +73,7 @@ if ($action === 'license_request') { // панель получает лицен
         'seen' => [$install => ['time' => time(), 'first' => time()] + $info]]] + $all;
     hub_licenses_save($all);
     $place = hub_tz_place($info['tz']);
-    hub_notify('🖥 Новая установка панели ' . $info['version'] . ($auto ? '' : ' (лицензия ждёт вашего одобрения)') . "\n" . ($owner !== '' ? $owner . "\n" : '')
+    hub_notify_later('🖥 Новая установка панели ' . $info['version'] . ($auto ? '' : ' (лицензия ждёт вашего одобрения)') . "\n" . ($owner !== '' ? $owner . "\n" : '')
         . trim(($place ? hub_country($place[0]) . ', ' : '') . $info['tz'] . ' · ' . $info['os'], ' ·') . "\nСайтов: " . $info['sites'] . "\nВсего установок: " . count($all));
     out(['ok' => true, 'key' => $key, 'status' => $auto ? 'active' : 'pending', 'owner' => $owner, 'expires' => '']);
 }
@@ -83,7 +92,7 @@ if ($action === 'license_profile') { // владелец сервера пред
     $all[$key]['purpose'] = ($in['purpose'] ?? '') === 'clients' ? 'clients' : 'own';
     $all[$key]['note'] = hub_clean_text($in['comment'] ?? '', 500);
     hub_licenses_save($all);
-    hub_notify("👤 Владелец панели представился\n" . $owner . "\n" . $all[$key]['contact'] . "\n" . ($all[$key]['purpose'] === 'clients' ? 'Назначение: услуги клиентам' : 'Назначение: свои сайты')
+    hub_notify_later("👤 Владелец панели представился\n" . $owner . "\n" . $all[$key]['contact'] . "\n" . ($all[$key]['purpose'] === 'clients' ? 'Назначение: услуги клиентам' : 'Назначение: свои сайты')
         . ($all[$key]['note'] !== '' ? "\n" . $all[$key]['note'] : ''));
     out(['ok' => true, 'owner' => $owner]);
 }
@@ -215,15 +224,22 @@ if ($action === 'submit') {
     if (mb_strlen($text) < 5) {
         out(['ok' => false, 'error' => 'Опишите подробнее'], 400);
     }
-    $t = ['id' => bin2hex(random_bytes(6)), 'key' => bin2hex(random_bytes(16)), 'type' => $type, 'text' => $text,
+    $install = substr((string) preg_replace('/[^a-f0-9]/', '', (string) ($in['install'] ?? '')), 0, 16);
+    $client = substr((string) preg_replace('/[^a-f0-9]/', '', (string) ($in['lid'] ?? '')), 0, 20);
+    // Повторная отправка того же обращения (панель не дождалась ответа и повторила, человек обновил страницу):
+    // второе обращение не создаётся, панель получает номер и ключ уже принятого.
+    if (($dup = hub_ticket_same($install, $client, $text)) !== null) {
+        out(['ok' => true, 'id' => $dup['id'], 'key' => $dup['key'], 'again' => true]);
+    }
+    $t = ['id' => bin2hex(random_bytes(6)), 'key' => bin2hex(random_bytes(16)), 'type' => $type, 'text' => $text, 'client' => $client,
         'contact' => hub_clean_text($in['contact'] ?? '', 200), 'page' => hub_clean_text($in['page'] ?? '', 200),
-        'version' => hub_clean_text($in['version'] ?? '', 20), 'install' => preg_replace('/[^a-f0-9]/', '', (string) ($in['install'] ?? '')),
+        'version' => hub_clean_text($in['version'] ?? '', 20), 'install' => $install,
         'diag' => is_array($in['diag'] ?? null) ? $in['diag'] : null, 'created' => time(), 'status' => 'new',
         'messages' => [], 'unread' => true, 'from' => substr(sha1(hub_client_addr()), 0, 10)];
     hub_ticket_save($t);
     hub_inbox_add((string) $t['install'], $t['id']); // чтобы панель одним запросом узнавала, где появился ответ
     $d = hub_device_find((string) $t['install']);
-    hub_notify(($type === 'bug' ? '🐞 Ошибка' : '💡 Идея') . ' · ' . ($d ? hub_device_label($d) : 'панель ' . $t['version']) . "\n" . mb_substr($text, 0, 500));
+    hub_notify_later(($type === 'bug' ? '🐞 Ошибка' : '💡 Идея') . ' · ' . ($d ? hub_device_label($d) : 'панель ' . $t['version']) . "\n" . mb_substr($text, 0, 500));
     out(['ok' => true, 'id' => $t['id'], 'key' => $t['key']]);
 }
 
@@ -257,7 +273,7 @@ if ($action === 'reply') {
     $t['unread'] = true;
     hub_ticket_save($t);
     $d = hub_device_find((string) ($t['install'] ?? ''));
-    hub_notify('💬 ' . ($t['type'] === 'msg' ? 'Ответ на ваше сообщение' : 'Ответ пользователя по обращению ' . $t['id']) . ($d ? "\n" . hub_device_label($d) : '') . "\n" . mb_substr($text, 0, 500));
+    hub_notify_later('💬 ' . ($t['type'] === 'msg' ? 'Ответ на ваше сообщение' : 'Ответ пользователя по обращению ' . $t['id']) . ($d ? "\n" . hub_device_label($d) : '') . "\n" . mb_substr($text, 0, 500));
     out(['ok' => true]);
 }
 

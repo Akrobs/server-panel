@@ -7,7 +7,7 @@
  */
 declare(strict_types=1);
 
-const HUB_VERSION = '1.9';
+const HUB_VERSION = '1.10';
 const HUB_GUARD = "<?php exit; __halt_compiler();\n"; // всё, что ниже этой строки, сервер не выполняет и не разбирает
 
 if (!function_exists('mb_substr')) { // на хостинге может не быть расширения mbstring
@@ -834,6 +834,51 @@ function hub_license_status(array $lic): string
         return 'paused';
     }
     return ($lic['expires'] ?? '') !== '' && strtotime($lic['expires'] . ' 23:59:59') < time() ? 'expired' : 'active';
+}
+
+/**
+ * Уже принятое обращение этой установки, если панель прислала его повторно. Узнаётся по номеру черновика в панели;
+ * панели старых версий номер не присылают, для них повтором считается тот же текст в течение 15 минут.
+ */
+function hub_ticket_same(string $install, string $client, string $text): ?array
+{
+    foreach (array_slice(hub_inbox_ids($install), 0, 30) as $id) {
+        $t = hub_ticket_load($id);
+        if (!$t || ($t['install'] ?? '') !== $install || ($t['type'] ?? '') === 'msg') {
+            continue;
+        }
+        $known = (string) ($t['client'] ?? '');
+        if ($client !== '' && $known !== '' ? $known === $client : (($t['text'] ?? '') === $text && time() - (int) ($t['created'] ?? 0) < 900)) {
+            return $t;
+        }
+    }
+    return null;
+}
+
+/** Работа, которую центр делает после ответа панели: уведомления в Telegram не должны задерживать ответ. */
+function hub_later(callable $job): void
+{
+    $GLOBALS['hub_later'][] = $job;
+}
+
+function hub_later_run(): void
+{
+    $jobs = $GLOBALS['hub_later'] ?? [];
+    $GLOBALS['hub_later'] = [];
+    foreach ($jobs as $job) {
+        try {
+            $job();
+        } catch (Throwable $e) {
+            // уведомление не дошло: обращение уже сохранено, оно важнее
+        }
+    }
+}
+
+function hub_notify_later(string $text): void
+{
+    hub_later(function () use ($text) {
+        hub_notify($text);
+    });
 }
 
 /** Уведомление о новом обращении. Ошибка запоминается и показывается в кабинете. */
