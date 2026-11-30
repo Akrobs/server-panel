@@ -7,7 +7,7 @@
  */
 declare(strict_types=1);
 
-const HUB_VERSION = '1.8';
+const HUB_VERSION = '1.9';
 const HUB_GUARD = "<?php exit; __halt_compiler();\n"; // всё, что ниже этой строки, сервер не выполняет и не разбирает
 
 if (!function_exists('mb_substr')) { // на хостинге может не быть расширения mbstring
@@ -16,17 +16,33 @@ if (!function_exists('mb_substr')) { // на хостинге может не б
 }
 
 /**
- * Где лежат данные центра (обращения, лицензии, настройки).
- * Надёжное место — папка рядом с папкой центра: её не затрагивает ни замена файлов центра, ни выкладка сайта.
- * Пока её нет, данные лежат по-старому, внутри папки центра; перенос — одной кнопкой в разделе «Данные».
+ * Где лежат данные центра (обращения, лицензии, настройки). Порядок поиска:
+ * 1. путь из переменной окружения DEWIAR_HUB_DATA;
+ * 2. папка на постоянном томе, если данные туда перенесены (важно для сайтов в контейнере, см. hub_disk_kind);
+ * 3. папка рядом с папкой центра (panel-hub-data);
+ * 4. папка data внутри папки центра — как было изначально.
  */
 function hub_dir(): string
 {
+    static $found = null;
     $env = getenv('DEWIAR_HUB_DATA');
     if ($env) {
         return $env;
     }
-    return is_file(hub_dir_safe() . '/settings.php') || is_file(hub_dir_safe() . '/licenses.php') || is_dir(hub_dir_safe() . '/tickets') ? hub_dir_safe() : hub_dir_inside();
+    if ($found !== null && is_dir($found)) {
+        return $found;
+    }
+    $has = function (string $d): bool {
+        return is_file("$d/settings.php") || is_file("$d/licenses.php") || is_dir("$d/tickets");
+    };
+    foreach (hub_volumes() as $mp) {
+        foreach (glob($mp . '/.dewiar-hub-data-*', GLOB_ONLYDIR) ?: [] as $d) {
+            if ($has($d)) {
+                return $found = $d;
+            }
+        }
+    }
+    return $found = $has(hub_dir_safe()) ? hub_dir_safe() : hub_dir_inside();
 }
 
 function hub_dir_inside(): string
@@ -37,6 +53,156 @@ function hub_dir_inside(): string
 function hub_dir_safe(): string
 {
     return dirname(__DIR__, 2) . '/' . basename(dirname(__DIR__)) . '-data';
+}
+
+/* ---------- На каком диске лежат данные ---------- */
+
+/** Точки монтирования из /proc: путь => тип файловой системы. Пусто, если узнать нельзя (не Linux, закрыт доступ). */
+function hub_mounts(): array
+{
+    static $m = null;
+    if ($m === null) {
+        $m = [];
+        foreach (explode("\n", (string) @file_get_contents('/proc/self/mountinfo')) as $line) {
+            $parts = explode(' - ', $line, 2);
+            $left = explode(' ', $parts[0]);
+            if (isset($parts[1], $left[4])) {
+                $m[str_replace('\040', ' ', $left[4])] = explode(' ', $parts[1])[0];
+            }
+        }
+    }
+    return $m;
+}
+
+/**
+ * Что будет с папкой при пересоздании сайта:
+ * 'ephemeral' — временный слой контейнера: при пересборке или новой выкладке всё, что записано после сборки, пропадает;
+ * 'volume' — отдельно подключённый постоянный том; 'disk' — обычный диск сервера; 'unknown' — узнать не удалось.
+ */
+function hub_disk_kind(string $dir): string
+{
+    $m = hub_mounts();
+    if (!$m) {
+        return 'unknown';
+    }
+    $real = rtrim((string) (realpath($dir) ?: $dir), '/') . '/';
+    $best = '/';
+    foreach ($m as $mp => $fs) {
+        if ($mp !== '/' && strpos($real, rtrim($mp, '/') . '/') === 0 && strlen($mp) > strlen($best)) {
+            $best = $mp;
+        }
+    }
+    $fs = (string) ($m[$best] ?? '');
+    if (in_array($fs, ['tmpfs', 'ramfs'], true)) {
+        return 'ephemeral';
+    }
+    return $best !== '/' ? 'volume' : (in_array($fs, ['overlay', 'overlayfs', 'aufs'], true) ? 'ephemeral' : 'disk');
+}
+
+/** Постоянные тома, куда веб-сервер может писать: туда можно перенести данные, если сайт живёт в контейнере. */
+function hub_volumes(): array
+{
+    static $v = null;
+    if ($v === null) {
+        $v = [];
+        foreach (hub_mounts() as $mp => $fs) {
+            if ($mp === '/' || in_array($fs, ['tmpfs', 'ramfs', 'proc', 'sysfs', 'devpts', 'mqueue', 'cgroup', 'cgroup2', 'devtmpfs', 'overlay', 'shm', 'nsfs', 'tracefs', 'debugfs', 'securityfs', 'bpf'], true)
+                || preg_match('~^/(proc|sys|dev|run|etc|tmp|usr|bin|sbin|lib|lib64|boot)(/|$)~', $mp)) {
+                continue;
+            }
+            if (@is_dir($mp) && @is_writable($mp)) {
+                $v[] = rtrim($mp, '/');
+            }
+        }
+    }
+    return $v;
+}
+
+/* ---------- Копия данных одним файлом ---------- */
+
+/** Все данные центра одним файлом JSON: для скачивания, для отправки в Telegram и для восстановления. */
+function hub_backup_make(): string
+{
+    $dir = hub_dir();
+    $files = [];
+    $it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($dir, FilesystemIterator::SKIP_DOTS));
+    foreach ($it as $f) {
+        $rel = substr($f->getPathname(), strlen($dir) + 1);
+        if ($f->isFile() && strpos($rel, 'rate/') !== 0 && !in_array($rel, ['rollback.php', 'backup-sent.php'], true) && $f->getSize() < 4000000) {
+            $files[$rel] = base64_encode((string) file_get_contents($f->getPathname()));
+        }
+    }
+    return (string) json_encode(['dewiar_hub_backup' => 1, 'made' => time(), 'hub' => HUB_VERSION, 'seq' => hub_seq()[0], 'files' => $files]);
+}
+
+/** Восстанавливает данные из копии. Возвращает [удалось ли, сообщение]. Текущие файлы с теми же именами заменяются. */
+function hub_backup_restore(string $raw): array
+{
+    $raw = strncmp($raw, "\x1f\x8b", 2) === 0 && function_exists('gzdecode') ? (string) @gzdecode($raw) : $raw;
+    $d = json_decode($raw, true);
+    if (!is_array($d) || empty($d['dewiar_hub_backup']) || !is_array($d['files'] ?? null)) {
+        return [false, 'Это не файл копии данных центра.'];
+    }
+    $dir = hub_dir();
+    $n = 0;
+    foreach ($d['files'] as $rel => $b64) {
+        if (!is_string($rel) || !preg_match('~^[A-Za-z0-9][A-Za-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9._-]*)?$~', $rel) || !preg_match('~\.(php|html|htaccess)$|^\.?htaccess$~', $rel)) {
+            continue;
+        }
+        $body = base64_decode((string) $b64, true);
+        if ($body === false || (substr($rel, -4) === '.php' && strpos($body, '<?php') !== 0)) {
+            continue;
+        }
+        @mkdir(dirname("$dir/$rel"), 0750, true);
+        $n += @file_put_contents("$dir/$rel", $body, LOCK_EX) !== false ? 1 : 0;
+    }
+    @unlink("$dir/rollback.php");
+    hub_rollback_ack();
+    return [$n > 0, $n > 0 ? 'Восстановлено файлов: ' . $n . '. Копия сделана ' . date('d.m.Y H:i', (int) ($d['made'] ?? 0)) . '.' : 'В копии не нашлось подходящих файлов.'];
+}
+
+/** Отправляет файл в Telegram владельцу центра. Возвращает [удалось ли, причина отказа]. */
+function hub_tg_file(string $name, string $bytes, string $caption): array
+{
+    $c = hub_cfg();
+    if ($c['tg_token'] === '' || $c['tg_chat'] === '') {
+        return [false, 'Telegram не подключён'];
+    }
+    $url = 'https://api.telegram.org/bot' . $c['tg_token'] . '/sendDocument';
+    $bd = '----dewiarhub' . bin2hex(random_bytes(8));
+    $body = "--$bd\r\nContent-Disposition: form-data; name=\"chat_id\"\r\n\r\n{$c['tg_chat']}\r\n--$bd\r\nContent-Disposition: form-data; name=\"caption\"\r\n\r\n$caption\r\n"
+        . "--$bd\r\nContent-Disposition: form-data; name=\"document\"; filename=\"$name\"\r\nContent-Type: application/octet-stream\r\n\r\n$bytes\r\n--$bd--\r\n";
+    $raw = false;
+    if (function_exists('curl_init')) {
+        $ch = curl_init($url);
+        curl_setopt_array($ch, [CURLOPT_POST => true, CURLOPT_POSTFIELDS => $body, CURLOPT_HTTPHEADER => ["Content-Type: multipart/form-data; boundary=$bd"], CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 25, CURLOPT_CONNECTTIMEOUT => 8]);
+        $raw = curl_exec($ch);
+        curl_close($ch);
+    }
+    if ($raw === false && ini_get('allow_url_fopen')) {
+        $raw = @file_get_contents($url, false, stream_context_create(['http' => ['method' => 'POST', 'timeout' => 25, 'ignore_errors' => true, 'header' => "Content-Type: multipart/form-data; boundary=$bd\r\n", 'content' => $body]]));
+    }
+    $d = json_decode((string) $raw, true);
+    return !empty($d['ok']) ? [true, ''] : [false, (string) ($d['description'] ?? 'Telegram не ответил')];
+}
+
+/**
+ * Страховка от потери данных: копия уходит владельцу в Telegram сама, когда данные изменились и с прошлой отправки
+ * прошёл час. Если сайт пересоздадут и данные пропадут, последняя копия останется в чате и восстановится одной загрузкой.
+ */
+function hub_backup_auto(bool $force = false): array
+{
+    $state = hub_data_read(hub_dir() . '/backup-sent.php') ?? [0, 0];
+    $seq = hub_seq()[0];
+    if (!$force && ($seq === (int) $state[0] || time() - (int) $state[1] < 3600)) {
+        return [false, ''];
+    }
+    $json = hub_backup_make();
+    $gz = function_exists('gzencode');
+    $res = hub_tg_file('dewiar-hub-backup-' . date('Ymd-Hi') . '.json' . ($gz ? '.gz' : ''), $gz ? (string) gzencode($json, 6) : $json,
+        'Копия данных центра обращений · ' . date('d.m.Y H:i') . "\nВосстановление: «Данные» → «Восстановить из копии».");
+    hub_data_write(hub_dir() . '/backup-sent.php', [$res[0] ? $seq : (int) $state[0], time(), $res[0] ? '' : $res[1]]);
+    return $res;
 }
 
 /* ---------- Защита от отката данных ---------- */

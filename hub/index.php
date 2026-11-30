@@ -12,6 +12,17 @@ header("Content-Security-Policy: default-src 'self'; style-src 'self' 'unsafe-in
 // Файл подключается здесь, а не внутри функции: вход сайта рассчитывает на глобальные переменные.
 $siteAuth = is_file(__DIR__ . '/site-auth.php') ? (bool) require __DIR__ . '/site-auth.php' : null;
 $first = hub_init();
+
+// Страховка от потери данных: после ответа, не задерживая его, центр при необходимости отправляет копию данных в Telegram.
+register_shutdown_function(function () {
+    if (function_exists('session_write_close')) {
+        @session_write_close();
+    }
+    if (function_exists('fastcgi_finish_request')) {
+        @fastcgi_finish_request();
+    }
+    hub_backup_auto();
+});
 if ($siteAuth === null) {
     $https = ($_SERVER['HTTPS'] ?? '') === 'on' || ($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https';
     session_name('dewiarhub');
@@ -376,34 +387,58 @@ if ($view === 'licenses') {
     hub_page('Лицензии', $b . '<p class="muted">Ключ не блокирует панель: без ключа или после отзыва сайты и управление ими продолжают работать. Ключ открывает то, что вы отнесли к лицензии, и подтверждает право на коммерческое использование.</p>');
 }
 
-/* ---------- Данные: где лежат, не откатывались ли, перенос в надёжное место ---------- */
+/* ---------- Данные: где лежат, переживут ли пересоздание сайта, копия и восстановление ---------- */
 
+if ($view === 'storage' && ($_GET['backup'] ?? '') === '1') {
+    header('Content-Type: application/json; charset=utf-8');
+    header('Content-Disposition: attachment; filename="dewiar-hub-backup-' . date('Ymd-Hi') . '.json"');
+    echo hub_backup_make();
+    exit;
+}
 if ($view === 'storage') {
     $msg = '';
-    $inside = hub_dir_inside();
-    $safe = hub_dir_safe();
-    if ($csrfOk && ($_POST['op'] ?? '') === 'ack') {
+    $op = $csrfOk ? (string) ($_POST['op'] ?? '') : '';
+    $env = (bool) getenv('DEWIAR_HUB_DATA');
+    if ($op === 'ack') {
         hub_rollback_ack();
         $msg = '<p class="ok">Принято: центр продолжает работать с текущими данными.</p>';
-    } elseif ($csrfOk && ($_POST['op'] ?? '') === 'move') {
-        if (getenv('DEWIAR_HUB_DATA')) {
-            $msg = '<p class="alert">Место данных задано в настройках сервера, переносить нечего.</p>';
-        } elseif (hub_dir() === $safe) {
-            $msg = '<p class="ok">Данные уже лежат в надёжном месте.</p>';
-        } elseif (file_exists($safe) && count((array) @scandir($safe)) > 2) {
-            $msg = '<p class="alert">Папка ' . hub_h($safe) . ' уже существует и не пуста. Центр её не трогает: проверьте, что в ней.</p>';
+    } elseif ($op === 'restore') {
+        $raw = isset($_FILES['file']) && is_uploaded_file((string) $_FILES['file']['tmp_name']) ? (string) file_get_contents((string) $_FILES['file']['tmp_name']) : '';
+        [$ok, $text] = $raw !== '' ? hub_backup_restore($raw) : [false, 'Выберите файл копии.'];
+        $msg = '<p class="' . ($ok ? 'ok' : 'alert') . '">' . hub_h($text) . '</p>';
+    } elseif ($op === 'tg') {
+        [$ok, $why] = hub_backup_auto(true);
+        $msg = $ok ? '<p class="ok">Копия отправлена вам в Telegram.</p>' : '<p class="alert">Отправить не удалось: ' . hub_h($why) . '</p>';
+    } elseif ($op === 'move' && !$env) { // перенос: рядом с папкой центра или на выбранный постоянный том
+        $to = (string) ($_POST['to'] ?? '');
+        $target = $to === '' ? hub_dir_safe() : (in_array($to, hub_volumes(), true) ? $to . '/.dewiar-hub-data-' . bin2hex(random_bytes(8)) : '');
+        $from = hub_dir();
+        if ($target === '' || $from === $target) {
+            $msg = '<p class="alert">Переносить некуда или данные уже там.</p>';
+        } elseif (file_exists($target) && count((array) @scandir($target)) > 2) {
+            $msg = '<p class="alert">Папка ' . hub_h($target) . ' уже существует и не пуста. Центр её не трогает.</p>';
         } else {
-            @rmdir($safe);
-            if (@rename($inside, $safe)) {
-                hub_rollback_ack();
-                $msg = '<p class="ok">Данные перенесены. Теперь замена файлов центра и выкладка сайта их не затрагивают.</p>';
+            @rmdir($target);
+            $json = hub_backup_make(); // переносим копированием: переименование между разными дисками не работает
+            if (@mkdir($target, 0750, true) && @file_put_contents("$target/.htaccess", "Require all denied\nDeny from all\n") !== false) {
+                $old = $from;
+                putenv('DEWIAR_HUB_DATA=' . $target); // на время восстановления пишем в новое место
+                [$ok, $text] = hub_backup_restore($json);
+                putenv('DEWIAR_HUB_DATA');
+                if ($ok) {
+                    @rename($old, $old . '-moved-' . date('Ymd-His')); // старую папку не удаляем, а откладываем
+                    $msg = '<p class="ok">Данные перенесены в ' . hub_h($target) . '. ' . hub_h($text) . '</p>';
+                } else {
+                    $msg = '<p class="alert">Перенос не удался: ' . hub_h($text) . ' Данные остались на прежнем месте.</p>';
+                }
             } else {
-                $msg = '<p class="alert">Перенести не удалось: веб-серверу не разрешено создавать папку рядом с папкой центра. Создайте вручную пустую папку <b>' . hub_h(basename($safe))
-                    . '</b> рядом с папкой <b>' . hub_h(basename(dirname($inside))) . '</b>, дайте веб-серверу право записи в неё и нажмите кнопку ещё раз.</p>';
+                $msg = '<p class="alert">Перенести не удалось: веб-серверу не разрешено создавать папку ' . hub_h($target) . '.</p>';
             }
         }
     }
+    clearstatcache();
     $dir = hub_dir();
+    $kind = $env ? hub_disk_kind($dir) : hub_disk_kind($dir);
     $files = glob($dir . '/tickets/*.php') ?: [];
     $last = $files ? max(array_map('filemtime', $files)) : 0;
     $git = '';
@@ -414,20 +449,47 @@ if ($view === 'storage') {
         }
     }
     $rb = hub_rollback();
-    $isSafe = $dir === $safe || (bool) getenv('DEWIAR_HUB_DATA');
+    $c = hub_cfg(true);
+    $tg = $c['tg_token'] !== '' && $c['tg_chat'] !== '';
+    $sent = hub_data_read($dir . '/backup-sent.php') ?? [0, 0, ''];
+    $kinds = [
+        'ephemeral' => ['bad', 'Временный диск контейнера', 'Сайт работает в контейнере, и эта папка лежит на его временном слое. При пересборке или новой выкладке сайта контейнер создаётся заново, и всё записанное после сборки пропадает: центр возвращается к тем данным, что были в образе. Именно так терялись ответы и установки.'],
+        'volume' => ['ok', 'Постоянный том', 'Папка лежит на отдельно подключённом томе: пересоздание контейнера её не затрагивает.'],
+        'disk' => ['ok', 'Обычный диск сервера', 'Сайт работает не в контейнере: данные лежат на диске сервера и сами не пропадают. Потерять их можно, только заменив папку вручную или выкладкой сайта поверх.'],
+        'unknown' => ['none', 'Тип диска не определён', 'Сервер не сообщает, на каком диске лежит папка. Держите включённой копию в Telegram.'],
+    ][$kind];
     $b = $msg . '<p><a class="btn" href="index.php">← К списку</a></p>'
-        . ($rb ? '<section class="panel"><p class="alert"><b>Данные центра вернулись к более раннему состоянию.</b> Последняя запись была ' . date('d.m.Y H:i', $rb[1])
-            . ', после возврата потеряно записей: ' . $rb[0] . ' (ответы, новые обращения, отметки).</p><p>Так бывает, когда папку с данными заменяют старой копией или сайт выкладывается из репозитория или резервной копии поверх работающего. '
-            . 'Сам центр данные не откатывает. Потерянные ответы нужно отправить заново.</p><form method="post" action="index.php?v=storage" class="row">' . $csrf
-            . '<input type="hidden" name="op" value="ack"><button class="btn" type="submit">Понятно, продолжить с текущими данными</button></form></section>' : '')
-        . '<section class="panel"><h2>Где лежат данные</h2><p class="mono">' . hub_h($dir) . '</p>'
-        . '<p>' . ($isSafe ? '<span class="badge ok">Надёжное место</span> Папка лежит отдельно от файлов центра: при обновлении центра её ничто не заменяет.'
-            : '<span class="badge warn">Внутри папки центра</span> При замене файлов центра или выкладке сайта эту папку легко затронуть: тогда пропадают ответы и новые обращения.') . '</p>'
-        . ($git !== '' ? '<p><span class="badge warn">Репозиторий Git</span> Папка сайта ' . hub_h($git) . ' находится под управлением Git. Если данные центра попали в репозиторий, каждая выкладка сайта возвращает их к сохранённому состоянию. '
-            . ($isSafe ? 'Добавьте папку ' . hub_h(basename($dir)) . ' в .gitignore.' : 'Перенесите данные кнопкой ниже и добавьте папку ' . hub_h(basename($safe)) . ' в .gitignore.') . '</p>' : '')
-        . '<p class="muted">Обращений: ' . count($files) . ($last ? ' · последнее изменение ' . date('d.m.Y H:i', $last) : '') . ' · записей с начала учёта: ' . hub_seq()[0] . '</p>'
-        . ($isSafe ? '' : '<form method="post" action="index.php?v=storage" class="row">' . $csrf . '<input type="hidden" name="op" value="move"><button class="btn primary" type="submit">Перенести данные в надёжное место</button>'
-            . '<span class="muted">Папка переедет в ' . hub_h($safe) . '. Обращения, лицензии и настройки сохранятся.</span></form>') . '</section>';
+        . ($rb ? '<section class="panel"><p class="alert"><b>Данные центра вернулись к более раннему состоянию.</b> Последняя запись была ' . date('d.m.Y H:i', $rb[1]) . ', потеряно записей: ' . $rb[0] . '.</p>'
+            . '<p>Восстановите данные из последней копии (ниже) или продолжайте с текущими.</p><form method="post" action="index.php?v=storage" class="row">' . $csrf
+            . '<input type="hidden" name="op" value="ack"><button class="btn" type="submit">Продолжить с текущими данными</button></form></section>' : '')
+        . '<section class="panel"><h2>Где лежат данные</h2><p class="mono">' . hub_h($dir) . '</p><p><span class="badge ' . $kinds[0] . '">' . $kinds[1] . '</span> ' . $kinds[2] . '</p>'
+        . ($git !== '' ? '<p><span class="badge warn">Репозиторий Git</span> Папка сайта ' . hub_h($git) . ' под управлением Git: если данные центра попали в репозиторий, выкладка сайта возвращает их к сохранённому состоянию. Добавьте папку данных в .gitignore.</p>' : '')
+        . '<p class="muted">Обращений: ' . count($files) . ($last ? ' · последнее изменение ' . date('d.m.Y H:i', $last) : '') . ' · записей с начала учёта: ' . hub_seq()[0] . '</p>';
+    if (!$env && $kind === 'ephemeral') {
+        $vols = hub_volumes();
+        if ($vols) {
+            $b .= '<p><b>На сервере есть постоянные тома.</b> Перенесите данные на один из них: после пересоздания сайта центр найдёт их там сам.</p>';
+            foreach (array_slice($vols, 0, 6) as $v) {
+                $b .= '<form method="post" action="index.php?v=storage" class="row">' . $csrf . '<input type="hidden" name="op" value="move"><input type="hidden" name="to" value="' . hub_h($v) . '">'
+                    . '<button class="btn primary" type="submit">Перенести на том ' . hub_h($v) . '</button></form>';
+            }
+        } else {
+            $b .= '<p><b>Постоянных томов у контейнера нет</b>, перенести данные некуда. Надёжных решений два: подключить том (в docker-compose добавить строку <code>- ./' . hub_h(basename(hub_dir_safe())) . ':' . hub_h(hub_dir_safe())
+                . '</code> в раздел volumes сервиса сайта) либо после каждой выкладки сайта восстанавливать данные из копии. До тех пор включите копию в Telegram: она делается сама.</p>';
+        }
+    } elseif (!$env && $dir === hub_dir_inside()) {
+        $b .= '<form method="post" action="index.php?v=storage" class="row">' . $csrf . '<input type="hidden" name="op" value="move"><button class="btn primary" type="submit">Вынести данные из папки центра</button>'
+            . '<span class="muted">Папка переедет в ' . hub_h(hub_dir_safe()) . ': замена файлов центра перестанет её затрагивать.</span></form>';
+    }
+    $b .= '</section><section class="panel"><h2>Копия данных</h2><p>Все обращения, лицензии и настройки одним файлом. В файле есть ключи лицензий и токен бота: храните его как пароль.</p>'
+        . '<p>' . ($tg ? '<span class="badge ok">Копия в Telegram включена</span> Центр сам присылает вам свежую копию, когда данные изменились, не чаще раза в час.'
+            . ((int) $sent[1] ? ' Последняя отправка: ' . date('d.m.Y H:i', (int) $sent[1]) . ((string) ($sent[2] ?? '') !== '' ? ', не удалась: ' . hub_h((string) $sent[2]) : '') . '.' : '')
+            : '<span class="badge warn">Копия в Telegram выключена</span> Подключите Telegram в «Настройках»: тогда свежая копия будет приходить вам сама, и потерять данные станет невозможно.') . '</p>'
+        . '<div class="row"><a class="btn primary" href="index.php?v=storage&amp;backup=1">Скачать копию сейчас</a>'
+        . ($tg ? '<form method="post" action="index.php?v=storage">' . $csrf . '<input type="hidden" name="op" value="tg"><button class="btn" type="submit">Отправить копию в Telegram</button></form>' : '') . '</div>'
+        . '<h3 style="margin-top:22px">Восстановить из копии</h3><form method="post" action="index.php?v=storage" enctype="multipart/form-data" class="row">' . $csrf . '<input type="hidden" name="op" value="restore">'
+        . '<input type="file" name="file" accept=".json,.gz" required><button class="btn" type="submit">Восстановить</button></form>'
+        . '<p class="muted">Файлы из копии заменят текущие с теми же именами; обращения, которых в копии нет, останутся. Подходит файл, скачанный здесь или присланный в Telegram.</p></section>';
     hub_page('Данные центра', $b);
 }
 
@@ -791,7 +853,8 @@ $ne = hub_data_read(hub_dir() . '/notify.php');
 $qs = ($ft !== '' ? '&amp;t=' . $ft : '') . '&amp;s=' . hub_h($fs);
 $b = ($ne ? '<p class="alert">Уведомление в Telegram (' . date('d.m H:i', (int) $ne['time']) . ') не доставлено. ' . hub_h($ne['error']) . ' <a href="index.php?v=settings">Настройки</a></p>' : '')
     . (hub_rollback() ? '<p class="alert"><b>Данные центра вернулись к более раннему состоянию:</b> часть ответов и обращений потеряна. <a href="index.php?v=storage">Что случилось и что делать</a></p>'
-        : (hub_dir() === hub_dir_inside() && !getenv('DEWIAR_HUB_DATA') ? '<p class="notice">Данные центра лежат внутри папки с его файлами и могут пропасть при обновлении. <a href="index.php?v=storage">Перенести в надёжное место</a></p>' : ''))
+        : (hub_disk_kind(hub_dir()) === 'ephemeral' ? '<p class="alert"><b>Данные центра лежат на временном диске контейнера</b> и пропадут при следующей выкладке сайта. <a href="index.php?v=storage">Что с этим сделать</a></p>'
+            : (hub_dir() === hub_dir_inside() && !getenv('DEWIAR_HUB_DATA') ? '<p class="notice">Данные центра лежат внутри папки с его файлами и могут пропасть при обновлении. <a href="index.php?v=storage">Вынести их оттуда</a></p>' : '')))
     . (!empty($batchErr) ? '<p class="alert">' . hub_h($batchErr) . '</p>' : '') . $doneMsg
     . $tiles
     . '<div class="bar"><div class="seg">' . $link('', 'open', 'Все открытые') . $link('bug', 'open', 'Ошибки: ' . $cnt['bug']) . $link('idea', 'open', 'Идеи: ' . $cnt['idea']) . $link('msg', 'open', 'Мои письма: ' . $cnt['mine']) . $link('', 'all', 'Все, с закрытыми') . '</div>'

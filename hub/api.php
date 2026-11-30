@@ -4,6 +4,17 @@ declare(strict_types=1);
 require __DIR__ . '/lib/hub.php';
 hub_init();
 
+// Страховка от потери данных: после ответа, не задерживая его, центр при необходимости отправляет копию данных в Telegram.
+register_shutdown_function(function () {
+    if (function_exists('session_write_close')) {
+        @session_write_close();
+    }
+    if (function_exists('fastcgi_finish_request')) {
+        @fastcgi_finish_request();
+    }
+    hub_backup_auto();
+});
+
 header('Content-Type: application/json; charset=utf-8');
 header('X-Content-Type-Options: nosniff');
 
