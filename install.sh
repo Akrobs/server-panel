@@ -4,6 +4,8 @@
 #   bash install.sh --ask       задать адрес, порт, логин и пароль вручную
 #   bash install.sh --password  сменить пароль администратора
 set -euo pipefail
+# Если какой-то шаг завершился ошибкой, говорим об этом прямо: раньше установка обрывалась без объяснений.
+trap 'rc=$?; echo >&2; echo "Установка прервана: шаг завершился ошибкой (строка $LINENO, код $rc)." >&2; echo "Панель могла установиться не полностью. Запустите установку ещё раз: она продолжит с того же места и пароль не потеряется." >&2; echo "Если ошибка повторяется, пришлите автору текст выше: https://github.com/dwr-git/dewiar-server-panel" >&2' ERR
 
 [ "$(id -u)" = "0" ] || { echo "Запустите от root: sudo bash install.sh"; exit 1; }
 SRC="$(cd "$(dirname "$0")" && pwd)"
@@ -113,10 +115,24 @@ fi
 
 # 2. Параметры. При обновлении сохраняются, при новой установке подбираются сами.
 SHOWPASS=0
+FIRSTPASS="$ETC/initial-password"   # логин и пароль первой установки, пока они не показаны на экране
+RESUME=0
+REWRITE=0
 if [ -f "$ETC/config.php" ] && [ -f "$ETC/listen" ] && [ "$MODE" != "--ask" ]; then
-  echo "Найдена установленная панель: обновляю файлы, логин, пароль и адрес не меняю."
   LISTEN="$(cat "$ETC/listen")"
   NEWCFG=0
+  if [ -s "$FIRSTPASS" ]; then   # прошлая установка оборвалась до конца: пароль ещё никому не показан
+    echo "Найдена незавершённая установка: продолжаю. Логин и пароль будут показаны в конце."
+    PLOGIN="$(sed -n 1p "$FIRSTPASS")"; PPASS="$(sed -n 2p "$FIRSTPASS")"; RESUME=1
+  elif [ ! -f /etc/systemd/system/dewiar-panel.service ] && [ ! -f /etc/sudoers.d/dewiar-panel ]; then
+    # Настройки есть, а службы и правила sudo нет: установка прежней версии оборвалась, пароль был создан, но не показан.
+    # Войти в панель ещё никто не мог, поэтому создаём пароль заново и покажем его в конце.
+    echo "Найдена незавершённая установка: продолжаю. Пароль создан заново и будет показан в конце."
+    PLOGIN="$("$PHP" -r '$c = require "'"$ETC"'/config.php"; echo $c["login"];')"
+    PPASS="$(gen_pass)"; RESUME=1; REWRITE=1
+  else
+    echo "Найдена установленная панель: обновляю файлы, логин, пароль и адрес не меняю."
+  fi
 else
   BIND="$(hostname -I 2>/dev/null | awk '{print $1}')"; BIND="${BIND:-127.0.0.1}"
   PORT=37890
@@ -162,9 +178,12 @@ exec "$PHP" -d disable_functions= -d open_basedir= "$LIB/helper.php" "\$@"
 EOF
 chown root:root /usr/local/sbin/dewiar-helper; chmod 700 /usr/local/sbin/dewiar-helper
 
-if [ "$NEWCFG" = "1" ]; then
+if [ "$NEWCFG" = "1" ] || [ "$REWRITE" = "1" ]; then
   write_config
   echo "$LISTEN" > "$ETC/listen"
+  if [ "$SHOWPASS" = "1" ] || [ "$REWRITE" = "1" ]; then   # пароль создан автоматически: храним до показа на экране, чтобы сбой дальше его не потерял
+    ( umask 077; printf '%s\n%s\n' "$PLOGIN" "$PPASS" > "$FIRSTPASS" ); chown root:root "$FIRSTPASS"; chmod 600 "$FIRSTPASS"
+  fi
 fi
 chown root:"$PUSER" "$ETC/config.php" "$ETC/listen"; chmod 640 "$ETC/config.php" "$ETC/listen"
 
@@ -204,9 +223,20 @@ CLI
 chown root:root /usr/local/sbin/dewiar-panel; chmod 755 /usr/local/sbin/dewiar-panel
 
 # 4. Право панели вызывать помощник (и только его)
+#    Строка «!requiretty» нужна классическому sudo там, где администратор включил requiretty. В sudo-rs
+#    (sudo по умолчанию в Ubuntu 25.10 и новее) такой настройки нет: он отклоняет файл целиком, поэтому там пишем правило без неё.
+command -v visudo >/dev/null 2>&1 || apt_get sudo || true
 TMP="$(mktemp)"
 printf 'Defaults:%s !requiretty\n%s ALL=(root) NOPASSWD: /usr/local/sbin/dewiar-helper\n' "$PUSER" "$PUSER" > "$TMP"
-visudo -cf "$TMP" >/dev/null
+if ! visudo -cf "$TMP" >/dev/null 2>&1; then
+  printf '%s ALL=(root) NOPASSWD: /usr/local/sbin/dewiar-helper\n' "$PUSER" > "$TMP"
+  if ! SUDOERR="$(visudo -cf "$TMP" 2>&1)"; then
+    rm -f "$TMP"
+    echo "Не удалось настроить право панели вызывать помощник: visudo не принял правило." >&2
+    echo "$SUDOERR" >&2
+    exit 1
+  fi
+fi
 install -m 440 -o root -g root "$TMP" /etc/sudoers.d/dewiar-panel; rm -f "$TMP"
 
 # 5. acme.sh — клиент Let's Encrypt с автопродлением
@@ -298,11 +328,13 @@ systemctl try-restart dewiar-widget >/dev/null 2>&1 || true   # служба И�
 sleep 1
 if ! systemctl is-active --quiet dewiar-panel; then
   echo "Служба панели не запустилась. Журнал: journalctl -u dewiar-panel -n 30"
+  [ -s "$FIRSTPASS" ] && echo "Пароль не потерян: после устранения причины запустите установку ещё раз, он будет показан в конце."
   exit 1
 fi
 
 echo
 echo "=============================================================="
+if [ "$RESUME" = "1" ]; then NEWCFG=1; SHOWPASS=1; fi   # установка продолжена после сбоя: показываем всё как при первой
 if [ "$NEWCFG" = "1" ]; then echo "  Dewiar Server Panel $(cat "$APP/VERSION") установлена"; else echo "  Dewiar Server Panel обновлена до версии $(cat "$APP/VERSION")"; fi
 echo "  Адрес:   http://$LISTEN"
 if [ "$NEWCFG" = "1" ]; then
@@ -310,6 +342,7 @@ if [ "$NEWCFG" = "1" ]; then
   [ "$SHOWPASS" = "1" ] && echo "  Пароль:  $PPASS"
 fi
 echo "=============================================================="
+rm -f "$FIRSTPASS"   # пароль показан: копию на диске больше не храним
 if [ "$NEWCFG" = "1" ]; then
   [ "$SHOWPASS" = "1" ] && echo "Сохраните пароль: он показан один раз. Сменить: dewiar-panel password"
   echo "При первом входе панель получит бесплатную лицензию на dewiar.pro: ИИ-помощник и оповещения заработают сразу."

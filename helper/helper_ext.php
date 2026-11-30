@@ -966,7 +966,7 @@ function diag_bundle(array $opt): array
     }
     run(['systemctl', 'show', '-p', 'NRestarts', '--value', 'dewiar-panel.service'], $restarts);
     run(['df', '-hP', '-x', 'tmpfs', '-x', 'devtmpfs', '-x', 'squashfs', '-x', 'overlay'], $df);
-    $d = ['generated' => date('c'), 'panel' => trim((string) @file_get_contents('/opt/dewiar-panel/VERSION')), 'os' => $os, 'kernel' => php_uname('r'), 'php_panel' => PHP_VERSION,
+    $d = ['generated' => date('c'), 'panel' => trim((string) @file_get_contents('/opt/dewiar-panel/VERSION')), 'os' => $os, 'kernel' => php_uname('r'), 'sudo' => trim(explode("\n", (string) @shell_exec('sudo -V 2>/dev/null'))[0]), 'php_panel' => PHP_VERSION,
         'php_ext' => array_values(array_intersect(['mbstring', 'openssl', 'curl', 'zlib', 'posix', 'iconv', 'json'], array_map('strtolower', get_loaded_extensions()))),
         'nginx' => trim((string) $nv), 'apache' => trim(explode("\n", (string) $av)[0]), 'tools' => $tools, 'units' => $units, 'panel_restarts' => trim((string) $restarts),
         'acme' => is_executable(ACME), 'disk' => trim((string) $df), 'load' => sys_getloadavg(), 'services' => list_services()];
