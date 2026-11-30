@@ -633,9 +633,9 @@ if (isset($_GET['id'])) {
         . '<button class="btn primary" type="submit" name="op" value="reply">' . ($mine ? 'Отправить' : 'Ответить') . '</button>'
         . ($t['status'] === 'closed' ? '<button class="btn" type="submit" name="op" value="reopen">Открыть снова</button>' : '<button class="btn" type="submit" name="op" value="close">' . ($mine ? 'Закрыть переписку' : 'Закрыть: вопрос решён') . '</button>')
         . '<button class="btn danger" type="submit" name="op" value="delete" formnovalidate>Удалить обращение</button></div>'
-        . (!$mine && $t['status'] !== 'closed' ? '<div class="row fixrow"><span>Исправление вышло в версии</span><input type="text" name="fixed_in" value="' . hub_h((string) ($t['fixed_in'] ?? '')) . '" placeholder="0.27.0" inputmode="decimal">'
+        . (!$mine && $t['status'] !== 'closed' ? '<div class="row fixrow"><span>Сделано или исправлено в версии</span><input type="text" name="fixed_in" value="' . hub_h((string) ($t['fixed_in'] ?? '')) . '" placeholder="0.27.0" inputmode="decimal">'
             . '<button class="btn" type="submit" name="op" value="fixed">Закрыть после обновления</button>' . (!empty($t['fixed_in']) ? '<button class="btn" type="submit" name="op" value="unfix">Убрать отметку</button>' : '')
-            . '<span class="muted">Обращение закроется само, когда пользователь обновит панель. Если вы ему ещё не отвечали и поле ответа пустое, уйдёт короткое «Исправлено в версии…, обновите панель».</span></div>' : '')
+            . '<span class="muted">Обращение закроется само, когда пользователь обновит панель. Если вы ему ещё не отвечали и поле ответа пустое, уйдёт короткое «Исправлено в версии…» (на идею — «Сделано в версии…»).</span></div>' : '')
         . '</form>';
     if (!empty($t['diag'])) {
         $b .= '<details class="panel"><summary><b>Диагностика с сервера пользователя</b> <span class="muted">' . number_format(strlen((string) json_encode($t['diag'])) / 1024, 0, ',', ' ') . ' КБ</span></summary><pre>'
@@ -799,7 +799,7 @@ if (!$list) {
         . '<section class="panel form batch" id="pick-panel"><b>Что сделать с отмеченными<span id="pick-n"></span></b>'
         . '<div class="act"><button class="btn" type="submit" name="do" value="close">Закрыть: вопрос решён</button><span class="muted">Уйдут в «Закрыто». Если человек напишет снова, обращение вернётся.</span></div>'
         . '<div class="act"><span class="row"><input type="text" name="fixed_in" placeholder="0.27.0" inputmode="decimal" aria-label="Версия панели с исправлением">'
-        . '<button class="btn" type="submit" name="do" value="fixed">Исправлено в этой версии</button></span><span class="muted">Закроются сами, когда пользователь обновит панель до этой версии. Тем, кому вы ещё не ответили, уйдёт короткое сообщение «Исправлено в версии…, обновите панель».</span></div>'
+        . '<button class="btn" type="submit" name="do" value="fixed">Сделано в этой версии</button></span><span class="muted">Закроются сами, когда пользователь обновит панель до этой версии. Тем, кому вы ещё не ответили, уйдёт короткое сообщение: «Исправлено в версии…» на ошибку, «Сделано в версии…» на идею.</span></div>'
         . '<div class="act wide"><textarea name="text" rows="3" placeholder="Один ответ всем отмеченным. Каждый увидит его в своей панели, в своём обращении.">' . hub_h((string) ($_POST['text'] ?? '')) . '</textarea>'
         . '<span class="row"><button class="btn primary" type="submit" name="do" value="reply">Ответить отмеченным</button><label class="check"><input type="checkbox" name="close" value="1"> и сразу закрыть</label>'
         . '<button class="btn" type="button" id="pick-all">Отметить все в списке</button></span></div></section></form><script src="hub.js?v=' . (int) @filemtime(__DIR__ . '/hub.js') . '"></script>';

@@ -1,8 +1,9 @@
 <?php
 declare(strict_types=1);
 
-const CHART_C1 = '#00897b';
-const CHART_C2 = '#c2570c';
+// Цвета рядов задаются в оформлении (style.css) и меняются вместе с темой.
+const CHART_C1 = 'var(--chart-1)';
+const CHART_C2 = 'var(--chart-2)';
 
 /** Строки метрик за последние $range секунд: [ts, cpu, mem, load, rx, tx]. */
 function metrics_load(int $range): array
@@ -191,9 +192,9 @@ function chart_card(string $title, array $rows, array $series, string $unit, int
                 $d .= ($k ? 'L' : 'M') . $q[0] . ' ' . $q[1];
             }
             if (count($series) === 1 && count($seg) > 1) {
-                $svg .= '<path d="' . $d . 'L' . end($seg)[0] . ' ' . $y1 . 'L' . $seg[0][0] . ' ' . $y1 . 'Z" fill="' . $s['color'] . '" opacity="0.12"/>';
+                $svg .= '<path d="' . $d . 'L' . end($seg)[0] . ' ' . $y1 . 'L' . $seg[0][0] . ' ' . $y1 . 'Z" style="fill:' . $s['color'] . '" opacity="0.12"/>';
             }
-            $svg .= '<path d="' . $d . '" fill="none" stroke="' . $s['color'] . '" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>';
+            $svg .= '<path d="' . $d . '" fill="none" style="stroke:' . $s['color'] . '" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>';
         }
     }
     $svg .= '<line class="guide" x1="0" x2="0" y1="' . $y0 . '" y2="' . $y1 . '" visibility="hidden"/>';

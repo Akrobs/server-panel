@@ -388,6 +388,51 @@ function ai_ask_btn(string $question, string $cls = ''): string
     return '<a class="btn ai-ask ' . $cls . '" href="?p=ai&amp;c=new&amp;ask=' . e(rawurlencode(mb_substr(trim((string) preg_replace('/\s+/u', ' ', $question)), 0, 1200))) . '" title="Открыть ИИ-помощника с вопросом об этом пункте">Разобраться с ИИ</a>';
 }
 
+/* ---------- Вид панели: тема ---------- */
+
+/** Темы оформления. «auto» следует за настройкой системы у того, кто смотрит. */
+const THEMES = ['light' => 'Светлая', 'dark' => 'Тёмная', 'auto' => 'Как в системе'];
+
+/** Личные настройки вида лежат в каталоге данных панели по логину: права root для них не нужны. */
+function ui_prefs(): array
+{
+    $d = json_decode((string) @file_get_contents(cfg()['data_dir'] . '/ui-prefs.json'), true);
+    return is_array($d) ? $d : [];
+}
+
+/** Тема текущего пользователя: light, dark или auto. Пока человек не выбирал, панель светлая, как раньше. */
+function ui_theme(): string
+{
+    $t = (string) (ui_prefs()[(string) ($_SESSION['user'] ?? '')]['theme'] ?? 'light');
+    return isset(THEMES[$t]) ? $t : 'light';
+}
+
+function ui_theme_save(string $theme): bool
+{
+    $login = (string) ($_SESSION['user'] ?? '');
+    if ($login === '' || !isset(THEMES[$theme])) {
+        return false;
+    }
+    $all = ui_prefs();
+    $all[$login]['theme'] = $theme;
+    return @file_put_contents(cfg()['data_dir'] . '/ui-prefs.json', json_encode($all, JSON_UNESCAPED_UNICODE), LOCK_EX) !== false;
+}
+
+/**
+ * Атрибуты тега html. Выбранная тема ставится сразу, без скрипта; для «как в системе» и для страницы входа
+ * (где пользователь ещё неизвестен) тему уточняет assets/theme.js до показа страницы.
+ */
+function html_attrs(?string $theme): string
+{
+    return 'lang="ru"' . ($theme === null ? '' : ' data-theme-pref="' . $theme . '"') . ' data-theme="' . ($theme === 'dark' ? 'dark' : 'light') . '"';
+}
+
+/** Адрес файла оформления с номером версии: после обновления панели браузер не покажет страницу со старыми стилями. */
+function asset(string $name): string
+{
+    return '/assets/' . $name . '?v=' . rawurlencode(DSP_VERSION);
+}
+
 function csrf_ok(): bool
 {
     $t = $_SERVER['HTTP_X_CSRF'] ?? ($_POST['csrf'] ?? '');

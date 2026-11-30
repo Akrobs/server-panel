@@ -430,7 +430,7 @@ function page_ai(): void
             . '<input type="file" id="ai-file" multiple hidden accept="image/*,.pdf,.docx,.txt,.log,.md,.csv,.json,.conf,.cnf,.ini,.yml,.yaml,.xml,.sql,.php,.js,.css,.html,.sh,.py,.env.example">'
             . '<textarea id="ai-text" rows="1" placeholder="Спросите или поручите. Можно вставить снимок экрана или прикрепить файл" aria-label="Сообщение помощнику"></textarea>'
             . '<button class="btn primary" type="submit" id="ai-send">Отправить</button></div></form></section>';
-        echo '<script type="application/json" id="ai-data">' . json_encode($data, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_INVALID_UTF8_SUBSTITUTE) . '</script><script src="/assets/ai.js"></script>';
+        echo '<script type="application/json" id="ai-data">' . json_encode($data, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_INVALID_UTF8_SUBSTITUTE) . '</script><script src="' . asset('ai.js') . '"></script>';
         layout('ИИ-помощник', 'ai', (string) ob_get_clean());
         return;
     }
@@ -488,6 +488,6 @@ function page_ai(): void
             . '<details><summary class="muted" style="cursor:pointer">Отключить помощника</summary><p style="margin-top:12px">'
             . action_btn('danger', 'ai_forget', '', 'Удалить ключ и отключить', 'Отключить ИИ-помощника', 'Ключ будет удалён с сервера, доступ помощника к серверу выключен. Диалоги сохранятся.') . '</p></details></section>';
     }
-    echo '<script src="/assets/ai.js"></script>';
+    echo '<script src="' . asset('ai.js') . '"></script>';
     layout('ИИ-помощник', $c['configured'] ? 'ai-setup' : 'ai', (string) ob_get_clean(), $c['configured'] ? '' : 'Подключите модель, и помощник начнёт работать. <a href="?p=help#ai">Как это устроено</a>');
 }

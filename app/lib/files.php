@@ -220,6 +220,6 @@ function page_files(): void
         . 'Текстовые файлы до 1,5 МБ открываются для правки по нажатию.</p></section>';
     echo '<dialog id="fm-dlg" class="fm-dlg"><form method="dialog"><h2 id="fm-dlg-title"></h2><label><span id="fm-dlg-label"></span><input id="fm-dlg-input" autocomplete="off" required></label>'
         . '<div class="row"><button class="btn" value="cancel" type="submit" formnovalidate>Отмена</button><button class="btn primary" value="ok" type="submit">Готово</button></div></form></dialog>';
-    echo '<script src="/assets/files.js"></script>';
+    echo '<script src="' . asset('files.js') . '"></script>';
     layout('Файлы: ' . $domain, 'domains', (string) ob_get_clean());
 }

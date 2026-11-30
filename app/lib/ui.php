@@ -8,13 +8,14 @@ declare(strict_types=1);
 function render_login(?string $error): void
 {
     ?><!doctype html>
-<html lang="ru">
+<html <?= html_attrs(null) ?>>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Вход — Dewiar Server Panel</title>
 <link rel="icon" href="/assets/favicon.ico" sizes="any">
-<link rel="stylesheet" href="/assets/style.css">
+<link rel="stylesheet" href="<?= asset('style.css') ?>">
+<script src="<?= asset('theme.js') ?>"></script>
 </head>
 <body class="login-body">
 <form class="login" method="post" action="?p=login" autocomplete="off">
@@ -72,14 +73,15 @@ function layout(string $title, string $active, string $body, string $intro = '')
         }
     }
     ?><!doctype html>
-<html lang="ru">
+<html <?= html_attrs(ui_theme()) ?>>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="csrf" content="<?= e($_SESSION['csrf']) ?>">
 <title><?= e($title) ?> — Dewiar Server Panel</title>
 <link rel="icon" href="/assets/favicon.ico" sizes="any">
-<link rel="stylesheet" href="/assets/style.css">
+<link rel="stylesheet" href="<?= asset('style.css') ?>">
+<script src="<?= asset('theme.js') ?>"></script>
 </head>
 <body data-version="<?= e(DSP_VERSION) ?>">
 <?= icon_defs() ?>
@@ -92,13 +94,18 @@ function layout(string $title, string $active, string $body, string $intro = '')
     <?php endforeach; ?>
   </nav>
   <?php $fbFrom = e(rawurlencode(substr((string) preg_replace('/[^a-z0-9_]/i', '', (string) ($_GET['p'] ?? 'overview')), 0, 30))); $fbNew = fb_unread(); ?>
-  <?php if (can('viewer')): ?>
   <div class="side-tools">
+    <form method="post" action="?p=theme" class="side-theme">
+      <input type="hidden" name="csrf" value="<?= e($_SESSION['csrf']) ?>"><input type="hidden" name="back" value="<?= e('?' . (string) ($_SERVER['QUERY_STRING'] ?? '')) ?>">
+      <?php $dark = ui_theme() === 'dark'; ?>
+      <button class="btn icon-btn" type="submit" name="theme" value="<?= $dark ? 'light' : 'dark' ?>" title="<?= $dark ? 'Светлая тема' : 'Тёмная тема' ?>" aria-label="<?= $dark ? 'Включить светлую тему' : 'Включить тёмную тему' ?>"><?= icon($dark ? 'sun' : 'moon', $dark ? 'amber' : 'violet', 22) ?></button>
+    </form>
+    <?php if (can('viewer')): ?>
     <a class="btn icon-btn" href="?p=feedback&amp;new=bug&amp;from=<?= $fbFrom ?>" title="Сообщить об ошибке" aria-label="Сообщить об ошибке"><?= icon('bug', 'rose', 22) ?></a>
     <a class="btn icon-btn" href="?p=feedback&amp;new=idea&amp;from=<?= $fbFrom ?>" title="Предложить идею" aria-label="Предложить идею"><?= icon('bulb', 'amber', 22) ?></a>
     <a class="fb-new" id="fb-new" href="?p=feedback"<?= $fbNew ? '' : ' hidden' ?>>Сообщение разработчика<?= $fbNew > 1 ? ': ' . $fbNew : '' ?></a>
+    <?php endif; ?>
   </div>
-  <?php endif; ?>
   <form method="post" action="?p=logout" class="user">
     <input type="hidden" name="csrf" value="<?= e($_SESSION['csrf']) ?>">
     <span class="avatar" aria-hidden="true"><?= e(mb_strtoupper(mb_substr((string) $_SESSION['user'], 0, 1))) ?></span>
@@ -134,7 +141,7 @@ function layout(string $title, string $active, string $body, string $intro = '')
     <button class="btn primary" id="dlg-ok" type="button">Выполнить</button>
   </div>
 </dialog>
-<script src="/assets/app.js"></script>
+<script src="<?= asset('app.js') ?>"></script>
 </body>
 </html><?php
 }
@@ -207,13 +214,13 @@ function spark(array $pts): string
         $x = round($i / ($n - 1) * $w, 1);
         $y = round($h - 2 - min(1, $p[0] / $max) * ($h - 6), 1);
         if (!$p[1]) { // неудачная проверка: красная отметка, в линию времени ответа не входит
-            $fails .= '<line x1="' . $x . '" x2="' . $x . '" y1="3" y2="' . ($h - 1) . '" stroke="#c9382c" stroke-width="2" stroke-linecap="round"/>';
+            $fails .= '<line x1="' . $x . '" x2="' . $x . '" y1="3" y2="' . ($h - 1) . '" style="stroke:var(--bad-solid)" stroke-width="2" stroke-linecap="round"/>';
             continue;
         }
         $d .= ($d === '' ? 'M' : 'L') . $x . ' ' . $y;
     }
     return '<svg class="spark" viewBox="0 0 ' . $w . ' ' . $h . '" width="' . $w . '" height="' . $h . '" aria-hidden="true">' . $fails
-        . ($d === '' ? '' : '<path d="' . $d . '" fill="none" stroke="' . CHART_C1 . '" stroke-width="1.6" stroke-linejoin="round"/>') . '</svg>';
+        . ($d === '' ? '' : '<path d="' . $d . '" fill="none" style="stroke:' . CHART_C1 . '" stroke-width="1.6" stroke-linejoin="round"/>') . '</svg>';
 }
 
 /* ---------- Быстрый поиск ---------- */
@@ -256,6 +263,7 @@ function search_index(): array
         ['Проверка сайтов на вирусы', 'Безопасность', '?p=scan', 'scan', 'антивирус вредоносный код malware шелл взлом карантин заражён'],
         ['Обновление панели', 'Настройки', '?p=settings#update', 'users', 'версия обновить update'],
         ['Адрес панели: домен и HTTPS', 'Настройки', '?p=settings#domain', 'users', 'свой домен ssl сертификат панели порт'],
+        ['Оформление: светлая и тёмная тема', 'Настройки', '?p=settings#look', 'settings', 'тема тёмная темная светлая ночной режим dark оформление цвета вид'],
         ['Двухфакторный вход', 'Настройки', '?p=settings#totp', 'settings', '2fa totp код приложение google authenticator защита входа'],
         ['Журнал действий', 'Настройки', '?p=settings#audit', 'users', 'кто входил история лог аудит'],
         ['Оповещения в Telegram', 'Настройки', '?p=alerts', 'alerts', 'телеграм бот уведомления сообщения токен чат письма'],

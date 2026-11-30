@@ -14,7 +14,7 @@ curl -fsSL https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/ge
 
 ![Главная страница](docs/home.png)
 
-> **Версия 0.27.1, ранняя.** Панель работает на реальном сервере автора, но ещё не прошла широкую
+> **Версия 0.28.0, ранняя.** Панель работает на реальном сервере автора, но ещё не прошла широкую
 > проверку и независимый аудит безопасности. Она управляет сервером с правами администратора,
 > учитывайте это. Для своих сайтов панель бесплатна, условия в разделе [«Лицензия»](#лицензия).
 
@@ -153,6 +153,10 @@ curl -fsSL https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/ge
 
 ## Как это выглядит
 
+**Светлая и тёмная тема.** Переключается кнопкой в боковом меню или в «Настройках»; есть режим «как в системе». Каждый пользователь панели выбирает тему для себя.
+
+![Тёмная тема](docs/dark.png)
+
 **Сайты и сертификаты.** Карточка на каждый сайт, включая созданные в FASTPANEL. Общий сертификат продлевается один раз для всех сайтов.
 
 ![Сайты](docs/sites.png)
@@ -229,6 +233,18 @@ Google Диск, веб-почта.
   Перед этим панель показывает весь пакет. Пароли, токены, ключи и почтовые адреса из него вырезаны,
   имена сайтов можно скрыть. Файлы сайтов, базы данных и письма не отправляются никогда.
 
+## Устройство кода
+
+Панель написана без фреймворков и сборки: PHP, обычные CSS и JavaScript.
+
+- `app/public/index.php` — единая точка входа: вход, проверка прав, передача действию или разделу.
+- `app/lib/routes.php` — карта разделов: что показывает каждый адрес, какой роли он открыт, какая у него статья справки.
+- `app/lib/api.php` — действия страниц и команды помощника, которые им соответствуют.
+- `app/lib/pages_*.php` — страницы по темам; `ui.php` — общая рамка, меню и формы; `help.php` — справка.
+- `app/public/assets/style.css` — оформление. Все цвета заданы переменными в начале файла, светлая и тёмная тема отличаются только их значениями.
+- `helper/` — помощник с правами root: единственное место, где выполняются системные команды.
+- `php tools/check.php` — самопроверка перед выпуском: синтаксис, согласованность карты разделов, существование команд помощника, правило «все цвета через переменные».
+
 ## Требования
 
 Linux с systemd и доступ root по SSH. На Debian и Ubuntu установщик сам ставит недостающее: PHP для панели, nginx, curl, tar.
@@ -273,7 +289,7 @@ curl -fsSL https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/ge
 
 A minute later the installer prints the address, login and password. Everything else happens in the browser.
 
-> **Version 0.27.1, early.** The panel runs on the author's production server, but it has not yet
+> **Version 0.28.0, early.** The panel runs on the author's production server, but it has not yet
 > been widely tested or independently audited. It manages the server with administrator
 > privileges, so keep that in mind. It is free for your own sites; see [License](#license).
 
@@ -396,6 +412,10 @@ The source is available, but this is **not an open-source license**. Full text: 
 
 ## Screenshots
 
+Light and dark themes, switched with one button; each panel user picks their own.
+
+![Dark theme](docs/dark.png)
+
 ![Sites](docs/sites.png)
 ![Traffic analytics](docs/analytics.png)
 ![Security check](docs/security.png)
@@ -432,6 +452,18 @@ These services keep running on the server as before. The missing parts are on th
 - A bug report or an idea goes to the developer only when you press "Send". The panel shows the
   whole package first. Passwords, tokens, keys and e-mail addresses are stripped, site names can be
   hidden. Site files, databases and mail are never sent.
+
+## Code layout
+
+No frameworks and no build step: PHP, plain CSS and JavaScript.
+
+- `app/public/index.php` — the single entry point: login, permission check, dispatch to an action or a page.
+- `app/lib/routes.php` — the page map: what each address shows, which role may open it, which help article belongs to it.
+- `app/lib/api.php` — page actions and the helper commands they map to.
+- `app/lib/pages_*.php` — pages by topic; `ui.php` — layout, menu and forms; `help.php` — built-in help.
+- `app/public/assets/style.css` — styling. Every colour is a variable declared at the top; the light and dark themes differ only in their values.
+- `helper/` — the root helper: the only place where system commands run.
+- `php tools/check.php` — pre-release self-check: syntax, page map consistency, helper commands exist, "all colours via variables".
 
 ## Requirements
 

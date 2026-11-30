@@ -134,6 +134,14 @@ function page_settings(): void
 
     } // конец блоков администратора
 
+    $theme = ui_theme();
+    echo '<section class="panel" id="look"><h2>Оформление</h2><form method="post" action="?p=theme" class="seg theme-seg">' . csrf_field() . '<input type="hidden" name="back" value="?p=settings#look">';
+    foreach (THEMES as $id => $label) {
+        echo '<button type="submit" name="theme" value="' . $id . '"' . ($id === $theme ? ' class="on" aria-pressed="true"' : ' aria-pressed="false"') . '>' . e($label) . '</button>';
+    }
+    echo '</form><p class="muted">Выбор запоминается для вашего логина и действует на всех ваших устройствах. «Как в системе» — панель повторяет тему, выбранную на вашем компьютере или телефоне. '
+        . 'Переключить тему можно и кнопкой внизу бокового меню.</p></section>';
+
     echo '<section class="panel" id="totp"><h2>Двухфакторный вход для ' . e($me['login']) . '</h2>';
     if (!empty($base['totp'])) {
         echo '<p>При входе запрашивается код из приложения. <span class="badge ok">Включён</span></p>'

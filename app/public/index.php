@@ -75,7 +75,7 @@ if ($page !== 'api' && !can(PAGE_ROLE[$page] ?? 'viewer')) {
     layout('Нет доступа', '', '<p class="alert">У вашей роли нет доступа к этому разделу. Обратитесь к администратору панели.</p>');
     exit;
 }
-if ($method === 'POST' && !can('manager') && !in_array($page, ['logout', 'settings', 'api', 'feedback'], true) && !($page === 'files' && can_site())) {
+if ($method === 'POST' && !can('manager') && !in_array($page, ['logout', 'settings', 'api', 'feedback', 'theme'], true) && !($page === 'files' && can_site())) {
     http_response_code(403);
     layout('Только просмотр', '', '<p class="alert">Ваша роль позволяет только просматривать. Изменения может вносить менеджер или администратор.</p>');
     exit;

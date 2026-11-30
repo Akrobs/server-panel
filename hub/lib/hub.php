@@ -7,7 +7,7 @@
  */
 declare(strict_types=1);
 
-const HUB_VERSION = '1.5';
+const HUB_VERSION = '1.6';
 const HUB_GUARD = "<?php exit; __halt_compiler();\n"; // всё, что ниже этой строки, сервер не выполняет и не разбирает
 
 if (!function_exists('mb_substr')) { // на хостинге может не быть расширения mbstring
@@ -166,9 +166,11 @@ function hub_tickets_all(): array
 }
 
 /** Короткий ответ «исправлено в версии X» для тех, кому ещё не ответили. */
-function hub_fixed_text(string $ver): string
+function hub_fixed_text(string $ver, string $type = 'bug'): string
 {
-    return "Исправлено в версии $ver. Обновите панель кнопкой в «Настройках», затем повторите действие.\nЕсли не поможет, напишите здесь же.";
+    return $type === 'idea'
+        ? "Сделано в версии $ver. Обновите панель кнопкой в «Настройках».\nЕсли получилось не так, как вы ожидали, напишите здесь же."
+        : "Исправлено в версии $ver. Обновите панель кнопкой в «Настройках», затем повторите действие.\nЕсли не поможет, напишите здесь же.";
 }
 
 /** Номер версии панели в виде 0.27.0 или пустая строка. */
@@ -244,7 +246,7 @@ function hub_counts(?array $all = null): array
 function hub_reply(array $t, string $text, bool $close = false, string $fixedIn = ''): void
 {
     if ($fixedIn !== '' && $text === '' && $t['status'] === 'new' && ($t['type'] ?? '') !== 'msg') { // человеку ещё не ответили: сообщаем об исправлении
-        $text = hub_fixed_text($fixedIn);
+        $text = hub_fixed_text($fixedIn, (string) ($t['type'] ?? 'bug'));
     }
     if ($text !== '') {
         $t['messages'][] = ['from' => 'dev', 'text' => $text, 'time' => time()];

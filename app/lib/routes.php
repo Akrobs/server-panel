@@ -13,7 +13,7 @@ const PAGE_HELP = ['overview' => 'overview', 'ai' => 'ai', 'ai-setup' => 'ai', '
     'scan' => 'scan', 'settings' => 'access', 'alerts' => 'alerts', 'users' => 'users', 'feedback' => 'feedback'];
 
 /** Раздел панели => наименьшая роль, которой он открыт. Разделы, которых здесь нет, открыты с роли «Наблюдатель». */
-const PAGE_ROLE = ['help' => 'site', 'domains' => 'site', 'site' => 'site', 'files' => 'site', 'shot' => 'site', 'settings' => 'site', 'fbpoll' => 'site', 'newsite' => 'manager', 'config' => 'manager', 'apps' => 'manager', 'git' => 'manager', 'ftp' => 'manager', 'download' => 'manager',
+const PAGE_ROLE = ['help' => 'site', 'theme' => 'site', 'domains' => 'site', 'site' => 'site', 'files' => 'site', 'shot' => 'site', 'settings' => 'site', 'fbpoll' => 'site', 'newsite' => 'manager', 'config' => 'manager', 'apps' => 'manager', 'git' => 'manager', 'ftp' => 'manager', 'download' => 'manager',
     'bdownload' => 'manager', 'ai' => 'admin', 'widget' => 'admin', 'components' => 'admin', 'security' => 'admin', 'scan' => 'admin', 'alerts' => 'admin', 'cron' => 'admin', 'docker' => 'admin', 'users' => 'admin'];
 
 /** Раздел панели => функция, которая его показывает. Неизвестный раздел открывает главную страницу. */
@@ -54,6 +54,7 @@ function routes(): array
         'bdownload' => 'route_bdownload',
         'ping' => 'route_ping',
         'fbpoll' => 'route_fbpoll',
+        'theme' => 'route_theme',
     ];
 }
 
@@ -95,4 +96,17 @@ function route_fbpoll(): void
     license_check();
     $n = fb_unread(true, !empty($_GET['now']));
     echo json_encode(['unread' => $n, 'changed' => (int) ($GLOBALS['fb_changed'] ?? 0)]);
+}
+
+/** Смена темы оформления: кнопка в меню и блок «Оформление» в настройках. После сохранения возвращает на ту же страницу. */
+function route_theme(): void
+{
+    $back = (string) ($_POST['back'] ?? '');
+    if (!preg_match('/^\?p=[a-z0-9-]+(&[a-z0-9_]+=[\w.%:@+-]*)*(#[a-z0-9-]+)?$/i', $back) || strlen($back) > 200 || strpos($back, '?p=theme') === 0) {
+        $back = '?p=settings#look';
+    }
+    if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && csrf_ok()) {
+        ui_theme_save((string) ($_POST['theme'] ?? ''));
+    }
+    header('Location: ' . $back);
 }
