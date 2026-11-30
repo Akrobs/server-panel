@@ -35,8 +35,8 @@ function out(array $d, int $code = 200): void
 }
 
 $action = (string) ($_GET['a'] ?? '');
-$raw = (string) file_get_contents('php://input', false, null, 0, 800001);
-if (strlen($raw) > 800000) {
+$raw = (string) file_get_contents('php://input', false, null, 0, 1500001); // с запасом на снимок страницы
+if (strlen($raw) > 1500000) {
     out(['ok' => false, 'error' => 'Сообщение слишком большое'], 413);
 }
 $in = json_decode($raw, true);
@@ -231,11 +231,15 @@ if ($action === 'submit') {
     if (($dup = hub_ticket_same($install, $client, $text)) !== null) {
         out(['ok' => true, 'id' => $dup['id'], 'key' => $dup['key'], 'again' => true]);
     }
-    $t = ['id' => bin2hex(random_bytes(6)), 'key' => bin2hex(random_bytes(16)), 'type' => $type, 'text' => $text, 'client' => $client,
+    $shot = $type === 'bug' ? hub_shot_clean($in['shot'] ?? '') : '';
+    $t = ['id' => bin2hex(random_bytes(6)), 'key' => bin2hex(random_bytes(16)), 'type' => $type, 'text' => $text, 'client' => $client, 'shot' => $shot !== '',
         'contact' => hub_clean_text($in['contact'] ?? '', 200), 'page' => hub_clean_text($in['page'] ?? '', 200),
         'version' => hub_clean_text($in['version'] ?? '', 20), 'install' => $install,
         'diag' => is_array($in['diag'] ?? null) ? $in['diag'] : null, 'created' => time(), 'status' => 'new',
         'messages' => [], 'unread' => true, 'from' => substr(sha1(hub_client_addr()), 0, 10)];
+    if ($shot !== '') { // снимок лежит отдельно от обращения: списки обращений остаются лёгкими
+        hub_data_write((string) hub_shot_path($t['id']), ['jpeg' => $shot]);
+    }
     hub_ticket_save($t);
     hub_inbox_add((string) $t['install'], $t['id']); // чтобы панель одним запросом узнавала, где появился ответ
     $d = hub_device_find((string) $t['install']);

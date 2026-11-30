@@ -150,8 +150,14 @@ function fb_send(array &$t): array
         return [false, 'Центр обращений ещё не подключён. Скачайте пакет и передайте его разработчику любым удобным способом.'];
     }
     // lid — номер черновика: по нему центр узнаёт повторную отправку и не заводит второе обращение
-    $r = hub_call('a=submit', ['type' => $t['type'], 'text' => $t['text'], 'contact' => $t['contact'], 'page' => $t['page'],
-        'version' => DSP_VERSION, 'install' => install_id(), 'lid' => $t['lid'], 'diag' => $t['diag']], 25);
+    $body = ['type' => $t['type'], 'text' => $t['text'], 'contact' => $t['contact'], 'page' => $t['page'],
+        'version' => DSP_VERSION, 'install' => install_id(), 'lid' => $t['lid'], 'diag' => $t['diag']];
+    $shot = fb_shot_data($t);
+    // Со снимком запрос не должен превысить мегабайт: столько по умолчанию принимает nginx перед центром. Не помещается — уходит без снимка.
+    if ($shot !== null && strlen($shot) + strlen((string) json_encode($body, JSON_INVALID_UTF8_SUBSTITUTE)) < 950000) {
+        $body['shot'] = $shot;
+    }
+    $r = hub_call('a=submit', $body, 25);
     if (!$r) {
         return [false, 'Центр обращений не ответил. Обращение сохранено в панели, отправку можно повторить позже.'];
     }
@@ -293,7 +299,49 @@ function fb_unread(bool $poll = false, bool $now = false): int
 function fb_package(array $t): array
 {
     unset($t['hub_key']);
+    if (($shot = fb_shot_data($t)) !== null) {
+        $t['shot'] = $shot; // в пакете снимок лежит целиком: файл передают разработчику как есть
+    }
     return ['dewiar_report' => 1] + $t;
+}
+
+/**
+ * Снимок страницы, который браузер сделал в момент нажатия на жучка. Принимается только JPEG разумного размера;
+ * проверяется содержимое, а не заявленный тип. Возвращает двоичные данные или null.
+ */
+function fb_shot_decode(string $data): ?string
+{
+    if (!preg_match('~^data:image/jpeg;base64,([A-Za-z0-9+/]+={0,2})$~', $data, $m) || strlen($m[1]) > 700000) {
+        return null;
+    }
+    $bin = base64_decode($m[1], true);
+    if ($bin === false || strncmp($bin, "\xFF\xD8\xFF", 3) !== 0) {
+        return null;
+    }
+    $info = @getimagesizefromstring($bin);
+    return $info && $info[2] === IMAGETYPE_JPEG && $info[0] <= 4000 && $info[1] <= 4000 ? $bin : null;
+}
+
+function fb_shot_file(array $t): string
+{
+    return fb_dir() . "/{$t['lid']}.jpg";
+}
+
+/** Снимок обращения в виде data:-адреса или null, если его нет. */
+function fb_shot_data(array $t): ?string
+{
+    $bin = !empty($t['shot']) ? @file_get_contents(fb_shot_file($t)) : false;
+    return is_string($bin) && $bin !== '' ? 'data:image/jpeg;base64,' . base64_encode($bin) : null;
+}
+
+/** Миниатюра снимка на странице обращения: по нажатию открывается в полный размер. */
+function fb_shot_view(array $t): string
+{
+    if (empty($t['shot']) || !is_file(fb_shot_file($t))) {
+        return '';
+    }
+    $src = '?p=feedback&amp;shot=' . e($t['lid']);
+    return '<a class="fb-shot" href="' . $src . '" target="_blank" rel="noopener" title="Открыть снимок в полный размер"><img src="' . $src . '" alt="Снимок страницы панели" loading="lazy"></a>';
 }
 
 function page_feedback(): void
@@ -306,6 +354,18 @@ function page_feedback(): void
     $op = form_post();
     $id = (string) ($_GET['id'] ?? '');
 
+    if (isset($_GET['shot'])) {
+        $t = fb_load((string) $_GET['shot']);
+        if (!$t || !fb_visible($t) || empty($t['shot']) || !is_file(fb_shot_file($t))) {
+            http_response_code(404);
+            return;
+        }
+        header('Content-Type: image/jpeg');
+        header('X-Content-Type-Options: nosniff');
+        header('Cache-Control: private, max-age=3600');
+        readfile(fb_shot_file($t));
+        return;
+    }
     if (isset($_GET['dl']) && ($t = fb_load((string) $_GET['dl'])) && fb_visible($t)) {
         header('Content-Type: application/json; charset=utf-8');
         header('Content-Disposition: attachment; filename="dewiar-' . $t['type'] . '-' . $t['lid'] . '.json"');
@@ -337,11 +397,15 @@ function page_feedback(): void
                     return [date('c', (int) $r[0]), $r[1], $r[3], $r[4]];
                 }, perf_read(20));
             }
+            if ($type === 'bug' && ($bin = fb_shot_decode((string) ($_POST['shot'] ?? ''))) !== null) {
+                $t['shot'] = (bool) @file_put_contents(fb_shot_file($t), $bin, LOCK_EX);
+                @chmod(fb_shot_file($t), 0600);
+            }
             fb_save($t);
             header('Location: ?p=feedback&id=' . $t['lid']);
             exit;
         }
-    } elseif (in_array($op, ['send', 'save', 'savedl', 'nodiag', 'reply', 'delete', 'read'], true) && ($t = fb_load((string) ($_POST['id'] ?? ''))) && fb_visible($t)) {
+    } elseif (in_array($op, ['send', 'save', 'savedl', 'nodiag', 'noshot', 'reply', 'delete', 'read'], true) && ($t = fb_load((string) ($_POST['id'] ?? ''))) && fb_visible($t)) {
         $id = $t['lid'];
         $editable = in_array($t['status'], ['draft', 'local'], true); // пока обращение не ушло, его можно править
         $bad = null;
@@ -375,6 +439,13 @@ function page_feedback(): void
                 fb_save($t);
             }
             $result = [0, 'Диагностика убрана: уйдут только текст, версия панели и название страницы.'];
+        } elseif ($op === 'noshot') {
+            if ($editable) {
+                @unlink(fb_shot_file($t));
+                unset($t['shot']);
+                fb_save($t);
+            }
+            $result = [0, 'Снимок страницы убран.'];
         } elseif ($op === 'reply') {
             $text = trim((string) ($_POST['text'] ?? ''));
             $r = ($text !== '' && !empty($t['hub_id'])) ? hub_call('a=reply&id=' . $t['hub_id'] . '&key=' . $t['hub_key'], ['text' => mb_substr($text, 0, 6000)]) : null;
@@ -382,6 +453,7 @@ function page_feedback(): void
             fb_poll($t);
         } elseif ($op === 'delete') {
             @unlink(fb_dir() . "/{$t['lid']}.json");
+            @unlink(fb_shot_file($t));
             header('Location: ?p=feedback');
             exit;
         }
@@ -426,7 +498,8 @@ function page_feedback(): void
             $here = '?p=feedback&amp;id=' . e($t['lid']);
             $hid = csrf_field() . '<input type="hidden" name="id" value="' . e($t['lid']) . '">';
             $posted = isset($_POST['text']) && $result && $result[0] !== 0; // правка не принята: показываем то, что человек ввёл
-            echo '<form id="fb-del" method="post" action="' . $here . '" data-confirm="Удалить черновик? Текст и приложенная диагностика пропадут.">' . $hid . '<input type="hidden" name="op" value="delete"></form>'
+            echo '<form id="fb-noshot" method="post" action="' . $here . '">' . $hid . '<input type="hidden" name="op" value="noshot"></form>'
+                . '<form id="fb-del" method="post" action="' . $here . '" data-confirm="Удалить черновик? Текст и приложенная диагностика пропадут.">' . $hid . '<input type="hidden" name="op" value="delete"></form>'
                 . '<form id="fb-nodiag" method="post" action="' . $here . '">' . $hid . '<input type="hidden" name="op" value="nodiag"></form>';
             echo '<form class="panel form wide" method="post" action="' . $here . '" data-fb-draft>' . $hid . '<button type="submit" name="op" value="save" hidden></button>' . $head
                 . '<label>' . ($t['type'] === 'bug' ? 'Что пошло не так' : 'Ваша идея') . ' <span class="muted">пока обращение не отправлено, текст можно править и дополнять</span>'
@@ -434,6 +507,10 @@ function page_feedback(): void
                 . '<label>Как с вами связаться <span class="muted">необязательно: ответ и так придёт в панель</span><input name="contact" placeholder="почта или Telegram" value="' . e($posted ? (string) ($_POST['contact'] ?? '') : (string) $t['contact']) . '"></label>'
                 . '<h2 style="margin:8px 0 -8px">Что будет отправлено</h2><p>' . ($hub !== '' ? 'Сообщение уйдёт разработчику панели на <span class="mono">' . e((string) parse_url($hub, PHP_URL_HOST)) . '</span>.' : 'Центр обращений ещё не подключён: скачайте пакет и передайте его разработчику любым удобным способом.')
                 . ' Вместе с текстом отправляются версия панели и название страницы.' . ($t['diag'] ? ' Ниже — диагностика, которую вы приложили. Пароли, токены, ключи и почтовые адреса из неё вырезаны.' : ' Диагностика не приложена.') . '</p>';
+            if (($shot = fb_shot_view($t)) !== '') {
+                echo '<div class="fb-shot-row">' . $shot . '<div><b>Снимок страницы</b><p class="muted">То, что было на экране, когда вы нажали на жучка. Пароли в полях и показанные панелью ключи скрыты. Если на снимке есть лишнее, уберите его.</p>'
+                    . '<button class="btn" type="submit" form="fb-noshot">Убрать снимок</button></div></div>';
+            }
             if ($t['diag']) {
                 echo '<details><summary class="muted" style="cursor:pointer">Показать диагностику целиком (' . number_format(strlen((string) json_encode($t['diag'])) / 1024, 0, ',', ' ') . ' КБ)</summary><pre class="code" style="margin-top:10px">'
                     . e((string) json_encode($t['diag'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT | JSON_INVALID_UTF8_SUBSTITUTE)) . '</pre></details>';
@@ -444,7 +521,8 @@ function page_feedback(): void
                 . ($t['diag'] ? '<button class="btn" type="submit" form="fb-nodiag">Убрать диагностику</button>' : '')
                 . '<span class="grow"></span><button class="btn danger" type="submit" form="fb-del">Удалить</button></div></form>';
         } else {
-            echo '<section class="panel">' . $head . '<div class="bubble ' . ($mine ? 'me' : 'dev') . '">' . ($mine ? '' : '<small>Разработчик панели · ' . date('d.m.Y H:i', (int) $t['time']) . '</small>') . nl2br(e($t['text'])) . '</div>';
+            echo '<section class="panel">' . $head . '<div class="bubble ' . ($mine ? 'me' : 'dev') . '">' . ($mine ? '' : '<small>Разработчик панели · ' . date('d.m.Y H:i', (int) $t['time']) . '</small>') . nl2br(e($t['text']))
+                . (($shot = fb_shot_view($t)) !== '' ? '<div class="fb-shot-sent">' . $shot . '</div>' : '') . '</div>';
             foreach ($t['messages'] as $m) {
                 echo '<div class="bubble ' . ($m['from'] === 'dev' ? 'dev' : 'me') . '"><small>' . ($m['from'] === 'dev' ? 'Разработчик' : 'Вы') . ' · ' . date('d.m.Y H:i', (int) $m['time']) . '</small>' . nl2br(e($m['text'])) . '</div>';
             }
@@ -470,6 +548,13 @@ function page_feedback(): void
             . '<label>' . ($bug ? 'Что пошло не так' : 'Ваша идея') . '<textarea name="text" rows="6" required autofocus placeholder="' . ($bug ? 'Что вы делали, что ожидали увидеть и что получилось. Текст ошибки, если он был.' : 'Что добавить или сделать удобнее и зачем это вам.') . '">'
             . e((string) ($_POST['text'] ?? '')) . '</textarea></label>'
             . '<label>Как с вами связаться <span class="muted">необязательно: ответ и так придёт в панель</span><input name="contact" placeholder="почта или Telegram" value="' . e((string) ($_POST['contact'] ?? '')) . '"></label>';
+        if ($bug) { // блок показывает скрипт, если в момент нажатия на жучка удалось сделать снимок страницы
+            echo '<fieldset class="fb-shot-pick" data-fb-shot hidden><legend>Снимок страницы</legend>'
+                . '<label class="check"><input type="checkbox" data-shot-on checked> Приложить снимок страницы, на которой вы нажали на жучка</label>'
+                . '<img data-shot-img alt="Снимок страницы панели" title="Нажмите, чтобы увеличить">'
+                . '<span class="muted">Так разработчик увидит то же, что видели вы. Пароли в полях и показанные панелью ключи на снимке скрыты, но имена сайтов и адреса остаются. Посмотрите на снимок: если на нём есть лишнее, снимите галочку.</span>'
+                . '<input type="hidden" name="shot"></fieldset>';
+        }
         if ($admin) {
             echo '<fieldset><legend>Приложить диагностику</legend>'
                 . '<label class="check"><input type="checkbox" name="inc_diag" value="1"' . ($bug ? ' checked' : '') . '> Сведения о сервере: версии, службы, журнал панели, последние действия</label>'

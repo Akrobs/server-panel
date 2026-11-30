@@ -553,14 +553,15 @@ function tool_speed(string $phase, string $point): array
         $cmds = [];
         foreach ($points as $id => $p) {
             for ($i = 0; $i < 3; $i++) {
-                $cmds["$id:$i"] = array_merge($base, ['--max-time', '5', '-I', '-w', '%{time_connect} %{http_code}', $p[1]]);
+                $cmds["$id:$i"] = array_merge($base, ['--max-time', '5', '-I', '-w', '%{time_namelookup} %{time_connect} %{http_code}', $p[1]]);
             }
         }
         $best = [];
         foreach (tool_exec_many($cmds, 7.0) as $k => $out) {
             [$id] = explode(':', $k);
-            if (preg_match('/^([\d.]+) (\d+)/', trim($out), $m) && (int) $m[2] > 0) {
-                $best[$id] = min($best[$id] ?? 9e9, (float) $m[1] * 1000);
+            // Задержка — время установки соединения без поиска адреса в DNS: иначе медленный DNS выдаётся за медленный канал
+            if (preg_match('/^([\d.]+) ([\d.]+) (\d+)/', trim($out), $m) && (int) $m[3] > 0 && (float) $m[2] > (float) $m[1]) {
+                $best[$id] = min($best[$id] ?? 9e9, ((float) $m[2] - (float) $m[1]) * 1000);
             }
         }
         $trace = tool_exec_many(['t' => array_merge([$curl, '-s'], tool_curl_family(), ['--max-time', '5', 'https://speed.cloudflare.com/cdn-cgi/trace'])], 6.0)['t'];

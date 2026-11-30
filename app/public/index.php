@@ -15,7 +15,7 @@ foreach (['app', 'icons', 'charts', 'license', 'feedback', 'ai', 'widget', 'file
 header('X-Frame-Options: DENY');
 header('X-Content-Type-Options: nosniff');
 header('Referrer-Policy: same-origin');
-header("Content-Security-Policy: default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'");
+header("Content-Security-Policy: default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'"); // data: в картинках нужен снимку страницы для сообщения об ошибке
 
 session_boot();
 register_shutdown_function('perf_finish');

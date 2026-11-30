@@ -261,3 +261,136 @@
   });
   news.showModal();
 })();
+
+/* ---------- Снимок страницы для сообщения об ошибке ----------
+   По нажатию на жучка страница рисуется в картинку прямо в браузере: её копия вместе со стилями вкладывается
+   в SVG и переносится на холст. Наружу ничего не уходит, пока человек не отправит обращение сам;
+   перед отправкой он видит снимок и может его убрать. Пароли в полях и показанные панелью ключи в копии стираются. */
+(function () {
+  var KEY = 'dsp-shot';
+
+  function snap() {
+    return new Promise(function (done) {
+      var timer = setTimeout(function () { done(null); }, 3500);
+      function finish(v) { clearTimeout(timer); done(v); }
+      try {
+        var root = document.documentElement, w = Math.min(root.clientWidth, 1920), h = Math.min(window.innerHeight, 1400);
+        var src = document.body.querySelectorAll('*'), copy = document.body.cloneNode(true), dst = copy.querySelectorAll('*'), drop = [];
+        if (src.length !== dst.length) return finish(null);
+        var twin = new Map();
+        for (var i = 0; i < src.length; i++) {
+          var o = src[i], c = dst[i], tag = o.tagName;
+          twin.set(o, c);
+          if (/^(SCRIPT|NOSCRIPT|IFRAME|VIDEO|AUDIO|OBJECT|EMBED)$/.test(tag) || (tag === 'DIALOG' && !o.open)) { drop.push(c); continue; }
+          if (tag === 'INPUT') {
+            if (o.type === 'password' || o.classList.contains('masked') || o.type === 'hidden' || o.type === 'file') c.setAttribute('value', '');
+            else if (o.type === 'checkbox' || o.type === 'radio') { o.checked ? c.setAttribute('checked', '') : c.removeAttribute('checked'); }
+            else c.setAttribute('value', o.value);
+          } else if (tag === 'TEXTAREA') { c.textContent = o.value; }
+          else if (tag === 'OPTION') { o.selected ? c.setAttribute('selected', '') : c.removeAttribute('selected'); }
+          else if (tag === 'IMG') { // картинку внутри SVG браузер по адресу не загрузит: вкладываем её целиком
+            var data = '';
+            try {
+              if (o.complete && o.naturalWidth) {
+                var cv = document.createElement('canvas');
+                cv.width = Math.min(o.naturalWidth, 600); cv.height = Math.round(o.naturalHeight * cv.width / o.naturalWidth);
+                cv.getContext('2d').drawImage(o, 0, 0, cv.width, cv.height);
+                data = cv.toDataURL('image/jpeg', 0.7);
+              }
+            } catch (e) { data = ''; }
+            c.removeAttribute('srcset'); c.removeAttribute('loading');
+            data ? c.setAttribute('src', data) : c.removeAttribute('src');
+          } else if (o.classList.contains('secret')) { c.textContent = '••••••••'; }
+          if (i < 5000 && tag !== 'OPTION' && getComputedStyle(o).position === 'sticky') {
+            // «Липкий» блок в картинке не прилипает: ставим его туда, где он был на экране
+            var was = o.style.position, at = o.getBoundingClientRect().top;
+            o.style.position = 'static';
+            var dy = at - o.getBoundingClientRect().top;
+            o.style.position = was;
+            c.style.position = 'relative'; c.style.top = dy + 'px'; c.style.bottom = 'auto';
+          }
+        }
+        // В картинке анимации стоят на первом кадре, а он часто прозрачный. Отключаем их,
+        // а то, до чего анимация довела блок на экране, переносим в копию готовыми значениями.
+        (document.getAnimations ? document.getAnimations() : []).forEach(function (an) {
+          var ef = an.effect, el = ef && ef.target, cl = el && twin.get(el);
+          if (!cl || ef.pseudoElement || !ef.getKeyframes) return;
+          var now = getComputedStyle(el);
+          ef.getKeyframes().forEach(function (kf) {
+            Object.keys(kf).forEach(function (prop) {
+              if (/^(offset|computedOffset|easing|composite)$/.test(prop)) return;
+              var name = prop === 'cssFloat' ? 'float' : prop.replace(/[A-Z]/g, function (ch) { return '-' + ch.toLowerCase(); });
+              cl.style.setProperty(name, now.getPropertyValue(name));
+            });
+          });
+        });
+        drop.forEach(function (n) { if (n.parentNode) n.parentNode.removeChild(n); });
+        copy.style.margin = (-window.scrollY) + 'px 0 0 ' + (-window.scrollX) + 'px';
+        copy.style.width = root.scrollWidth + 'px';
+
+        var css = '';
+        for (var s = 0; s < document.styleSheets.length; s++) {
+          try { var rules = document.styleSheets[s].cssRules; for (var r = 0; r < rules.length; r++) css += rules[r].cssText + '\n'; } catch (e) {}
+        }
+        css += ':root{font-size:' + getComputedStyle(root).fontSize + '} *, *::before, *::after{animation:none !important;transition:none !important}';
+        var attrs = '';
+        for (var a = 0; a < root.attributes.length; a++) {
+          var at2 = root.attributes[a];
+          if (/^(class|data-[a-z-]+)$/.test(at2.name)) attrs += ' ' + at2.name + '="' + at2.value.replace(/[&"<>]/g, '') + '"';
+        }
+        var html = new XMLSerializer().serializeToString(copy)
+          .replace(/&#(x[0-9a-f]+|\d+);/gi, function (m, n) { var code = n[0] === 'x' || n[0] === 'X' ? parseInt(n.slice(1), 16) : parseInt(n, 10); return code < 32 && code !== 9 && code !== 10 && code !== 13 ? '' : m; })
+          .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F￾￿]/g, '');
+        var svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + w + '" height="' + h + '"' + attrs + '><style><![CDATA[' + css.replace(/\]\]>/g, '') + ']]></style>'
+          + '<foreignObject x="0" y="0" width="' + w + '" height="' + h + '">' + html + '</foreignObject></svg>';
+        if (svg.length > 4000000) return finish(null);
+
+        var img = new Image();
+        img.onerror = function () { finish(null); };
+        img.onload = function () {
+          try {
+            var k = Math.min(window.devicePixelRatio || 1, 1.5, 1600 / w), cv = document.createElement('canvas'), ctx;
+            cv.width = Math.round(w * k); cv.height = Math.round(h * k);
+            ctx = cv.getContext('2d');
+            ctx.fillStyle = getComputedStyle(document.body).backgroundColor || '#fff';
+            ctx.fillRect(0, 0, cv.width, cv.height);
+            ctx.drawImage(img, 0, 0, cv.width, cv.height);
+            var out = '', q = [0.82, 0.68, 0.52, 0.38];
+            for (var j = 0; j < q.length; j++) { out = cv.toDataURL('image/jpeg', q[j]); if (out.length <= 470000) break; }
+            finish(out.length <= 640000 && out.indexOf('data:image/jpeg') === 0 ? out : null);
+          } catch (e) { finish(null); } // браузер не разрешил прочитать холст: обращение уйдёт без снимка
+        };
+        img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+      } catch (e) { finish(null); }
+    });
+  }
+
+  // Жучок в меню: сначала снимок, потом переход к форме
+  document.addEventListener('click', function (ev) {
+    var a = ev.target.closest ? ev.target.closest('a[href*="new=bug"][href*="from="]') : null;
+    if (!a || ev.defaultPrevented || ev.button || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
+    ev.preventDefault();
+    if (a.dataset.busy) return;
+    a.dataset.busy = '1';
+    var from = (a.getAttribute('href').match(/[?&]from=([^&]*)/) || [])[1] || '';
+    snap().then(function (pic) {
+      try { pic ? sessionStorage.setItem(KEY, JSON.stringify({ pic: pic, from: decodeURIComponent(from), t: Date.now() })) : sessionStorage.removeItem(KEY); } catch (e) {}
+      location.href = a.href;
+    });
+  });
+
+  // Форма нового обращения: показываем снимок и кладём его в поле формы
+  var box = document.querySelector('[data-fb-shot]');
+  if (box) {
+    var saved = null;
+    try { saved = JSON.parse(sessionStorage.getItem(KEY) || 'null'); } catch (e) {}
+    var fromField = box.form ? box.form.querySelector('input[name="from"]') : null;
+    if (saved && saved.pic && Date.now() - saved.t < 900000 && fromField && fromField.value !== '' && fromField.value === saved.from) {
+      var on = box.querySelector('[data-shot-on]'), pic = box.querySelector('[data-shot-img]'), field = box.querySelector('input[name="shot"]');
+      pic.src = saved.pic; field.value = saved.pic; box.hidden = false;
+      on.addEventListener('change', function () { field.value = on.checked ? saved.pic : ''; pic.classList.toggle('off', !on.checked); });
+      pic.addEventListener('click', function () { pic.classList.toggle('big'); });
+    }
+  }
+  if (document.querySelector('[data-fb-draft]')) { try { sessionStorage.removeItem(KEY); } catch (e) {} } // снимок уже в черновике
+})();

@@ -125,6 +125,20 @@ function hub_package(array $t): array
     return $t;
 }
 
+if (isset($_GET['shot'])) { // снимок страницы, приложенный к обращению
+    $bin = hub_shot_load((string) $_GET['shot']);
+    if ($bin === null) {
+        http_response_code(404);
+        exit('Не найдено');
+    }
+    header('Content-Type: image/jpeg');
+    header('X-Content-Type-Options: nosniff');
+    header('Cache-Control: private, max-age=3600');
+    header('Content-Disposition: ' . (isset($_GET['save']) ? 'attachment' : 'inline') . '; filename="dewiar-snimok-' . preg_replace('/[^a-f0-9]/', '', (string) $_GET['shot']) . '.jpg"');
+    echo $bin;
+    exit;
+}
+
 if (isset($_GET['dl'])) {
     $dl = (string) $_GET['dl'];
     if ($dl === 'new' || $dl === 'open') {
@@ -144,9 +158,31 @@ if (isset($_GET['dl'])) {
         $data = hub_package($t);
         $name = 'dewiar-' . $t['type'] . '-' . $t['id'] . '.json';
     }
+    // Если к обращениям приложены снимки, отдаём один архив: файл обращений и папка со снимками.
+    $shots = [];
+    $one = isset($data['id']); // одно обращение или список
+    $list = $one ? [$data] : $data;
+    foreach ($list as $k => $x) {
+        if (!empty($x['shot']) && ($bin = hub_shot_load((string) $x['id'])) !== null) {
+            $list[$k]['shot'] = 'shots/' . $x['id'] . '.jpg';
+            $shots[$list[$k]['shot']] = $bin;
+        } else {
+            unset($list[$k]['shot']);
+        }
+    }
+    $data = $one ? $list[0] : $list;
+    $json = (string) json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT | JSON_INVALID_UTF8_SUBSTITUTE);
+    if ($shots) {
+        $zip = hub_zip([$name => $json] + $shots);
+        header('Content-Type: application/zip');
+        header('Content-Disposition: attachment; filename="' . substr($name, 0, -5) . '.zip"');
+        header('Content-Length: ' . strlen($zip));
+        echo $zip;
+        exit;
+    }
     header('Content-Type: application/json; charset=utf-8');
     header('Content-Disposition: attachment; filename="' . $name . '"');
-    echo json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT | JSON_INVALID_UTF8_SUBSTITUTE);
+    echo $json;
     exit;
 }
 
@@ -690,6 +726,7 @@ if (isset($_GET['id'])) {
         }
         if ($op === 'delete') {
             unlink((string) hub_ticket_path($t['id']));
+            @unlink((string) hub_shot_path($t['id']));
             header('Location: index.php');
             exit;
         }
@@ -754,6 +791,11 @@ if (isset($_GET['id'])) {
             . '<button class="btn" type="submit" name="op" value="fixed">Закрыть после обновления</button>' . (!empty($t['fixed_in']) ? '<button class="btn" type="submit" name="op" value="unfix">Убрать отметку</button>' : '')
             . '<span class="muted">Обращение закроется само, когда пользователь обновит панель. Если вы ему ещё не отвечали и поле ответа пустое, уйдёт короткое «Исправлено в версии…» (на идею — «Сделано в версии…»).</span></div>' : '')
         . '</form>';
+    if (!empty($t['shot']) && is_file((string) hub_shot_path($t['id']))) {
+        $src = 'index.php?shot=' . hub_h($t['id']);
+        $b .= '<div class="panel shot"><div class="row"><b>Снимок страницы</b><span class="muted">то, что было на экране пользователя, когда он нажал на жучка</span>'
+            . '<a class="btn" href="' . $src . '&amp;save=1">Скачать</a></div><a href="' . $src . '" target="_blank" rel="noopener"><img src="' . $src . '" alt="Снимок страницы панели" loading="lazy"></a></div>';
+    }
     if (!empty($t['diag'])) {
         $b .= '<details class="panel"><summary><b>Диагностика с сервера пользователя</b> <span class="muted">' . number_format(strlen((string) json_encode($t['diag'])) / 1024, 0, ',', ' ') . ' КБ</span></summary><pre>'
             . hub_h(json_encode($t['diag'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT | JSON_INVALID_UTF8_SUBSTITUTE)) . '</pre></details>';

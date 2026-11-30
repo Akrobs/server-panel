@@ -14,7 +14,7 @@ curl -fsSL https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/ge
 
 ![Главная страница](docs/home.png)
 
-> **Версия 0.30.1, ранняя.** Панель работает на реальном сервере автора, но ещё не прошла широкую
+> **Версия 0.31.0, ранняя.** Панель работает на реальном сервере автора, но ещё не прошла широкую
 > проверку и независимый аудит безопасности. Она управляет сервером с правами администратора,
 > учитывайте это. Для своих сайтов панель бесплатна, условия в разделе [«Лицензия»](#лицензия).
 
@@ -124,7 +124,7 @@ curl -fsSL https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/ge
 | **Доступ и защита** | Несколько пользователей с ролями, свой домен для панели с HTTPS, двухфакторный вход, журнал действий |
 | **Быстрый поиск** | Ctrl+K: разделы, домены, статьи справки |
 | **Обновление** | Кнопка в панели или одна команда в терминале |
-| **Ошибки и идеи** | Кнопки с жучком и лампочкой на каждой странице: сообщение разработчику с диагностикой, которую вы видите до отправки, ответ приходит прямо в панель. Разработчик может написать и первым, ответить ему можно там же |
+| **Ошибки и идеи** | Кнопки с жучком и лампочкой на каждой странице: сообщение разработчику с диагностикой и снимком страницы, которые вы видите до отправки, ответ приходит прямо в панель. Разработчик может написать и первым, ответить ему можно там же |
 
 Полный справочник встроен в панель: «Настройки» → «Справка» → «Все возможности». В каждом разделе у заголовка
 есть круглая кнопка «?»: она открывает объяснение, как пользоваться именно этим разделом.
@@ -293,7 +293,7 @@ curl -fsSL https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/ge
 
 A minute later the installer prints the address, login and password. Everything else happens in the browser.
 
-> **Version 0.30.1, early.** The panel runs on the author's production server, but it has not yet
+> **Version 0.31.0, early.** The panel runs on the author's production server, but it has not yet
 > been widely tested or independently audited. It manages the server with administrator
 > privileges, so keep that in mind. It is free for your own sites; see [License](#license).
 
@@ -392,7 +392,7 @@ The AI can be wrong, and the widget tells visitors so.
 | **Access and protection** | Multiple users with roles, your own domain for the panel with HTTPS, two-factor sign-in, action log |
 | **Quick search** | Ctrl+K: sections, domains, help articles |
 | **Updates** | A button in the panel or one command in the terminal |
-| **Bugs and ideas** | Bug and lightbulb buttons on every page: a message to the developer with diagnostics you review before sending; the reply arrives inside the panel. The developer can also write first, and you answer in the same place |
+| **Bugs and ideas** | Bug and lightbulb buttons on every page: a message to the developer with diagnostics and a page screenshot you review before sending; the reply arrives inside the panel. The developer can also write first, and you answer in the same place |
 
 ## License
 

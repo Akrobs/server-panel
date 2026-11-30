@@ -144,3 +144,6 @@ nav a .count { display: inline-block; min-width: 20px; padding: 1px 6px; margin-
 [hidden] { display: none !important; }
 .notice { padding: 11px 15px; border-radius: 14px; margin: 0 0 14px; background: #f8e6c2; color: #734a00; font-weight: 550; } .notice a { color: inherit; text-decoration: underline; }
 .alert a { color: inherit; text-decoration: underline; }
+/* Снимок страницы, приложенный к обращению */
+.shot .row { align-items: center; gap: 12px; margin-bottom: 12px; } .shot .row .btn { margin-left: auto; }
+.shot img { display: block; max-width: 100%; height: auto; border-radius: 12px; box-shadow: var(--down); }

@@ -707,3 +707,9 @@ dl.kv dt { color: var(--muted); } dl.kv dd { margin: 0; min-width: 0; }
 .tl-points li { display: flex; align-items: center; gap: 10px; font-size: .9rem; }
 .tl-points-edit { margin-top: 16px; } .tl-points-edit textarea { width: 100%; font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: .82rem; margin: 8px 0 12px; }
 .tg-api { margin-top: 16px; } .tg-api form { margin-top: 10px; }
+/* Снимок страницы в сообщении об ошибке */
+.fb-shot-pick img { display: block; width: 320px; max-width: 100%; height: auto; border-radius: 12px; box-shadow: var(--down); margin: 10px 0; cursor: zoom-in; transition: opacity .2s; }
+.fb-shot-pick img.big { width: 100%; cursor: zoom-out; } .fb-shot-pick img.off { opacity: .3; }
+.fb-shot img { display: block; width: 260px; max-width: 100%; height: auto; border-radius: 12px; box-shadow: var(--down); }
+.fb-shot-row { display: flex; gap: 18px; align-items: flex-start; flex-wrap: wrap; } .fb-shot-row p { margin: 4px 0 12px; max-width: 460px; }
+.fb-shot-sent { margin-top: 12px; }

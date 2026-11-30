@@ -7,7 +7,7 @@
  */
 declare(strict_types=1);
 
-const HUB_VERSION = '1.10';
+const HUB_VERSION = '1.11';
 const HUB_GUARD = "<?php exit; __halt_compiler();\n"; // всё, что ниже этой строки, сервер не выполняет и не разбирает
 
 if (!function_exists('mb_substr')) { // на хостинге может не быть расширения mbstring
@@ -128,7 +128,7 @@ function hub_backup_make(): string
     $it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($dir, FilesystemIterator::SKIP_DOTS));
     foreach ($it as $f) {
         $rel = substr($f->getPathname(), strlen($dir) + 1);
-        if ($f->isFile() && strpos($rel, 'rate/') !== 0 && !in_array($rel, ['rollback.php', 'backup-sent.php'], true) && $f->getSize() < 4000000) {
+        if ($f->isFile() && strpos($rel, 'rate/') !== 0 && strpos($rel, 'shots/') !== 0 && !in_array($rel, ['rollback.php', 'backup-sent.php'], true) && $f->getSize() < 4000000) {
             $files[$rel] = base64_encode((string) file_get_contents($f->getPathname()));
         }
     }
@@ -834,6 +834,52 @@ function hub_license_status(array $lic): string
         return 'paused';
     }
     return ($lic['expires'] ?? '') !== '' && strtotime($lic['expires'] . ' 23:59:59') < time() ? 'expired' : 'active';
+}
+
+/**
+ * Снимок страницы, приложенный к обращению: только JPEG разумного размера. Возвращает его в base64 или ''.
+ * Картинка проверяется по содержимому, а не по словам отправителя.
+ */
+function hub_shot_clean($data): string
+{
+    if (!is_string($data) || !preg_match('~^data:image/jpeg;base64,([A-Za-z0-9+/]+={0,2})$~', $data, $m) || strlen($m[1]) > 700000) {
+        return '';
+    }
+    $bin = base64_decode($m[1], true);
+    if ($bin === false || strncmp($bin, "\xFF\xD8\xFF", 3) !== 0) {
+        return '';
+    }
+    $info = @getimagesizefromstring($bin);
+    return $info && $info[2] === IMAGETYPE_JPEG && $info[0] <= 4000 && $info[1] <= 4000 ? $m[1] : '';
+}
+
+function hub_shot_path(string $id): ?string
+{
+    return preg_match('/^[a-f0-9]{12}$/', $id) ? hub_dir() . "/shots/$id.php" : null;
+}
+
+/** Снимок обращения в двоичном виде или null. */
+function hub_shot_load(string $id): ?string
+{
+    $p = hub_shot_path($id);
+    $d = $p && is_file($p) ? hub_data_read($p) : null;
+    $bin = is_array($d) && is_string($d['jpeg'] ?? null) ? base64_decode($d['jpeg'], true) : false;
+    return $bin !== false && $bin !== '' ? $bin : null;
+}
+
+/** Архив ZIP без сжатия из набора [имя => содержимое]: снимки уже сжаты, а зависеть от расширения zip незачем. */
+function hub_zip(array $files): string
+{
+    $body = $dir = '';
+    [$time, $date] = [(int) date('G') << 11 | (int) date('i') << 5 | (int) date('s') >> 1, ((int) date('Y') - 1980) << 9 | (int) date('n') << 5 | (int) date('j')];
+    foreach ($files as $name => $data) {
+        $name = (string) $name;
+        $data = (string) $data;
+        $head = pack('vvvvvVVVvv', 20, 0x0800, 0, $time, $date, crc32($data), strlen($data), strlen($data), strlen($name), 0);
+        $dir .= "PK\x01\x02" . pack('v', 20) . $head . pack('vvvVV', 0, 0, 0, 0, strlen($body)) . $name;
+        $body .= "PK\x03\x04" . $head . $name . $data;
+    }
+    return $body . $dir . "PK\x05\x06" . pack('vvvvVVv', 0, 0, count($files), count($files), strlen($dir), strlen($body), 0);
 }
 
 /**
