@@ -126,6 +126,17 @@ foreach (array_diff(array_unique($darkVars[1]), $defined[1]) as $v) {
     $fail("style.css: тёмная тема задаёт --$v, которой нет в светлой");
 }
 
+/* ---------- 5. «Что нового» ---------- */
+
+$version = trim((string) file_get_contents("$root/VERSION"));
+isset(CHANGELOG[$version]) || $fail("«Что нового»: нет записи о версии $version в app/lib/changelog.php");
+array_key_first(CHANGELOG) === $version || $fail('«Что нового»: запись о текущей версии должна стоять первой');
+foreach (CHANGELOG as $ver => $entry) {
+    foreach ($entry[1] as $item) {
+        isset(ICONS[$item[0]], ICON_HUES[$item[1]]) || $fail("«Что нового», версия $ver: неизвестный значок или цвет «{$item[0]}», «{$item[1]}»");
+    }
+}
+
 /* ---------- Итог ---------- */
 
 foreach ($notes as $n) {

@@ -565,3 +565,13 @@ dl.kv dt { color: var(--muted); } dl.kv dd { margin: 0; min-width: 0; }
 /* Сообщение разработчика занимает свою строку над кнопками, чтобы не сжиматься в узком меню */
 .side-tools { flex-wrap: wrap; }
 .side-tools .fb-new { order: -1; flex: 1 1 100%; text-align: center; }
+
+/* Окно «Что нового» */
+#news { width: min(620px, 94vw); max-height: 86vh; border: 0; border-radius: 22px; padding: 26px 28px 20px; background: var(--bg); color: var(--text); box-shadow: 0 30px 80px var(--pop-shadow); }
+#news::backdrop { background: var(--overlay); }
+.news-head { display: flex; align-items: center; gap: 16px; margin-bottom: 6px; } .news-head h2 { margin: 0; font-size: 1.3rem; } .news-head p { margin: 2px 0 0; }
+#news[open] { display: flex; flex-direction: column; }
+.news-body { display: grid; gap: 6px; overflow: auto; min-height: 0; padding-right: 6px; } .news-body section { padding-top: 16px; } .news-body section + section { margin-top: 10px; border-top: 1px solid var(--line); }
+.news-body h3 { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; font-size: .95rem; } .news-body h3 small { font-weight: 400; }
+.news-body ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 14px; }
+.news-body li { display: grid; grid-template-columns: 30px 1fr; gap: 14px; align-items: start; } .news-body li p { margin: 3px 0 0; color: var(--muted); font-size: .92rem; }

@@ -132,6 +132,7 @@ function layout(string $title, string $active, string $body, string $intro = '')
   <div id="help-body"></div>
   <div class="dlg-actions"><a class="btn" id="help-more" href="?p=help">Вся справка</a><button class="btn primary" id="help-close" type="button">Понятно</button></div>
 </dialog>
+<?= news_dialog(isset($_GET['news'])) ?>
 <dialog id="dlg">
   <h2 id="dlg-title"></h2>
   <p id="dlg-text"></p>
@@ -264,6 +265,7 @@ function search_index(): array
         ['Обновление панели', 'Настройки', '?p=settings#update', 'users', 'версия обновить update'],
         ['Адрес панели: домен и HTTPS', 'Настройки', '?p=settings#domain', 'users', 'свой домен ssl сертификат панели порт'],
         ['Оформление: светлая и тёмная тема', 'Настройки', '?p=settings#look', 'settings', 'тема тёмная темная светлая ночной режим dark оформление цвета вид'],
+        ['Что нового в этой версии', 'Настройки', '?p=settings&news=1', 'settings', 'что нового изменения обновление версия новости улучшения changelog'],
         ['Двухфакторный вход', 'Настройки', '?p=settings#totp', 'settings', '2fa totp код приложение google authenticator защита входа'],
         ['Журнал действий', 'Настройки', '?p=settings#audit', 'users', 'кто входил история лог аудит'],
         ['Оповещения в Telegram', 'Настройки', '?p=alerts', 'alerts', 'телеграм бот уведомления сообщения токен чат письма'],

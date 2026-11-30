@@ -102,7 +102,7 @@ function page_settings(): void
     } elseif (version_compare($latest, DSP_VERSION, '>')) {
         echo '<p>Установлена версия <b>' . e(DSP_VERSION) . '</b>, доступна <b>' . e($latest) . '</b> <span class="badge warn">Есть обновление</span></p>';
     } else {
-        echo '<p>Установлена версия <b>' . e(DSP_VERSION) . '</b> <span class="badge ok">Последняя</span></p>';
+        echo '<p>Установлена версия <b>' . e(DSP_VERSION) . '</b> <span class="badge ok">Последняя</span> <a href="?p=settings&amp;news=1">Что нового</a></p>';
     }
     $newer = $latest && version_compare($latest, DSP_VERSION, '>');
     $updText = 'Панель загрузит последнюю версию и перезапустится. Сайты не затрагиваются, логин, пароль и настройки сохраняются. Страница обновится сама, когда всё будет готово.';

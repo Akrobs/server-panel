@@ -13,7 +13,7 @@ const PAGE_HELP = ['overview' => 'overview', 'ai' => 'ai', 'ai-setup' => 'ai', '
     'scan' => 'scan', 'settings' => 'access', 'alerts' => 'alerts', 'users' => 'users', 'feedback' => 'feedback'];
 
 /** Раздел панели => наименьшая роль, которой он открыт. Разделы, которых здесь нет, открыты с роли «Наблюдатель». */
-const PAGE_ROLE = ['help' => 'site', 'theme' => 'site', 'domains' => 'site', 'site' => 'site', 'files' => 'site', 'shot' => 'site', 'settings' => 'site', 'fbpoll' => 'site', 'newsite' => 'manager', 'config' => 'manager', 'apps' => 'manager', 'git' => 'manager', 'ftp' => 'manager', 'download' => 'manager',
+const PAGE_ROLE = ['help' => 'site', 'theme' => 'site', 'news' => 'site', 'domains' => 'site', 'site' => 'site', 'files' => 'site', 'shot' => 'site', 'settings' => 'site', 'fbpoll' => 'site', 'newsite' => 'manager', 'config' => 'manager', 'apps' => 'manager', 'git' => 'manager', 'ftp' => 'manager', 'download' => 'manager',
     'bdownload' => 'manager', 'ai' => 'admin', 'widget' => 'admin', 'components' => 'admin', 'security' => 'admin', 'scan' => 'admin', 'alerts' => 'admin', 'cron' => 'admin', 'docker' => 'admin', 'users' => 'admin'];
 
 /** Раздел панели => функция, которая его показывает. Неизвестный раздел открывает главную страницу. */
@@ -55,6 +55,7 @@ function routes(): array
         'ping' => 'route_ping',
         'fbpoll' => 'route_fbpoll',
         'theme' => 'route_theme',
+        'news' => 'route_news',
     ];
 }
 
@@ -109,4 +110,12 @@ function route_theme(): void
         ui_theme_save((string) ($_POST['theme'] ?? ''));
     }
     header('Location: ' . $back);
+}
+
+/** Окно «Что нового» закрыто: запоминаем версию, чтобы не показывать его этому пользователю повторно. */
+function route_news(): void
+{
+    header('Content-Type: application/json');
+    $ok = ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && csrf_ok() && ui_pref_save('seen', DSP_VERSION);
+    echo json_encode(['ok' => $ok]);
 }

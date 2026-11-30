@@ -407,15 +407,21 @@ function ui_theme(): string
     return isset(THEMES[$t]) ? $t : 'light';
 }
 
-function ui_theme_save(string $theme): bool
+/** Сохраняет одну личную настройку текущего пользователя (тему, последнюю увиденную версию). */
+function ui_pref_save(string $key, string $value): bool
 {
     $login = (string) ($_SESSION['user'] ?? '');
-    if ($login === '' || !isset(THEMES[$theme])) {
+    if ($login === '') {
         return false;
     }
     $all = ui_prefs();
-    $all[$login]['theme'] = $theme;
+    $all[$login][$key] = $value;
     return @file_put_contents(cfg()['data_dir'] . '/ui-prefs.json', json_encode($all, JSON_UNESCAPED_UNICODE), LOCK_EX) !== false;
+}
+
+function ui_theme_save(string $theme): bool
+{
+    return isset(THEMES[$theme]) && ui_pref_save('theme', $theme);
 }
 
 /**

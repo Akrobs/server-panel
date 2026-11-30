@@ -247,3 +247,17 @@
     svg.addEventListener('mouseleave', hide);
   });
 })();
+
+// «Что нового»: окно открывается само один раз после обновления; закрытие запоминается для этого пользователя.
+(function () {
+  var news = document.getElementById('news');
+  if (!news || !news.showModal) return;
+  var meta = document.querySelector('meta[name=csrf]');
+  var close = document.getElementById('news-close');
+  if (close) close.addEventListener('click', function () { news.close(); });
+  news.addEventListener('close', function () {
+    fetch('?p=news', { method: 'POST', headers: { 'X-CSRF': meta ? meta.content : '' } });
+    if (news.dataset.manual && window.history && history.replaceState) history.replaceState(null, '', location.pathname + '?p=settings#update');
+  });
+  news.showModal();
+})();
