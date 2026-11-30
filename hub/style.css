@@ -106,3 +106,18 @@ select { font: inherit; padding: 10px 14px; border: 0; border-radius: 12px; back
 label.check { display: inline-flex; align-items: center; gap: 9px; }
 input[type=file] { padding: 8px; }
 .badge.ok, .badge.alert { padding: 4px 11px; margin: 0; border-radius: 999px; }
+/* Список с галочками: ровные отступы и строка действий */
+.list .pick { padding: 0 4px 0 8px; }
+.bar .row { gap: 10px; }
+.batch .row { gap: 14px; }
+@media (max-width: 700px) { .search { flex-wrap: wrap; } .batch .row { justify-content: flex-start; } }
+/* Сводка по обращениям: что ждёт ответа, что не решено, что закрыто */
+a.tile { color: var(--text); transition: box-shadow .15s; } a.tile:hover { text-decoration: none; box-shadow: var(--up); }
+a.tile.on { box-shadow: var(--down); }
+.tile.warn b { color: #a15c00; } .tile.info b { color: #1f4f9c; } .tile.calm b { color: var(--muted); }
+.tile.warn { background: linear-gradient(135deg, #fbf0d9, var(--bg) 70%); }
+nav a .count { display: inline-block; min-width: 20px; padding: 1px 6px; margin-left: 4px; border-radius: 999px; background: #f0c869; color: #4d3200; font-style: normal; font-size: .78rem; font-weight: 700; text-align: center; }
+.group { padding: 14px 12px 6px; font-size: .78rem; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
+.group span { display: inline-block; min-width: 20px; padding: 1px 7px; margin-left: 6px; border-radius: 999px; box-shadow: var(--down); text-align: center; letter-spacing: 0; }
+.group.g0 { color: #8a5200; } .group + .pick { border-top: 0; }
+.list .pick + .group { border-top: 1px solid #d8dee7; margin-top: 6px; }

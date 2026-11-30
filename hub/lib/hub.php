@@ -7,7 +7,7 @@
  */
 declare(strict_types=1);
 
-const HUB_VERSION = '1.3';
+const HUB_VERSION = '1.4';
 const HUB_GUARD = "<?php exit; __halt_compiler();\n"; // всё, что ниже этой строки, сервер не выполняет и не разбирает
 
 if (!function_exists('mb_substr')) { // на хостинге может не быть расширения mbstring
@@ -163,6 +163,37 @@ function hub_tickets_all(): array
         return $b['updated'] <=> $a['updated'];
     });
     return $out;
+}
+
+/**
+ * Сводка для владельца: сколько обращений ждут ответа, сколько отвечено, но не решено, сколько закрыто.
+ * wait — последнее слово за пользователем; work — ошибки и идеи, на которые ответили, но не закрыли;
+ * done — закрытые; mine — письма автора, на которые пользователь пока не отвечал (рассылка считается одним).
+ */
+function hub_counts(?array $all = null): array
+{
+    $c = ['wait' => 0, 'work' => 0, 'done' => 0, 'mine' => 0, 'bug' => 0, 'idea' => 0, 'wait_bug' => 0, 'wait_idea' => 0, 'wait_msg' => 0];
+    $bulk = [];
+    foreach ($all ?? hub_tickets_all() as $x) {
+        $type = (string) ($x['type'] ?? 'bug');
+        if ($x['status'] === 'closed') {
+            $c['done']++;
+        } elseif ($x['status'] === 'new') {
+            $c['wait']++;
+            $c['wait_' . $type] = ($c['wait_' . $type] ?? 0) + 1;
+        } elseif ($type === 'msg') {
+            if (empty($x['bulk']) || !isset($bulk[$x['bulk']])) {
+                $c['mine']++;
+            }
+            $bulk[(string) ($x['bulk'] ?? '')] = true;
+        } else {
+            $c['work']++;
+        }
+        if ($x['status'] !== 'closed' && isset($c[$type]) && $type !== 'msg') {
+            $c[$type]++;
+        }
+    }
+    return $c;
 }
 
 /* ---------- Пакетные ответы и рассылки ---------- */

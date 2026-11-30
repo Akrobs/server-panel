@@ -40,15 +40,15 @@ function hub_page(string $title, string $body, bool $nav = true): void
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
-<title><?= hub_h($title) ?> — Dewiar Hub</title>
+<?php $hubWait = $nav ? hub_counts()['wait'] : 0; ?><title><?= ($hubWait ? '(' . $hubWait . ') ' : '') . hub_h($title) ?> — Dewiar Hub</title>
 <link rel="icon" href="favicon.ico" sizes="any">
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=<?= (int) @filemtime(__DIR__ . '/style.css') ?>">
 </head>
 <body>
 <header class="top">
   <a class="brand" href="index.php"><svg class="mark" viewBox="4 4 24 24" aria-hidden="true"><rect x="4" y="4" width="24" height="24" rx="5.5" fill="#141414"/><path fill="#fff" d="M8.500 8.500H14.800V12.500H12.500V19.700H19.700V12.500H17.500V8.500H23.500V23.500H8.500Z"/></svg> Dewiar Hub</a>
   <?php if ($nav): $cur = (string) ($_GET['v'] ?? ''); $cur = $cur === 'write' ? 'devices' : (in_array($cur, ['devices', 'licenses', 'settings'], true) ? $cur : ''); ?><nav>
-  <?php foreach (['' => 'Обращения', 'devices' => 'Устройства', 'licenses' => 'Лицензии', 'settings' => 'Настройки'] as $k => $name): ?><a href="index.php<?= $k !== '' ? '?v=' . $k : '' ?>"<?= $k === $cur ? ' class="on" aria-current="page"' : '' ?>><?= $name ?></a><?php endforeach; ?>
+  <?php foreach (['' => 'Обращения', 'devices' => 'Устройства', 'licenses' => 'Лицензии', 'settings' => 'Настройки'] as $k => $name): ?><a href="index.php<?= $k !== '' ? '?v=' . $k : '' ?>"<?= $k === $cur ? ' class="on" aria-current="page"' : '' ?>><?= $name ?><?= $k === '' && $hubWait ? ' <i class="count" title="Ждут вашего ответа">' . $hubWait . '</i>' : '' ?></a><?php endforeach; ?>
   <?php if (HUB_SITE_AUTH): ?><a class="btn" href="/dashboard">← На сайт</a><?php else: ?>
   <form method="post" action="index.php?v=logout"><input type="hidden" name="csrf" value="<?= HUB_CSRF ?>"><button class="btn" type="submit">Выйти</button></form><?php endif; ?></nav><?php endif; ?>
 </header>
@@ -627,28 +627,41 @@ if (isset($_GET['id'])) {
 $all = hub_tickets_all();
 $ft = (string) ($_GET['t'] ?? '');
 $fs = (string) ($_GET['s'] ?? 'open');
-$cnt = ['new' => 0, 'bug' => 0, 'idea' => 0, 'msg' => 0];
+$cnt = hub_counts($all);
 $owners = [];
 foreach (hub_devices() as $d) {
     $owners[$d['install']] = $d['owner'];
 }
-$bulkCnt = [];
-foreach ($all as $x) {
-    $cnt['new'] += $x['status'] === 'new' ? 1 : 0;
-    if (!empty($x['bulk']) && $x['status'] === 'answered') { // рассылка считается одним сообщением, а не по числу устройств
-        if (isset($bulkCnt[$x['bulk']])) {
-            continue;
-        }
-        $bulkCnt[$x['bulk']] = true;
-    }
-    $cnt[$x['type']] += $x['status'] !== 'closed' ? 1 : 0;
-}
-$list = array_filter($all, function ($x) use ($ft, $fs) {
-    return ($ft === '' || $x['type'] === $ft) && ($fs === 'all' || ($fs === 'open' ? $x['status'] !== 'closed' : $x['status'] === $fs));
+// Порядок в списке: сначала то, что ждёт ответа, затем отвеченное, но не решённое, затем письма автора, затем закрытое
+$rank = function (array $x): int {
+    return $x['status'] === 'new' ? 0 : ($x['status'] === 'closed' ? 3 : ($x['type'] === 'msg' ? 2 : 1));
+};
+$list = array_filter($all, function ($x) use ($ft, $fs, $rank) {
+    $ok = $fs === 'all' || ($fs === 'open' && $x['status'] !== 'closed') || ($fs === 'work' && $rank($x) === 1) || $x['status'] === $fs;
+    return $ok && ($ft === '' || $x['type'] === $ft);
+});
+usort($list, function ($a, $b) use ($rank) {
+    return $rank($a) <=> $rank($b) ?: $b['updated'] <=> $a['updated'];
 });
 $link = function (string $t, string $s, string $label) use ($ft, $fs): string {
     return '<a href="index.php?t=' . $t . '&amp;s=' . $s . '"' . ($t === $ft && $s === $fs ? ' class="on"' : '') . '>' . $label . '</a>';
 };
+$tile = function (string $s, int $n, string $label, string $hint, string $cls) use ($ft, $fs): string {
+    return '<a class="stat tile ' . $cls . ($fs === $s && $ft === '' ? ' on' : '') . '" href="index.php?s=' . $s . '"><b>' . $n . '</b><span>' . $label . '</span><small>' . $hint . '</small></a>';
+};
+$parts = function (array $p): string {
+    $out = [];
+    foreach ($p as $label => $n) {
+        if ($n) {
+            $out[] = $label . ': ' . $n;
+        }
+    }
+    return implode(' · ', $out);
+};
+$tiles = '<div class="stats">'
+    . $tile('new', $cnt['wait'], 'Ждут вашего ответа', $cnt['wait'] ? $parts(['ошибки' => $cnt['wait_bug'], 'идеи' => $cnt['wait_idea'], 'ответы на письма' => $cnt['wait_msg']]) : 'всем ответили', $cnt['wait'] ? 'warn' : 'calm')
+    . $tile('work', $cnt['work'], 'Отвечено, но не решено', $cnt['work'] ? 'закройте, когда вопрос решён' : 'нерешённых нет', $cnt['work'] ? 'info' : 'calm')
+    . $tile('closed', $cnt['done'], 'Решено и закрыто', 'архив', 'calm') . '</div>';
 $q = mb_strtolower(trim((string) ($_GET['q'] ?? '')));
 if ($q !== '') {
     $list = array_filter($list, function ($x) use ($q, $owners) {
@@ -689,8 +702,9 @@ $ne = hub_data_read(hub_dir() . '/notify.php');
 $qs = ($ft !== '' ? '&amp;t=' . $ft : '') . '&amp;s=' . hub_h($fs);
 $b = ($ne ? '<p class="alert">Уведомление в Telegram (' . date('d.m H:i', (int) $ne['time']) . ') не доставлено. ' . hub_h($ne['error']) . ' <a href="index.php?v=settings">Настройки</a></p>' : '')
     . (!empty($batchErr) ? '<p class="alert">' . hub_h($batchErr) . '</p>' : '') . (isset($_GET['done']) ? '<p class="ok">Ответ отправлен в обращения: ' . (int) $_GET['done'] . '.</p>' : '')
-    . '<div class="bar"><div class="seg">' . $link('', 'open', 'Открытые') . $link('bug', 'open', 'Ошибки: ' . $cnt['bug']) . $link('idea', 'open', 'Идеи: ' . $cnt['idea']) . $link('msg', 'open', 'Мои сообщения: ' . $cnt['msg']) . $link('', 'new', 'Ждут ответа: ' . $cnt['new']) . $link('', 'all', 'Все') . '</div>'
-    . '<div class="row">' . ($cnt['new'] ? '<a class="btn" href="index.php?dl=new">Скачать все, ждущие ответа</a>' : '') . '<a class="btn" href="index.php?v=answers">Загрузить готовые ответы</a></div></div>'
+    . $tiles
+    . '<div class="bar"><div class="seg">' . $link('', 'open', 'Все открытые') . $link('bug', 'open', 'Ошибки: ' . $cnt['bug']) . $link('idea', 'open', 'Идеи: ' . $cnt['idea']) . $link('msg', 'open', 'Мои письма: ' . $cnt['mine']) . $link('', 'all', 'Все, с закрытыми') . '</div>'
+    . '<div class="row">' . ($cnt['wait'] ? '<a class="btn" href="index.php?dl=new">Скачать все, ждущие ответа</a>' : '') . '<a class="btn" href="index.php?v=answers">Загрузить готовые ответы</a></div></div>'
     . '<form class="search" method="get" action="index.php"><input type="hidden" name="t" value="' . hub_h($ft) . '"><input type="hidden" name="s" value="' . hub_h($fs) . '">'
     . '<input type="search" name="q" value="' . hub_h((string) ($_GET['q'] ?? '')) . '" placeholder="Поиск по тексту, владельцу, версии, номеру обращения"><button class="btn" type="submit">Найти</button>'
     . ($q !== '' ? '<a class="btn" href="index.php?' . ltrim($qs, '&amp;') . '">Сбросить</a>' : '') . '</form>';
@@ -699,7 +713,14 @@ if (!$list) {
 } else {
     $b .= '<form method="post" action="index.php?' . ltrim($qs, '&amp;') . '" id="batch">' . $csrf . '<input type="hidden" name="op" value="batch"><section class="panel list">';
     $bulkSeen = [];
+    $groupName = ['Ждут вашего ответа', 'Отвечено, но не решено', 'Мои письма пользователям', 'Решено и закрыто'];
+    $groupSize = array_count_values(array_map($rank, $list));
+    $prev = -1;
     foreach ($list as $x) {
+        if (($r = $rank($x)) !== $prev && count($groupSize) > 1) {
+            $b .= '<div class="group g' . $r . '">' . $groupName[$r] . ($r !== 2 ? ' <span>' . $groupSize[$r] . '</span>' : '') . '</div>';
+        }
+        $prev = $r;
         $userWrote = (bool) array_filter((array) ($x['messages'] ?? []), function ($m) {
             return ($m['from'] ?? '') === 'user';
         });
@@ -733,7 +754,7 @@ if (!$list) {
         . '<p class="muted">Отметьте галочками обращения об одном и том же, напишите ответ один раз. Каждый пользователь увидит его в своей панели, в своём обращении.</p>'
         . '<textarea name="text" rows="4" placeholder="Например: исправлено в версии 0.27.0. Обновите панель кнопкой в «Настройках» и повторите действие.">' . hub_h((string) ($_POST['text'] ?? '')) . '</textarea>'
         . '<div class="row"><button class="btn" type="button" id="pick-all">Отметить все в списке</button><label class="check"><input type="checkbox" name="close" value="1"> закрыть после ответа</label>'
-        . '<button class="btn primary" type="submit">Ответить выбранным<span id="pick-n"></span></button></div></section></form><script src="hub.js"></script>';
+        . '<button class="btn primary" type="submit">Ответить выбранным<span id="pick-n"></span></button></div></section></form><script src="hub.js?v=' . (int) @filemtime(__DIR__ . '/hub.js') . '"></script>';
 }
 hub_page('Обращения', $b . '<p class="muted">Написать первым можно из раздела «Устройства»: «Написать» в строке устройства или «Написать всем». «Скачать все, ждущие ответа» сохраняет обращения с диагностикой одним файлом для разбора; '
     . 'готовые ответы на них загружаются обратно одним файлом.</p>');
