@@ -533,9 +533,9 @@ if ($view === 'answers') {
         . '<div class="row"><button class="btn primary" type="submit">Показать, что будет отправлено</button></div></form>'
         . '<p class="muted">Это шаг 2: сюда загружается файл ответов, который вернул помощник после разбора. Сам файл обращений для разбора скачивается на странице «Обращения» (шаг 1). Перед отправкой вы увидите каждый ответ. '
         . 'В файле могут быть ответы по номерам обращений и одна рассылка всем устройствам.</p>'
-        . '<details class="panel"><summary><b>Как устроен файл ответов</b></summary><pre class="mono">' . hub_h("{\n  \"answers\": [\n    {\"id\": \"номер обращения\", \"text\": \"Текст ответа\", \"fixed_in\": \"0.27.0\"},\n    {\"id\": \"номер другого обращения\", \"text\": \"Текст ответа\", \"close\": true}\n  ],\n"
+        . '<details class="panel"><summary><b>Как устроен файл ответов</b></summary><pre class="mono">' . hub_h("{\n  \"answers\": [\n    {\"id\": \"номер обращения\", \"text\": \"Текст ответа\", \"fixed_in\": \"0.27.0\"},\n    {\"id\": \"номер другого обращения\", \"text\": \"Текст ответа\", \"open\": true}\n  ],\n"
             . "  \"broadcast\": {\"text\": \"Письмо всем устройствам\", \"below\": \"0.27.0\"}\n}") . '</pre>'
-        . '<p class="muted">Номер обращения виден в скачанном файле (поле id) и в адресе страницы обращения. «fixed_in» — версия панели с исправлением: обращение закроется само, когда пользователь обновится до неё. «close» закрывает обращение сразу. Раздел broadcast необязателен; «below» ограничивает рассылку панелями ниже указанной версии.</p></details>';
+        . '<p class="muted">Номер обращения виден в скачанном файле (поле id) и в адресе страницы обращения. После отправки ответа обращение закрывается само; если человек напишет снова, оно вернётся в «Нужен ваш ответ». «open»: true оставляет обращение открытым как напоминание. «fixed_in» — версия панели с исправлением: для обращения, оставленного открытым, это значит «закрыть, когда пользователь обновится». Раздел broadcast необязателен; «below» ограничивает рассылку панелями ниже указанной версии.</p></details>';
     if ($p === null || $p['error'] !== '') {
         hub_page('Загрузить готовые ответы', ($p ? '<p class="alert">' . hub_h($p['error']) . '</p>' : (HUB_FORM_REJECTED ? '' : '')) . '<p><a class="btn" href="index.php">← К списку</a></p>' . $form);
     }
@@ -560,7 +560,7 @@ if ($view === 'answers') {
     foreach ($p['answers'] as $a) {
         $b .= '<section class="panel">' . ($a[0]
             ? '<div class="meta"><span class="badge ' . ($a[0]['type'] === 'bug' ? 'bad' : 'info') . '">' . ['bug' => 'Ошибка', 'idea' => 'Идея', 'msg' => 'Сообщение'][$a[0]['type']] . '</span>'
-                . ($a[3] ? '<span class="badge none">закрыть после ответа</span>' : '') . ($a[4] !== '' ? '<span class="badge info">закроется после обновления до ' . hub_h($a[4]) . '</span>' : '') . '<span class="muted">' . hub_h($a[1]) . ' · панель ' . hub_h($a[0]['version'] ?: '?') . '</span></div>'
+                . ($a[3] ? '<span class="badge ok">закроется само</span>' : '<span class="badge warn">останется открытым</span>') . ($a[4] !== '' ? '<span class="badge info">закроется после обновления до ' . hub_h($a[4]) . '</span>' : '') . '<span class="muted">' . hub_h($a[1]) . ' · панель ' . hub_h($a[0]['version'] ?: '?') . '</span></div>'
                 . '<p class="muted">' . hub_h(mb_substr((string) preg_replace('/\s+/', ' ', $a[0]['text']), 0, 260)) . '…</p>'
             : '<p class="alert">Обращения ' . hub_h($a[1]) . ' нет (удалено?). Этот ответ отправлен не будет.</p>')
             . '<div class="msg dev"><div class="text">' . nl2br(hub_h($a[2])) . '</div></div></section>';
@@ -799,7 +799,7 @@ $b = ($ne ? '<p class="alert">Уведомление в Telegram (' . date('d.m 
     . '<section class="panel flow"><div class="step"><i>1</i><div><b>Скачать обращения для разбора</b><p class="muted">Файл с текстами и диагностикой. Его вы передаёте помощнику, чтобы он разобрал ошибки и подготовил ответы. Пользователям ничего не отправляется.</p>'
     . '<div class="row">' . ($cnt['wait'] ? '<a class="btn" href="index.php?dl=new">Скачать ждущие ответа: ' . $cnt['wait'] . '</a>' : '<span class="btn off">Ждущих ответа нет</span>')
     . ($cnt['work'] ? '<a class="btn" href="index.php?dl=open">Скачать все открытые: ' . ($cnt['wait'] + $cnt['work']) . '</a>' : '') . '</div></div></div>'
-    . '<div class="step"><i>2</i><div><b>Загрузить готовые ответы</b><p class="muted">Файл ответов, который вернул помощник. Вы увидите каждый ответ рядом с обращением; пользователям он уйдёт только после вашего подтверждения.</p>'
+    . '<div class="step"><i>2</i><div><b>Загрузить готовые ответы</b><p class="muted">Файл ответов, который вернул помощник. Вы увидите каждый ответ рядом с обращением; пользователям он уйдёт только после вашего подтверждения. Отвеченные обращения закроются сами.</p>'
     . '<div class="row"><a class="btn" href="index.php?v=answers">Загрузить файл ответов</a></div></div></div></section>'
     . '<form class="search" method="get" action="index.php"><input type="hidden" name="t" value="' . hub_h($ft) . '"><input type="hidden" name="s" value="' . hub_h($fs) . '">'
     . '<input type="search" name="q" value="' . hub_h((string) ($_GET['q'] ?? '')) . '" placeholder="Поиск по тексту, владельцу, версии, номеру обращения"><button class="btn" type="submit">Найти</button>'
@@ -858,7 +858,7 @@ if (!$list) {
         . '<div class="act"><span class="row"><input type="text" name="fixed_in" placeholder="0.27.0" inputmode="decimal" aria-label="Версия панели с исправлением">'
         . '<button class="btn" type="submit" name="do" value="fixed">Сделано в этой версии</button></span><span class="muted">Закроются сами, когда пользователь обновит панель до этой версии. Тем, кому вы ещё не ответили, уйдёт короткое сообщение: «Исправлено в версии…» на ошибку, «Сделано в версии…» на идею.</span></div>'
         . '<div class="act wide"><textarea name="text" rows="3" placeholder="Один ответ всем отмеченным. Каждый увидит его в своей панели, в своём обращении.">' . hub_h((string) ($_POST['text'] ?? '')) . '</textarea>'
-        . '<span class="row"><button class="btn primary" type="submit" name="do" value="reply">Ответить отмеченным</button><label class="check"><input type="checkbox" name="close" value="1"> и сразу закрыть</label>'
+        . '<span class="row"><button class="btn primary" type="submit" name="do" value="reply">Ответить отмеченным</button><label class="check"><input type="checkbox" name="close" value="1" checked> и сразу закрыть</label>'
         . '<button class="btn" type="button" id="pick-all">Отметить все в списке</button></span></div></section></form><script src="hub.js?v=' . (int) @filemtime(__DIR__ . '/hub.js') . '"></script>';
 }
 hub_page('Обращения', $b . '<details class="panel how"><summary><b>Как здесь всё устроено</b></summary>'

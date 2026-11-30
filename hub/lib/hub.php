@@ -7,7 +7,7 @@
  */
 declare(strict_types=1);
 
-const HUB_VERSION = '1.7';
+const HUB_VERSION = '1.8';
 const HUB_GUARD = "<?php exit; __halt_compiler();\n"; // всё, что ниже этой строки, сервер не выполняет и не разбирает
 
 if (!function_exists('mb_substr')) { // на хостинге может не быть расширения mbstring
@@ -374,7 +374,7 @@ function hub_devices_pick(string $below = ''): array
 
 /**
  * Разбор файла с готовыми ответами. Формат:
- * {"answers":[{"id":"…","text":"…","close":false,"fixed_in":"0.27.0"}],"broadcast":{"text":"…","below":"0.27.0"}}
+ * {"answers":[{"id":"…","text":"…","open":false,"fixed_in":"0.27.0"}],"broadcast":{"text":"…","below":"0.27.0"}}
  * Возвращает ['answers' => [[обращение|null, id, текст, закрыть, исправлено в версии]], 'broadcast' => [текст, версия, устройства]|null, 'error' => '']
  */
 function hub_answers_parse(string $json): array
@@ -388,10 +388,12 @@ function hub_answers_parse(string $json): array
         $id = is_array($a) ? (string) ($a['id'] ?? '') : '';
         $text = is_array($a) ? hub_clean_text($a['text'] ?? '', 6000) : '';
         $fixed = is_array($a) ? hub_version_clean($a['fixed_in'] ?? '') : '';
-        if ($id === '' || ($text === '' && empty($a['close']) && $fixed === '')) {
+        if ($id === '') {
             continue;
         }
-        $answers[] = [hub_ticket_load($id), $id, $text, !empty($a['close']), $fixed];
+        // Ответ из файла закрывает обращение сам: отдельно нажимать ничего не нужно.
+        // Оставить открытым можно явно: "open": true (например, если обещано сделать позже).
+        $answers[] = [hub_ticket_load($id), $id, $text, empty($a['open']), $fixed];
     }
     $bc = null;
     if (is_array($d['broadcast'] ?? null) && ($text = hub_clean_text($d['broadcast']['text'] ?? '', 6000)) !== '') {

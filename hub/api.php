@@ -102,6 +102,64 @@ if ($action === 'license') { // панель раз в сутки спрашив
     out(['ok' => true, 'status' => hub_license_status($all[$key]), 'owner' => (string) $all[$key]['owner'], 'expires' => (string) $all[$key]['expires']]);
 }
 
+if ($action === 'probe') { // панель просит взглянуть на неё снаружи: какие порты её сервера открыты из интернета
+    $key = strtoupper(trim((string) ($in['key'] ?? '')));
+    $install = substr((string) preg_replace('/[^a-f0-9]/', '', (string) ($in['install'] ?? '')), 0, 16);
+    $all = hub_licenses();
+    if (strlen($install) !== 16 || !isset($all[$key]) || (!isset($all[$key]['seen'][$install]) && ($all[$key]['install'] ?? '') !== $install)) {
+        out(['ok' => false, 'error' => 'Проверка снаружи доступна панели с действующей лицензией'], 403);
+    }
+    if (!hub_rate_ok('probe:' . $key, 30)) {
+        out(['ok' => false, 'error' => 'Слишком много проверок за час, попробуйте позже'], 429);
+    }
+    // Проверяется только тот адрес, с которого пришёл запрос: чужой адрес указать нельзя.
+    // Заголовкам о «настоящем адресе» верим, только если запрос пришёл от своего же сервера (прокси перед PHP).
+    $ip = (string) ($_SERVER['REMOTE_ADDR'] ?? '');
+    $public = function (string $a): bool {
+        return (bool) filter_var($a, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE);
+    };
+    if (!$public($ip)) {
+        $ip = trim(explode(',', (string) ($_SERVER['HTTP_X_REAL_IP'] ?? ($_SERVER['HTTP_X_FORWARDED_FOR'] ?? '')))[0]);
+    }
+    if (!$public($ip) && !getenv('DEWIAR_HUB_PROBE_LOCAL')) {
+        out(['ok' => false, 'error' => 'Не удалось определить внешний адрес сервера'], 400);
+    }
+    $ports = array_slice(array_values(array_unique(array_filter(array_map('intval', (array) ($in['ports'] ?? [])), function ($p) {
+        return $p > 0 && $p < 65536;
+    }))), 0, 24);
+    $host = strpos($ip, ':') !== false ? "[$ip]" : $ip;
+    $socks = [];
+    $open = [];
+    foreach ($ports as $p) {
+        $open[$p] = false;
+        $s = @stream_socket_client("tcp://$host:$p", $en, $es, 3, STREAM_CLIENT_CONNECT | STREAM_CLIENT_ASYNC_CONNECT);
+        if ($s) {
+            stream_set_blocking($s, false);
+            $socks[$p] = $s;
+        }
+    }
+    $until = microtime(true) + 3.0;
+    while ($socks && microtime(true) < $until) {
+        $r = null;
+        $w = array_values($socks);
+        $e = array_values($socks);
+        if (@stream_select($r, $w, $e, 0, 200000) === false) {
+            break;
+        }
+        foreach ($socks as $p => $s) {
+            if (in_array($s, $w, true) || in_array($s, $e, true)) {
+                $open[$p] = @stream_socket_get_name($s, true) !== false; // имя собеседника есть только у состоявшегося соединения
+                fclose($s);
+                unset($socks[$p]);
+            }
+        }
+    }
+    foreach ($socks as $s) {
+        fclose($s);
+    }
+    out(['ok' => true, 'ip' => $ip, 'ports' => $open, 'checked' => time()]);
+}
+
 if ($action === 'inbox') { // панель спрашивает, не написал ли ей автор
     if (!hub_rate_ok('inbox:' . hub_client_addr(), 120)) {
         out(['ok' => false, 'error' => 'Слишком много запросов'], 429);

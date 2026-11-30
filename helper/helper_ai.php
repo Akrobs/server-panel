@@ -537,7 +537,7 @@ function hub_request(): void
     $base = (string) ($in['hub'] ?? '');
     $query = (string) ($in['query'] ?? '');
     $proxy = (string) ai_cfg()['proxy'];
-    if (!preg_match(HUB_URL_RE, $base) || !preg_match('~^a=(ping|submit|thread|reply|inbox|license|license_request|license_profile)(&[a-z]+=[A-Za-z0-9]{1,64})*$~', $query)) {
+    if (!preg_match(HUB_URL_RE, $base) || !preg_match('~^a=(ping|submit|thread|reply|inbox|probe|license|license_request|license_profile)(&[a-z]+=[A-Za-z0-9]{1,64})*$~', $query)) {
         echo json_encode(['code' => 0, 'body' => '', 'error' => 'недопустимый адрес центра', 'via' => '', 'has_proxy' => $proxy !== ''], $json);
         return;
     }
