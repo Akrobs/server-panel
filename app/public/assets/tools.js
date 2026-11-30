@@ -258,44 +258,77 @@
     post('speed', { phase: 'history' }).then(function (r) { if (r.ok) draw(r.data.history); });
   }
   function phase(text, mode) { label.textContent = text; dial.dataset.mode = mode; }
+  var pointsBox = $('[data-speed-points]');
+  // Строка о точке замера: что она ответила. По ней видно, сеть виновата или сама точка.
+  function pointLine(name, what, state) {
+    if (!pointsBox) return;
+    var li = document.createElement('li');
+    li.className = 'tl-pop';
+    li.innerHTML = '<span class="tl-led ' + state + '"></span><b>' + esc(name) + '</b> <span class="muted">' + esc(what) + '</span>';
+    pointsBox.appendChild(li);
+  }
+  // Пробуем точки по очереди, пока одна не даст результат
+  function measure(kind, list, i) {
+    if (i >= list.length) return Promise.resolve(null);
+    return post('speed', { phase: kind, point: list[i].id }).then(function (r) {
+      var d = r.ok ? r.data : { mbit: null, name: list[i].name, reason: r.error };
+      var title = kind === 'down' ? 'скачивание' : 'отдача';
+      if (d.mbit != null) { pointLine(d.name, title + ' ' + d.mbit + ' Мбит/с, передано ' + d.mb + ' МБ', 'ok'); return d.mbit; }
+      pointLine(d.name, title + ': ' + d.reason, 'bad');
+      if (i + 1 < list.length) phase('Точка «' + list[i].name + '» не ответила, пробую следующую…', 'spin');
+      return measure(kind, list, i + 1);
+    });
+  }
   if (go) go.addEventListener('click', function () {
     go.disabled = true;
     ['down', 'up', 'ms'].forEach(function (k) { $('[data-kpi="' + k + '"]').textContent = '—'; });
-    var res = { down: null, up: null, ms: null };
+    if (pointsBox) pointsBox.innerHTML = '';
+    var res = { down: null, up: null, ms: null }, pts = [];
     num.dataset.v = 0; num.textContent = '0'; setDial(0, 'spin'); phase('Измеряю задержку…', 'spin');
     post('speed', { phase: 'ping' }).then(function (r) {
-      var pts = r.ok ? r.data.points : [];
+      pts = r.ok ? r.data.points : [];
       var best = pts.filter(function (p) { return p.ms != null; }).sort(function (a, b) { return a.ms - b.ms; })[0];
       res.ms = best ? best.ms : null;
       kpi('ms', res.ms, 'мс');
-      if (r.ok && r.data.ip) label.dataset.where = flag(r.data.cc) + ' ' + r.data.ip + (r.data.node ? ' · узел ' + r.data.node : '');
+      label.dataset.where = r.ok && r.data.ip ? flag(r.data.cc) + ' ' + r.data.ip + (r.data.node ? ' · узел ' + r.data.node : '') : '';
       phase('Скачивание…', 'spin');
-      return post('speed', { phase: 'down', point: 'cf' });
-    }).then(function (r) {
-      res.down = r.ok ? r.data.mbit : null;
-      if (res.down != null) return r;
-      phase('Первая точка не ответила, пробую вторую…', 'spin'); // Cloudflare доступен не из всех сетей
-      return post('speed', { phase: 'down', point: 'eu' }).then(function (r2) { res.down = r2.ok ? r2.data.mbit : null; return r2; });
-    }).then(function () {
+      return measure('down', pts, 0);
+    }).then(function (v) {
+      res.down = v;
       kpi('down', res.down, 'Мбит/с');
       if (res.down != null) { setDial(res.down, 'down'); countUp(num, res.down, 1, 1200); }
       return new Promise(function (ok) { setTimeout(ok, 1300); });
     }).then(function () {
       phase('Отдача…', 'spin');
-      return post('speed', { phase: 'up', point: 'cf' });
-    }).then(function (r) {
-      res.up = r.ok ? r.data.mbit : null;
+      return measure('up', pts.filter(function (p) { return p.up; }), 0);
+    }).then(function (v) {
+      res.up = v;
       kpi('up', res.up, 'Мбит/с');
       if (res.up != null) { setDial(res.up, 'up'); countUp(num, res.up, 1, 1200); }
       return new Promise(function (ok) { setTimeout(ok, 1500); });
     }).then(function () {
       if (res.down != null) { setDial(res.down, 'done'); countUp(num, res.down, 1, 700); }
-      phase(res.down == null ? 'Точки замера не ответили: проверьте, есть ли у сервера выход в интернет' : 'Готово' + (label.dataset.where ? ' · ' + label.dataset.where : ''), res.down == null ? '' : 'done');
+      else setDial(0, '');
+      phase(res.down == null ? 'Точки замера не дали результата. Причина по каждой точке указана ниже: это не обязательно значит, что у сервера нет интернета.'
+        : 'Готово' + (label.dataset.where ? ' · ' + label.dataset.where : ''), res.down == null ? '' : 'done');
       go.disabled = false; go.textContent = 'Измерить ещё раз';
       if (res.down == null && res.up == null) return;
       var p = { phase: 'save' };
       ['down', 'up', 'ms'].forEach(function (k) { if (res[k] != null) p[k] = res[k]; });
       post('speed', p).then(function (r) { if (r.ok) speedHistory(r.data.history); });
+    });
+  });
+  // Точки замера: показать и, если разрешено, заменить
+  var edit = $('[data-points-edit]'), ptext = $('[data-points-text]'), psave = $('[data-points-save]'), pmsg = $('[data-points-msg]');
+  if (edit) edit.addEventListener('toggle', function () {
+    if (edit.open && !ptext.dataset.loaded) post('speed', { phase: 'points' }).then(function (r) { if (r.ok) { ptext.value = r.data.text; ptext.dataset.loaded = 1; } });
+  });
+  if (psave) psave.addEventListener('click', function () {
+    psave.disabled = true;
+    post('speed', { phase: 'points-save', text: ptext.value }).then(function (r) {
+      psave.disabled = false;
+      pmsg.textContent = r.ok ? (r.data.own ? 'Сохранено. Замер пойдёт по вашим точкам.' : 'Возвращены точки по умолчанию.') : r.error;
+      if (r.ok) ptext.value = r.data.text;
     });
   });
 

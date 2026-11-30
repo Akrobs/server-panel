@@ -31,10 +31,14 @@ const TOOL_RESOLVERS = [
 /** Чёрные списки почтовых адресов (DNSBL). Спрашиваются обычным DNS-запросом. */
 const TOOL_BLACKLISTS = ['zen.spamhaus.org' => 'Spamhaus', 'bl.spamcop.net' => 'SpamCop', 'b.barracudacentral.org' => 'Barracuda', 'psbl.surriel.com' => 'PSBL', 'dnsbl-1.uceprotect.net' => 'UCEPROTECT'];
 
-/** Точки для замера скорости: [название, адрес для скачивания, адрес для отдачи или null, короткий адрес для замера задержки]. */
+/**
+ * Точки для замера скорости по умолчанию: [название, адрес для скачивания, адрес для отдачи или null, сколько потоков качать сразу].
+ * Файл качается несколькими потоками: так точнее на быстрых каналах, и размер одного запроса остаётся в пределах,
+ * которые точка разрешает (Cloudflare отказывает в запросах от 100 МБ). Список можно заменить в самом инструменте.
+ */
 const TOOL_SPEED_POINTS = [
-    'cf' => ['Cloudflare, ближайший узел', 'https://speed.cloudflare.com/__down?bytes=200000000', 'https://speed.cloudflare.com/__up', 'https://speed.cloudflare.com/__down?bytes=0'],
-    'eu' => ['Tele2, Европа', 'http://speedtest.tele2.net/100MB.zip', null, 'http://speedtest.tele2.net/1KB.zip'],
+    ['Cloudflare, ближайший узел', 'https://speed.cloudflare.com/__down?bytes=50000000', 'https://speed.cloudflare.com/__up', 4],
+    ['OVH, Франция', 'https://proof.ovh.net/files/100Mb.dat', null, 2],
 ];
 
 /** Порты для проверки снаружи: порт => [что это, 'web' | 'admin' | 'danger']. */
@@ -473,21 +477,83 @@ function tool_speed_history(?array $add = null): array
     return array_slice($h, 0, 30);
 }
 
+/** Точки замера: свои, если администратор их задал, иначе по умолчанию. */
+function tool_speed_points(): array
+{
+    $own = json_decode((string) @file_get_contents(cfg()['data_dir'] . '/speed-points.json'), true);
+    return is_array($own) && $own ? $own : TOOL_SPEED_POINTS;
+}
+
+/** Список точек из текста: строка = «Название | адрес скачивания | адрес отдачи (необязательно)». Пустой текст возвращает точки по умолчанию. */
+function tool_speed_points_save(string $text): array
+{
+    $list = [];
+    foreach (preg_split('/\R/', trim($text)) ?: [] as $line) {
+        $f = array_map('trim', explode('|', $line));
+        if ($line === '' || count($list) >= 6) {
+            continue;
+        }
+        $ok = function (string $u): bool {
+            return (bool) preg_match('~^https?://[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?(:\d{2,5})?(/[^\s"\'<>]{0,300})?$~i', $u);
+        };
+        if (count($f) < 2 || $f[0] === '' || !$ok($f[1]) || (($f[2] ?? '') !== '' && !$ok($f[2]))) {
+            throw new ToolError('Не разобрал строку: «' . mb_substr($line, 0, 80) . '». Нужно: Название | адрес файла для скачивания | адрес для отдачи (можно не указывать).');
+        }
+        $list[] = [mb_substr($f[0], 0, 60), $f[1], ($f[2] ?? '') !== '' ? $f[2] : null, 3];
+    }
+    $file = cfg()['data_dir'] . '/speed-points.json';
+    $list ? @file_put_contents($file, json_encode($list, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), LOCK_EX) : @unlink($file);
+    return tool_speed_points();
+}
+
+/** На сервере без внешнего адреса IPv6 curl идёт строго по IPv4: иначе он может выбрать адрес IPv6 и не соединиться. */
+function tool_curl_family(): array
+{
+    foreach (explode("\n", (string) @file_get_contents('/proc/net/if_inet6')) as $line) {
+        $f = preg_split('/\s+/', trim($line)) ?: [];
+        if (count($f) >= 6 && $f[3] === '00' && $f[5] !== 'lo' && !preg_match('/^f[cd]/i', $f[0])) {
+            return [];
+        }
+    }
+    return ['-4'];
+}
+
+/** Почему точка не дала результата: по кодам ответа её потоков. */
+function tool_speed_reason(array $codes): string
+{
+    $codes = array_values(array_unique(array_filter($codes)));
+    if (!$codes) {
+        return 'нет соединения за 8 секунд';
+    }
+    return 'точка отказала: код ' . implode(', ', $codes) . ($codes === [403] ? ' (запрос не принят)' : ($codes === [404] ? ' (файла больше нет)' : ''));
+}
+
 function tool_speed(string $phase, string $point): array
 {
     $curl = tool_bin('curl');
     if ($curl === null) {
         throw new ToolError('На сервере нет программы curl.');
     }
-    $pt = TOOL_SPEED_POINTS[$point] ?? TOOL_SPEED_POINTS['cf'];
-    $mbit = function (string $bytesPerSec): float {
-        return round((float) $bytesPerSec * 8 / 1e6, 1);
-    };
-    if ($phase === 'ping') { // задержка до каждой точки: три соединения, берём лучшее
+    $points = tool_speed_points();
+    $pt = $points[(int) $point] ?? $points[0];
+    $base = array_merge([$curl, '-s', '-o', '/dev/null'], tool_curl_family());
+    if ($phase === 'points') { // список точек для показа и правки
+        return ['points' => $points, 'own' => is_file(cfg()['data_dir'] . '/speed-points.json'), 'text' => implode("\n", array_map(function ($p) {
+            return $p[0] . ' | ' . $p[1] . ($p[2] !== null ? ' | ' . $p[2] : '');
+        }, $points))];
+    }
+    if ($phase === 'points-save') {
+        if (!can('admin')) {
+            throw new ToolError('Менять точки замера может только администратор.');
+        }
+        tool_speed_points_save((string) ($_POST['text'] ?? ''));
+        return tool_speed('points', '0');
+    }
+    if ($phase === 'ping') { // задержка до каждой точки: три соединения, берём лучшее; запрашиваются одни заголовки
         $cmds = [];
-        foreach (TOOL_SPEED_POINTS as $id => $p) {
+        foreach ($points as $id => $p) {
             for ($i = 0; $i < 3; $i++) {
-                $cmds["$id:$i"] = [$curl, '-s', '-o', '/dev/null', '--max-time', '5', '-w', '%{time_connect} %{http_code}', $p[3]];
+                $cmds["$id:$i"] = array_merge($base, ['--max-time', '5', '-I', '-w', '%{time_connect} %{http_code}', $p[1]]);
             }
         }
         $best = [];
@@ -497,41 +563,56 @@ function tool_speed(string $phase, string $point): array
                 $best[$id] = min($best[$id] ?? 9e9, (float) $m[1] * 1000);
             }
         }
-        $trace = tool_exec_many(['t' => [$curl, '-s', '--max-time', '5', 'https://speed.cloudflare.com/cdn-cgi/trace']], 6.0)['t'];
+        $trace = tool_exec_many(['t' => array_merge([$curl, '-s'], tool_curl_family(), ['--max-time', '5', 'https://speed.cloudflare.com/cdn-cgi/trace'])], 6.0)['t'];
         $info = [];
         foreach (explode("\n", $trace) as $line) {
             if (preg_match('/^(ip|loc|colo)=(\S+)/', $line, $m)) {
                 $info[$m[1]] = $m[2];
             }
         }
-        $points = [];
-        foreach (TOOL_SPEED_POINTS as $id => $p) {
-            $points[] = ['id' => $id, 'name' => $p[0], 'ms' => isset($best[$id]) ? round($best[$id], 1) : null, 'up' => $p[2] !== null];
+        $list = [];
+        foreach ($points as $id => $p) {
+            $list[] = ['id' => $id, 'name' => $p[0], 'ms' => isset($best[$id]) ? round($best[$id], 1) : null, 'up' => $p[2] !== null];
         }
-        return ['points' => $points, 'ip' => $info['ip'] ?? '', 'cc' => $info['loc'] ?? '', 'node' => $info['colo'] ?? ''];
+        return ['points' => $list, 'ip' => $info['ip'] ?? '', 'cc' => $info['loc'] ?? '', 'node' => $info['colo'] ?? ''];
     }
-    if ($phase === 'down') {
-        $out = tool_exec_many(['d' => [$curl, '-s', '-o', '/dev/null', '--max-time', '8', '-w', '%{speed_download} %{size_download} %{http_code}', $pt[1]]], 11.0)['d'];
-        if (!preg_match('/^([\d.]+) (\d+) (\d+)/', trim($out), $m) || (int) $m[2] < 100000) {
-            return ['mbit' => null];
+    if ($phase === 'down' || $phase === 'up') {
+        $up = $phase === 'up';
+        if ($up && $pt[2] === null) {
+            return ['mbit' => null, 'name' => $pt[0], 'reason' => 'эта точка не принимает отдачу'];
         }
-        return ['mbit' => $mbit($m[1]), 'mb' => round((int) $m[2] / 1e6, 1)];
-    }
-    if ($phase === 'up') {
-        if ($pt[2] === null) {
-            return ['mbit' => null];
+        $cmds = [];
+        if ($up) {
+            $tmp = cfg()['data_dir'] . '/speed-upload.bin';
+            if (@filesize($tmp) !== 32 * 1048576) { // файл для отдачи: 32 МБ нулей, создаётся один раз
+                $fh = @fopen($tmp, 'w');
+                $fh && ftruncate($fh, 32 * 1048576) && fclose($fh);
+            }
+            for ($i = 0; $i < 3; $i++) {
+                $cmds[$i] = array_merge($base, ['--max-time', '8', '-X', 'POST', '-H', 'Expect:', '-H', 'Content-Type: application/octet-stream', '-T', $tmp, '-w', '%{size_upload} %{time_total} %{http_code}', $pt[2]]);
+            }
+        } else {
+            for ($i = 0; $i < max(1, min(6, (int) ($pt[3] ?? 3))); $i++) {
+                $cmds[$i] = array_merge($base, ['--max-time', '8', '-w', '%{size_download} %{time_total} %{http_code}', $pt[1]]);
+            }
         }
-        $tmp = cfg()['data_dir'] . '/speed-upload.bin';
-        if (@filesize($tmp) !== 32 * 1048576) { // файл для отдачи: 32 МБ нулей, создаётся один раз
-            $fh = @fopen($tmp, 'w');
-            $fh && ftruncate($fh, 32 * 1048576) && fclose($fh);
+        $bytes = 0;
+        $time = 0.0;
+        $bad = [];
+        foreach (tool_exec_many($cmds, 11.0) as $out) {
+            if (preg_match('/^(\d+) ([\d.]+) (\d+)/', trim($out), $m)) {
+                if (in_array((int) $m[3], [200, 206], true) || ($up && (int) $m[3] >= 200 && (int) $m[3] < 300)) {
+                    $bytes += (int) $m[1];
+                    $time = max($time, (float) $m[2]);
+                } else {
+                    $bad[] = (int) $m[3];
+                }
+            }
         }
-        $out = tool_exec_many(['u' => [$curl, '-s', '-o', '/dev/null', '--max-time', '8', '-X', 'POST', '-H', 'Expect:', '-H', 'Content-Type: application/octet-stream', '-T', $tmp,
-            '-w', '%{speed_upload} %{size_upload} %{http_code}', $pt[2]]], 11.0)['u'];
-        if (!preg_match('/^([\d.]+) (\d+) (\d+)/', trim($out), $m) || (int) $m[2] < 100000) {
-            return ['mbit' => null];
+        if ($bytes < 500000 || $time <= 0) { // точка ответила отказом или ничего не передала: это не то же, что «нет интернета»
+            return ['mbit' => null, 'name' => $pt[0], 'reason' => tool_speed_reason($bad)];
         }
-        return ['mbit' => $mbit($m[1]), 'mb' => round((int) $m[2] / 1e6, 1)];
+        return ['mbit' => round($bytes * 8 / $time / 1e6, 1), 'mb' => round($bytes / 1e6, 1), 'name' => $pt[0], 'reason' => ''];
     }
     if ($phase === 'save') { // браузер сообщает итог замера, чтобы он попал в историю
         $n = function (string $k): ?float {
@@ -608,7 +689,7 @@ function route_tool(): void
                 $data = tool_trace($q);
                 break;
             case 'speed':
-                $data = tool_speed((string) ($_POST['phase'] ?? ''), (string) ($_POST['point'] ?? 'cf'));
+                $data = tool_speed((string) ($_POST['phase'] ?? ''), (string) ($_POST['point'] ?? '0'));
                 break;
             case 'outside':
                 $data = tool_outside();
@@ -616,7 +697,7 @@ function route_tool(): void
             default:
                 throw new ToolError('Неизвестный инструмент.');
         }
-        if (!($tool === 'speed' && in_array($_POST['phase'] ?? '', ['history', 'down', 'up', 'save'], true))) {
+        if (!($tool === 'speed' && in_array($_POST['phase'] ?? '', ['history', 'down', 'up', 'save', 'points'], true))) {
             audit('tools: ' . $tool, $q);
         }
         echo json_encode(['ok' => true, 'data' => $data], JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
@@ -659,7 +740,11 @@ function page_tools(): void
         . $stage('speed', '<div class="tl-speed"><div class="tl-dial" data-dial><svg viewBox="0 0 240 150" aria-hidden="true"><path class="track" d="M30 130 A90 90 0 0 1 210 130"/><path class="fill" d="M30 130 A90 90 0 0 1 210 130" pathLength="100"/></svg>'
             . '<div class="tl-dial-num"><b data-speed-num>0</b><small data-speed-unit>Мбит/с</small></div><p class="tl-dial-label" data-speed-label>Готов к замеру</p></div>'
             . '<div class="tl-speed-side"><div class="tl-kpis"><div><small>Скачивание</small><b data-kpi="down">—</b></div><div><small>Отдача</small><b data-kpi="up">—</b></div><div><small>Задержка</small><b data-kpi="ms">—</b></div></div>'
-            . '<button class="btn primary tl-go" type="button" data-speed-go>Измерить скорость</button><p class="muted">Замер идёт около 25 секунд и передаёт до 300 МБ: скачивание и отдача по 8 секунд на точку. Меряется канал сервера, а не вашего устройства.</p></div></div>')
+            . '<button class="btn primary tl-go" type="button" data-speed-go>Измерить скорость</button><p class="muted">Замер идёт до 25 секунд и передаёт до 300 МБ: скачивание и отдача несколькими потоками, не дольше 8 секунд каждое. Если первая точка откажет, панель попробует следующую. Меряется канал сервера, а не вашего устройства.</p></div></div>'
+            . '<ul class="tl-points" data-speed-points></ul><details class="tl-points-edit" data-points-edit><summary class="muted">Точки замера</summary><p class="muted">Откуда качать и куда отдавать. Публичные точки со временем закрываются или вводят ограничения: здесь их можно заменить. '
+            . 'Строка: название | адрес файла для скачивания | адрес для отдачи (необязательно). Пустое поле возвращает точки по умолчанию.</p>'
+            . '<textarea rows="4" spellcheck="false" data-points-text' . (can('admin') ? '' : ' readonly') . '></textarea>'
+            . (can('admin') ? '<div class="row"><button class="btn" type="button" data-points-save>Сохранить точки</button><span class="muted" data-points-msg></span></div>' : '<p class="muted">Менять точки может администратор.</p>') . '</details>')
         . $stage('outside', '<p>Панель просит dewiar.pro постучаться в порты этого сервера из интернета. Изнутри сервера такую проверку сделать нельзя: файрвол хостинга и роутер видны только снаружи.</p>'
             . '<p><button class="btn primary tl-go" type="button" data-outside-go>Посмотреть снаружи</button></p>')
         . $stage('trace', $form('trace', 'Домен или IP-адрес', 'Проложить путь'))

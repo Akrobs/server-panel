@@ -702,3 +702,8 @@ dl.kv dt { color: var(--muted); } dl.kv dd { margin: 0; min-width: 0; }
 @media (max-width: 860px) { .tl-speed, .tl-gen { grid-template-columns: 1fr; } .tl-row { grid-template-columns: 1fr; gap: 2px; } .tl-path li { grid-template-columns: 34px 1fr; } .tl-ms { grid-column: 2; justify-content: flex-start; } }
 /* Размеры полос задаёт скрипт через эти переменные; здесь их значения до появления данных */
 .tl-water i, .tl-ms i { --w: 0%; } .tl-hist i { --h: 0%; } .tl-ring .fill { --v: 0; }
+/* Скорость: что ответила каждая точка замера и правка списка точек */
+.tl-points { list-style: none; margin: 18px 0 0; padding: 0; display: grid; gap: 8px; } .tl-points:empty { margin: 0; }
+.tl-points li { display: flex; align-items: center; gap: 10px; font-size: .9rem; }
+.tl-points-edit { margin-top: 16px; } .tl-points-edit textarea { width: 100%; font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: .82rem; margin: 8px 0 12px; }
+.tg-api { margin-top: 16px; } .tg-api form { margin-top: 10px; }

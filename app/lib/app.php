@@ -48,7 +48,7 @@ function perf_finish(): void
 {
     $total = microtime(true) - (float) ($_SERVER['REQUEST_TIME_FLOAT'] ?? microtime(true));
     $page = (string) ($_GET['p'] ?? 'overview');
-    if ($total < 3 || in_array($page, ['api', 'download', 'bdownload', 'fbpoll', 'shot'], true) || isset($_GET['do'])) {
+    if ($total < 3 || in_array($page, ['api', 'download', 'bdownload', 'fbpoll', 'shot', 'tool'], true) || isset($_GET['do'])) {
         return; // действия и скачивания длятся долго по своей природе
     }
     $parts = array_values(array_filter((array) ($GLOBALS['perf'] ?? []), function ($x) {

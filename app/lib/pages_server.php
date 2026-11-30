@@ -441,6 +441,8 @@ function page_alerts(): void
     $op = form_post();
     if ($op === '!csrf') {
         $result = [1, 'Сессия устарела, обновите страницу'];
+    } elseif ($op === 'api' && can('admin')) {
+        $result = helper(['alerts-api'], (string) json_encode(['api' => trim((string) ($_POST['api'] ?? ''))]));
     } elseif ($op === 'connect') {
         $result = helper(['alerts-connect'], (string) json_encode(['token' => trim((string) ($_POST['token'] ?? ''))]));
     } elseif ($op === 'save') {
@@ -491,6 +493,15 @@ function page_alerts(): void
     } else {
         echo '<h2>Подключить Telegram</h2><ol class="steps"><li>В Telegram откройте <a href="https://t.me/BotFather" target="_blank" rel="noopener"><b>@BotFather</b></a>, отправьте <span class="mono">/newbot</span> и придумайте боту имя. В ответ придёт токен.</li>'
             . '<li>Откройте созданного бота и нажмите <b>«Запустить»</b>.</li><li>Вставьте токен сюда и нажмите «Подключить».</li></ol>' . $connect('Подключить', true);
+    }
+    if (can('admin')) {
+        $api = (string) ($c['api'] ?? '');
+        echo '<details class="tg-api"' . ($api !== '' ? ' open' : '') . '><summary class="muted">Telegram недоступен с сервера' . ($api !== '' ? ' · используется посредник' : '') . '</summary>'
+            . '<form method="post" action="?p=alerts" class="form" autocomplete="off">' . csrf_field() . '<input type="hidden" name="op" value="api">'
+            . '<p class="muted">У части хостингов адрес api.telegram.org закрыт. Тогда укажите адрес сервера-посредника, который передаёт запросы в Telegram: свой обратный прокси или готовый сервис. '
+            . 'Панель будет обращаться к нему теми же запросами: <span class="mono">адрес/bot&lt;токен&gt;/sendMessage</span>. Посредник видит токен бота и тексты оповещений, поэтому используйте только тот, которому доверяете.</p>'
+            . '<label>Адрес API Telegram<input name="api" type="text" value="' . e($api) . '" placeholder="https://api.telegram.org" spellcheck="false" style="max-width:420px"></label>'
+            . '<div class="row"><button class="btn" type="submit">Сохранить адрес</button><span class="muted">Пустое поле — обращаться к Telegram напрямую.</span></div></form></details>';
     }
     echo '</section>';
 

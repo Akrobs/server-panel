@@ -2254,25 +2254,67 @@ function alerts_cfg(): array
     return $c;
 }
 
+/**
+ * Адрес API Telegram. По умолчанию api.telegram.org; там, где он недоступен, владелец указывает адрес посредника,
+ * который принимает те же запросы (https://посредник/bot<токен>/метод) и передаёт их в Telegram.
+ */
+function tg_base(): string
+{
+    $b = rtrim((string) (alerts_cfg()['api'] ?? ''), '/');
+    return $b !== '' ? $b : 'https://api.telegram.org';
+}
+
+/** Сохраняет адрес API Telegram. Если бот уже подключён, сначала проверяет, что через новый адрес он отвечает. */
+function alerts_api(): void
+{
+    $in = json_decode((string) stream_get_contents(STDIN), true) ?: [];
+    $api = rtrim(trim((string) ($in['api'] ?? '')), '/');
+    if ($api !== '' && !preg_match('~^https://[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?(:\d{2,5})?(/[A-Za-z0-9._\~/-]{0,200})?$~i', $api)) {
+        fail('Адрес должен начинаться с https:// и вести на сервер-посредник, например https://tg.example.com. По http токен бота был бы виден в пути.');
+    }
+    $c = alerts_cfg();
+    $old = (string) ($c['api'] ?? '');
+    $c['api'] = $api;
+    file_put_contents(ALERT_CFG, json_encode($c, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), LOCK_EX);
+    chmod(ALERT_CFG, 0600);
+    $ok = true;
+    if ($c['token'] !== '') {
+        [$ok, $me] = tg_call($c['token'], 'getMe', []);
+        if (!$ok && $api !== '') {
+            $c['api'] = $old; // новый адрес не работает: возвращаем прежний, чтобы оповещения не замолчали
+            file_put_contents(ALERT_CFG, json_encode($c, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), LOCK_EX);
+            fail('Через этот адрес бот не отвечает, прежний адрес оставлен. Ответ: ' . (is_string($me) ? $me : 'нет'));
+        }
+    }
+    if ($api === '') { // возврат к прямому адресу сохраняется всегда, даже если Telegram сейчас не отвечает
+        echo 'Панель обращается к Telegram напрямую: api.telegram.org.', $ok ? '' : ' Сейчас бот по этому адресу не отвечает.', "\n";
+    } else {
+        echo "Панель обращается к Telegram через $api.", $c['token'] !== '' ? ' Бот ответил.' : '', "\n";
+    }
+}
+
 function tg_call(string $token, string $method, array $params): array
 {
+    $base = tg_base();
     $http = ['method' => 'POST', 'timeout' => 10, 'ignore_errors' => true,
         'header' => "Content-Type: application/x-www-form-urlencoded\r\n", 'content' => http_build_query($params)];
     $d = null;
     // Вторая попытка идёт строго по IPv4: на серверах с неработающим IPv6 первая может зависнуть.
     foreach ([[], ['socket' => ['bindto' => '0:0']]] as $extra) {
-        $raw = @file_get_contents("https://api.telegram.org/bot$token/$method", false, stream_context_create(['http' => $http] + $extra));
+        $raw = @file_get_contents("$base/bot$token/$method", false, stream_context_create(['http' => $http] + $extra));
         $d = json_decode((string) $raw, true);
         if (is_array($d)) {
             break;
         }
     }
     if (!is_array($d) && function_exists('ai_cfg') && ($proxy = (string) ai_cfg()['proxy']) !== '') { // Telegram недоступен напрямую: пробуем через прокси
-        [$code, $resp] = ai_http('POST', "https://api.telegram.org/bot$token/$method", [], (string) json_encode($params, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE), $proxy, 15);
+        [$code, $resp] = ai_http('POST', "$base/bot$token/$method", [], (string) json_encode($params, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE), $proxy, 15);
         $d = $code !== 0 ? json_decode($resp, true) : null;
     }
     if (!is_array($d)) {
-        return [false, 'Нет связи с api.telegram.org. Проверьте, что сервер может выходить в интернет и Telegram не заблокирован. Если он заблокирован, укажите прокси в разделе «ИИ-помощник» → «Подключение».'];
+        return [false, $base === 'https://api.telegram.org'
+            ? 'Нет связи с api.telegram.org. Проверьте, что сервер может выходить в интернет. Если Telegram у хостинга закрыт, укажите адрес посредника: «Оповещения» → «Telegram недоступен с сервера».'
+            : 'Нет связи с посредником ' . parse_url($base, PHP_URL_HOST) . '. Проверьте адрес и что посредник работает и пускает этот сервер.'];
     }
     return [!empty($d['ok']), !empty($d['ok']) ? ($d['result'] ?? []) : (string) ($d['description'] ?? 'ошибка Telegram')];
 }
@@ -3184,7 +3226,7 @@ switch ($cmd) {
                 return (bool) preg_match('/^[^\s@]+@[^\s@]+$/', $l);
             })), 0, 300);
         }
-        echo json_encode(['enabled' => $c['enabled'], 'has_token' => $c['token'] !== '', 'chat_id' => $c['chat_id'], 'bot' => (string) ($c['bot'] ?? ''), 'chat_name' => (string) ($c['chat_name'] ?? ''), 'rules' => $c['rules'],
+        echo json_encode(['enabled' => $c['enabled'], 'has_token' => $c['token'] !== '', 'api' => (string) ($c['api'] ?? ''), 'chat_id' => $c['chat_id'], 'bot' => (string) ($c['bot'] ?? ''), 'chat_name' => (string) ($c['chat_name'] ?? ''), 'rules' => $c['rules'],
             'mailboxes' => $c['mailboxes'], 'all_mailboxes' => $boxes,
             'last' => $st['last'] ?? 0, 'last_error' => $st['last_error'] ?? '', 'active' => array_column($st['keys'] ?? [], 'text')], JSON_UNESCAPED_UNICODE);
         break;
@@ -3196,6 +3238,9 @@ switch ($cmd) {
         break;
     case 'alerts-connect':
         alerts_connect();
+        break;
+    case 'alerts-api':
+        alerts_api();
         break;
     case 'alerts-disconnect':
         alerts_disconnect();

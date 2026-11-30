@@ -25,6 +25,7 @@ const AI_PROVIDERS = [
     'xai'        => ['xAI (Grok)', 'https://api.x.ai/v1', 'openai', '/^xai-/'],
     'deepseek'   => ['DeepSeek', 'https://api.deepseek.com/v1', 'openai', '/^sk-[a-f0-9]{32}$/'],
     'mistral'    => ['Mistral', 'https://api.mistral.ai/v1', 'openai', null],
+    'opencode'   => ['OpenCode Zen', 'https://opencode.ai/zen/v1', 'openai', null],
     'custom'     => ['Свой сервер (vLLM, Ollama, LM Studio)', '', 'openai', null],
 ];
 
