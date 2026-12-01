@@ -321,23 +321,100 @@ if ($view === 'devices') {
     $b .= '<div class="cols">' . $bars('Страны', $byCountry) . $bars('Версии панели', $byVersion) . $bars('Системы', $byOs) . '</div>';
 
     $names = ['active' => ['ok', 'Действует'], 'revoked' => ['bad', 'Заблокирована'], 'expired' => ['warn', 'Истекла'], 'paused' => ['warn', 'Приостановлена'], 'pending' => ['info', 'Ждёт одобрения']];
-    $b .= '<section class="panel"><h2>Устройства</h2>';
+
+    // Список: поиск, отбор, порядок и листание. Сводка и карта выше всегда считаются по всем устройствам.
+    $q = mb_strtolower(trim((string) ($_GET['q'] ?? '')));
+    $f = (string) ($_GET['f'] ?? '');
+    $o = (string) ($_GET['o'] ?? '');
+    $latest = $byVersion ? (string) array_key_first($byVersion) : '';
+    $osName = function (array $d): string {
+        return trim((string) preg_replace('~\s*\(.*$|\s+LTS$|GNU/Linux\s*~', '', (string) $d['os'])) ?: '?';
+    };
+    $filters = ['' => ['Все', null], 'on' => ['На связи', function ($d) use ($active) {
+        return $active($d);
+    }], 'off' => ['Пропали', function ($d) use ($active) {
+        return !$active($d);
+    }], 'old' => ['Старая версия', function ($d) use ($latest) {
+        return $latest !== '' && version_compare((string) ($d['version'] ?: '0'), $latest, '<');
+    }], 'ai' => ['С ИИ', function ($d) {
+        return (bool) $d['ai'];
+    }], 'tg' => ['С Telegram', function ($d) {
+        return (bool) $d['tg'];
+    }], 'named' => ['Представились', function ($d) {
+        return $d['owner'] !== '';
+    }]];
+    $f = isset($filters[$f]) ? $f : '';
+    $rows = [];
+    $fcount = array_fill_keys(array_keys($filters), 0);
+    foreach ($dev as $d) {
+        $place = hub_tz_place((string) $d['tz']);
+        $d['_country'] = $place ? hub_country($place[0]) : '';
+        if ($q !== '' && mb_strpos(mb_strtolower(implode(' ', [$d['owner'], $d['contact'], $d['install'], $d['_country'], $d['tz'], $d['version'], $osName($d), 'php ' . $d['php']])), $q) === false) {
+            continue;
+        }
+        foreach ($filters as $k => $flt) {
+            $fcount[$k] += $flt[1] === null || $flt[1]($d) ? 1 : 0;
+        }
+        if ($filters[$f][1] === null || $filters[$f][1]($d)) {
+            $rows[] = $d;
+        }
+    }
+    $orders = ['seen' => ['На связи', function ($a, $b) {
+        return $b['time'] <=> $a['time'];
+    }], 'first' => ['Первый запуск', function ($a, $b) {
+        return $b['first'] <=> $a['first'];
+    }], 'sites' => ['Сайтов', function ($a, $b) {
+        return [(int) $b['sites'], $b['time']] <=> [(int) $a['sites'], $a['time']];
+    }], 'ver' => ['Панель', function ($a, $b) {
+        return version_compare((string) ($b['version'] ?: '0'), (string) ($a['version'] ?: '0')) ?: $b['time'] <=> $a['time'];
+    }], 'owner' => ['Владелец', function ($a, $b) {
+        return [$a['owner'] === '', mb_strtolower($a['owner']), -$a['time']] <=> [$b['owner'] === '', mb_strtolower($b['owner']), -$b['time']];
+    }]];
+    $o = isset($orders[$o]) ? $o : 'seen';
+    usort($rows, $orders[$o][1]);
+    $url = function (array $over = []) use ($q, $f, $o): string {
+        $p = array_filter($over + ['q' => $q, 'f' => $f, 'o' => $o === 'seen' ? '' : $o], function ($v) {
+            return $v !== '';
+        });
+        return 'index.php?v=devices' . ($p ? '&amp;' . hub_h(http_build_query($p)) : '');
+    };
+    $per = 20;
+    $pages = max(1, (int) ceil(count($rows) / $per));
+    $pg = max(1, min($pages, (int) ($_GET['pg'] ?? 1)));
+    $head = function (string $key, string $label) use ($o, $url): string {
+        return '<a href="' . $url(['o' => $key === 'seen' ? '' : $key]) . '#list" class="sort' . ($o === $key ? ' on' : '') . '" title="Упорядочить по этому столбцу">' . $label . ($o === $key ? ' ↓' : '') . '</a>';
+    };
+
+    $b .= '<section class="panel" id="list"><div class="bar" style="margin-bottom:14px"><h2 style="margin:0">Устройства</h2><a class="btn small" href="index.php?v=write&amp;to=all">Написать всем</a></div>';
     if (!$dev) {
         $b .= '<p class="muted">Установок пока нет. Панель появляется здесь при первом запуске.</p>';
     } else {
-        $b .= '<div class="scroll"><table class="dev"><thead><tr><th>Владелец</th><th>Где</th><th>Панель</th><th>Система</th><th>Сайтов</th><th>Включено</th><th>Первый запуск</th><th>На связи</th><th>Лицензия</th><th><a class="btn small" href="index.php?v=write&amp;to=all">Написать всем</a></th></tr></thead><tbody>';
-        foreach (array_slice($dev, 0, 500) as $d) {
-            $place = hub_tz_place((string) $d['tz']);
-            $st = $names[$d['status']];
-            $b .= '<tr' . ($active($d) ? '' : ' class="off"') . '><td><a href="index.php?v=licenses#k' . substr(md5($d['key']), 0, 8) . '"><b>' . hub_h($d['owner'] !== '' ? $d['owner'] : 'не представился') . '</b></a>'
-                . ($d['contact'] !== '' ? '<small>' . hub_h($d['contact']) . '</small>' : '') . '<small class="mono">' . hub_h(substr($d['install'], 0, 8)) . '</small></td>'
-                . '<td>' . ($place ? hub_h(hub_country($place[0])) . '<small>' . hub_h((string) $d['tz']) . '</small>' : '<span class="muted">—</span>') . '</td>'
-                . '<td>' . hub_h($d['version'] ?: '?') . '</td><td>' . hub_h(trim((string) preg_replace('~\s*\(.*$|\s+LTS$|GNU/Linux\s*~', '', (string) $d['os'])) ?: '?') . ($d['php'] !== '' ? '<small>PHP ' . hub_h($d['php']) . '</small>' : '') . '</td><td>' . (int) $d['sites'] . '</td>'
-                . '<td>' . ($d['ai'] ? '<span class="badge info">ИИ</span> ' : '') . ($d['tg'] ? '<span class="badge info">Telegram</span>' : '') . (!$d['ai'] && !$d['tg'] ? '<span class="muted">—</span>' : '') . '</td>'
-                . '<td>' . date('d.m.Y', (int) $d['first']) . '</td><td>' . ($active($d) ? date('d.m H:i', (int) $d['time']) : '<span class="muted">' . date('d.m.Y', (int) $d['time']) . '</span>') . '</td>'
-                . '<td><span class="badge ' . $st[0] . '">' . $st[1] . '</span></td><td><a class="btn small" href="index.php?v=write&amp;to=' . hub_h($d['install']) . '">Написать</a></td></tr>';
+        $b .= '<form class="search" method="get" action="index.php#list"><input type="hidden" name="v" value="devices">' . ($f !== '' ? '<input type="hidden" name="f" value="' . hub_h($f) . '">' : '')
+            . ($o !== 'seen' ? '<input type="hidden" name="o" value="' . hub_h($o) . '">' : '')
+            . '<input type="search" name="q" value="' . hub_h((string) ($_GET['q'] ?? '')) . '" placeholder="Поиск: владелец, контакт, номер установки, страна, версия, система"><button class="btn" type="submit">Найти</button>'
+            . ($q !== '' ? '<a class="btn" href="' . $url(['q' => '']) . '#list">Сбросить</a>' : '') . '</form><div class="seg" style="margin-bottom:16px">';
+        foreach ($filters as $k => $flt) {
+            $b .= '<a href="' . $url(['f' => $k]) . '#list"' . ($f === $k ? ' class="on"' : '') . '>' . $flt[0] . ': ' . $fcount[$k] . '</a>';
         }
-        $b .= '</tbody></table></div>' . (count($dev) > 500 ? '<p class="muted">Показаны 500 последних из ' . count($dev) . '.</p>' : '');
+        $b .= '</div>';
+        if (!$rows) {
+            $b .= '<p class="muted">По этому запросу устройств нет. <a href="index.php?v=devices#list">Показать все</a></p>';
+        } else {
+            $b .= '<div class="scroll"><table class="dev"><thead><tr><th>' . $head('owner', 'Владелец') . '</th><th>Где</th><th>' . $head('ver', 'Панель') . '</th><th>Система</th><th>' . $head('sites', 'Сайтов') . '</th><th>Включено</th><th>'
+                . $head('seen', 'На связи') . '<small>' . $head('first', 'первый запуск') . '</small></th><th>Лицензия</th><th></th></tr></thead><tbody>';
+            foreach (array_slice($rows, ($pg - 1) * $per, $per) as $d) {
+                $st = $names[$d['status']];
+                $old = $latest !== '' && version_compare((string) ($d['version'] ?: '0'), $latest, '<');
+                $b .= '<tr' . ($active($d) ? '' : ' class="off"') . '><td><a href="index.php?v=licenses&amp;k=' . substr(md5($d['key']), 0, 8) . '"><b>' . hub_h($d['owner'] !== '' ? $d['owner'] : 'не представился') . '</b></a>'
+                    . ($d['contact'] !== '' ? '<small>' . hub_h($d['contact']) . '</small>' : '') . '<small class="mono">' . hub_h(substr($d['install'], 0, 8)) . '</small></td>'
+                    . '<td>' . ($d['_country'] !== '' ? hub_h($d['_country']) . '<small>' . hub_h((string) $d['tz']) . '</small>' : '<span class="muted">—</span>') . '</td>'
+                    . '<td>' . hub_h($d['version'] ?: '?') . ($old ? '<small>не последняя</small>' : '') . '</td><td>' . hub_h($osName($d)) . ($d['php'] !== '' ? '<small>PHP ' . hub_h($d['php']) . '</small>' : '') . '</td><td>' . (int) $d['sites'] . '</td>'
+                    . '<td>' . ($d['ai'] ? '<span class="badge info">ИИ</span> ' : '') . ($d['tg'] ? '<span class="badge info">Telegram</span>' : '') . (!$d['ai'] && !$d['tg'] ? '<span class="muted">—</span>' : '') . '</td>'
+                    . '<td>' . ($active($d) ? date('d.m H:i', (int) $d['time']) : '<span class="muted">' . date('d.m.Y', (int) $d['time']) . '</span>') . '<small>с ' . date('d.m.Y', (int) $d['first']) . '</small></td>'
+                    . '<td><span class="badge ' . $st[0] . '">' . $st[1] . '</span></td><td class="go"><a class="btn small" href="index.php?v=write&amp;to=' . hub_h($d['install']) . '">Написать</a></td></tr>';
+            }
+            $b .= '</tbody></table></div>' . hub_pager(count($rows), $pg, $per, $url(), '#list');
+        }
     }
     hub_page('Устройства', $b . '</section><p class="muted">Панель сообщает о себе раз в сутки: версия, система, версия PHP, часовой пояс, число сайтов и включены ли ИИ-помощник и оповещения. Имена сайтов, адреса и содержимое серверов не передаются. Управление лицензией устройства — по ссылке в столбце «Владелец». «Написать» отправляет владельцу сообщение прямо в его панель.</p>');
 }
@@ -396,17 +473,41 @@ if ($view === 'licenses') {
         . '<label style="flex:2;min-width:220px">Кому<input name="owner" required placeholder="ООО «Ромашка», Иван Петров"></label>'
         . '<label style="flex:1;min-width:160px">Действует до <span class="muted">пусто — бессрочно</span><input type="date" name="expires"></label></div>'
         . '<label>Заметка для себя<input name="note" placeholder="хостинг на 40 сайтов, оплачено до…"></label><div><button class="btn primary" type="submit">Выдать ключ</button></div></form>';
+    // Список: поиск, одна лицензия по ссылке из «Устройств» (k) и листание. Заявки, ждущие одобрения, всегда сверху.
+    $lq = mb_strtolower(trim((string) ($_GET['q'] ?? '')));
+    $lk = preg_match('/^[a-f0-9]{8}$/', (string) ($_GET['k'] ?? '')) ? (string) $_GET['k'] : '';
+    $list = [];
+    foreach ($all as $key => $lic) {
+        if ($lk !== '' && substr(md5((string) $key), 0, 8) !== $lk) {
+            continue;
+        }
+        if ($lq !== '' && mb_strpos(mb_strtolower(implode(' ', [$lic['owner'], (string) ($lic['contact'] ?? ''), (string) ($lic['note'] ?? ''), (string) $key, implode(' ', array_keys((array) ($lic['seen'] ?? [])))])), $lq) === false) {
+            continue;
+        }
+        $list[$key] = $lic;
+    }
+    uasort($list, function ($x, $y) {
+        return [hub_license_status($y) === 'pending', (int) ($y['created'] ?? 0)] <=> [hub_license_status($x) === 'pending', (int) ($x['created'] ?? 0)];
+    });
+    $self = 'index.php?v=licenses' . ($lk !== '' ? '&amp;k=' . $lk : '') . ($lq !== '' ? '&amp;q=' . hub_h(rawurlencode($lq)) : '');
+    $per = 20;
+    $pg = max(1, min(max(1, (int) ceil(count($list) / $per)), (int) ($_GET['pg'] ?? 1)));
+    $here = $self . ($pg > 1 ? '&amp;pg=' . $pg : '');
     if (!$all) {
         $b .= '<section class="panel"><p class="muted">Лицензий пока нет.</p></section>';
     } else {
-        $b .= '<section class="panel lic">';
-        foreach ($all as $key => $lic) {
+        $b .= '<form class="search" method="get" action="index.php" id="list"><input type="hidden" name="v" value="licenses">'
+            . '<input type="search" name="q" value="' . hub_h((string) ($_GET['q'] ?? '')) . '" placeholder="Поиск: владелец, контакт, заметка, ключ, номер установки"><button class="btn" type="submit">Найти</button>'
+            . ($lq !== '' || $lk !== '' ? '<a class="btn" href="index.php?v=licenses#list">Показать все: ' . count($all) . '</a>' : '') . '</form>'
+            . ($lk !== '' && $list ? '<p class="muted">Показана лицензия выбранного устройства.</p>' : '');
+        $b .= '<section class="panel lic">' . ($list ? '' : '<p class="muted">По этому запросу лицензий нет.</p>');
+        foreach (array_slice($list, ($pg - 1) * $per, $per, true) as $key => $lic) {
             $state = hub_license_status($lic);
             $st = $names[$state];
             $seen = (array) ($lic['seen'] ?? []);
             $last = $seen ? max(array_column($seen, 'time')) : 0;
-            $btn = function (string $op, string $label, string $cls = '') use ($csrf, $key): string {
-                return '<form method="post" action="index.php?v=licenses">' . $csrf . '<input type="hidden" name="key" value="' . hub_h($key) . '"><button class="btn ' . $cls . '" type="submit" name="op" value="' . $op . '">' . $label . '</button></form>';
+            $btn = function (string $op, string $label, string $cls = '') use ($csrf, $key, $here): string {
+                return '<form method="post" action="' . $here . '">' . $csrf . '<input type="hidden" name="key" value="' . hub_h($key) . '"><button class="btn ' . $cls . '" type="submit" name="op" value="' . $op . '">' . $label . '</button></form>';
             };
             $b .= '<div class="lic-row" id="k' . substr(md5($key), 0, 8) . '"><div><b>' . hub_h($lic['owner'] !== '' ? $lic['owner'] : 'Владелец не представился') . '</b> <span class="badge ' . $st[0] . '">' . $st[1] . '</span><div class="mono">' . hub_h($key) . '</div><div class="muted">'
                 . 'выдана ' . date('d.m.Y', (int) $lic['created']) . ' · ' . ($lic['expires'] !== '' ? 'до ' . date('d.m.Y', (int) strtotime($lic['expires'])) : 'бессрочно')
@@ -418,7 +519,7 @@ if ($view === 'licenses') {
                 . (empty($lic['revoked']) && $state !== 'pending' ? (empty($lic['paused']) ? $btn('pause', 'Приостановить') : $btn('resume', 'Возобновить')) : '')
                 . (empty($lic['revoked']) ? $btn('revoke', 'Заблокировать') : $btn('restore', 'Снять блокировку')) . $btn('delete', 'Удалить', 'danger') . '</div></div>';
         }
-        $b .= '</section>';
+        $b .= '</section>' . hub_pager(count($list), $pg, $per, $self, '#list');
     }
     hub_page('Лицензии', $b . '<p class="muted">Ключ не блокирует панель: без ключа или после отзыва сайты и управление ими продолжают работать. Ключ открывает то, что вы отнесли к лицензии, и подтверждает право на коммерческое использование.</p>');
 }

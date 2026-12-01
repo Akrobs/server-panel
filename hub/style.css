@@ -147,3 +147,13 @@ nav a .count { display: inline-block; min-width: 20px; padding: 1px 6px; margin-
 /* Снимок страницы, приложенный к обращению */
 .shot .row { align-items: center; gap: 12px; margin-bottom: 12px; } .shot .row .btn { margin-left: auto; }
 .shot img { display: block; max-width: 100%; height: auto; border-radius: 12px; box-shadow: var(--down); }
+/* Листание длинных списков и порядок столбцов */
+.pager { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; margin-top: 18px; }
+.pager .pages { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.pager .pages a, .pager .pages b { min-width: 38px; padding: 8px 12px; border-radius: 12px; text-align: center; font-weight: 600; font-size: .92rem; }
+.pager .pages a { box-shadow: var(--up-sm); color: var(--text); } .pager .pages a:hover { text-decoration: none; color: var(--accent-dark); }
+.pager .pages b { box-shadow: var(--down); color: var(--accent-dark); } .pager .pages i { font-style: normal; color: var(--muted); padding: 0 2px; }
+table.dev th a.sort { color: inherit; font-weight: inherit; } table.dev th a.sort.on { color: var(--accent-dark); }
+table.dev td.go { text-align: right; padding-right: 2px; } table.dev th, table.dev td { padding-left: 8px; padding-right: 8px; }
+table.dev td:first-child { max-width: 230px; } table.dev td:first-child a, table.dev td:first-child small { display: block; overflow: hidden; text-overflow: ellipsis; }
+table.dev td:nth-child(6) { white-space: normal; min-width: 64px; } table.dev td:nth-child(6) .badge { margin-bottom: 4px; }

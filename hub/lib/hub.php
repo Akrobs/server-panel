@@ -7,7 +7,7 @@
  */
 declare(strict_types=1);
 
-const HUB_VERSION = '1.11';
+const HUB_VERSION = '1.12';
 const HUB_GUARD = "<?php exit; __halt_compiler();\n"; // всё, что ниже этой строки, сервер не выполняет и не разбирает
 
 if (!function_exists('mb_substr')) { // на хостинге может не быть расширения mbstring
@@ -727,7 +727,40 @@ function hub_country(string $code): string
     static $n = ['BY' => 'Беларусь', 'RU' => 'Россия', 'UA' => 'Украина', 'KZ' => 'Казахстан', 'UZ' => 'Узбекистан', 'KG' => 'Киргизия', 'AM' => 'Армения', 'GE' => 'Грузия', 'AZ' => 'Азербайджан', 'MD' => 'Молдова',
         'LT' => 'Литва', 'LV' => 'Латвия', 'EE' => 'Эстония', 'PL' => 'Польша', 'DE' => 'Германия', 'NL' => 'Нидерланды', 'FR' => 'Франция', 'GB' => 'Великобритания', 'FI' => 'Финляндия', 'SE' => 'Швеция', 'CZ' => 'Чехия',
         'TR' => 'Турция', 'US' => 'США', 'CA' => 'Канада', 'IL' => 'Израиль', 'AE' => 'ОАЭ', 'CN' => 'Китай', 'IN' => 'Индия', 'RS' => 'Сербия', 'BG' => 'Болгария', 'ES' => 'Испания', 'IT' => 'Италия', 'TJ' => 'Таджикистан', 'TM' => 'Туркмения'];
+    if (!isset($n[$code]) && class_exists('Locale')) { // редкая страна: название даёт расширение intl, если оно есть
+        $name = (string) Locale::getDisplayRegion('-' . $code, 'ru');
+        return $name !== '' && $name !== $code ? $name : $code;
+    }
     return $n[$code] ?? $code;
+}
+
+/**
+ * Листание длинного списка: «Показаны 21–40 из 137» и номера страниц. $url — адрес без номера страницы,
+ * он дописывается параметром pg. Возвращает пустую строку, если всё помещается на одной странице.
+ */
+function hub_pager(int $total, int $page, int $per, string $url, string $anchor = ''): string
+{
+    $pages = (int) ceil($total / max(1, $per));
+    if ($pages < 2) {
+        return '';
+    }
+    $page = max(1, min($pages, $page));
+    $link = function (int $n, string $label, bool $on = false) use ($url, $anchor): string {
+        return $on ? '<b>' . $label . '</b>' : '<a href="' . $url . ($n > 1 ? '&amp;pg=' . $n : '') . $anchor . '">' . $label . '</a>';
+    };
+    $h = '<nav class="pager" aria-label="Страницы"><span class="muted">Показаны ' . (($page - 1) * $per + 1) . '–' . min($total, $page * $per) . ' из ' . $total . '</span><span class="pages">'
+        . ($page > 1 ? $link($page - 1, '← Назад') : '');
+    $gap = false;
+    for ($n = 1; $n <= $pages; $n++) {
+        if ($n === 1 || $n === $pages || abs($n - $page) <= 2) {
+            $h .= $link($n, (string) $n, $n === $page);
+            $gap = false;
+        } elseif (!$gap) {
+            $h .= '<i>…</i>';
+            $gap = true;
+        }
+    }
+    return $h . ($page < $pages ? $link($page + 1, 'Дальше →') : '') . '</span></nav>';
 }
 
 /* ---------- Сообщения автора устройствам ---------- */
