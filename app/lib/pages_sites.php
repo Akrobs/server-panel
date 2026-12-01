@@ -209,6 +209,7 @@ function page_newsite(): void
     }
     $opt = helper_json(['site-options']);
     ob_start();
+    echo howto_block('newsite');
     echo '<p><a class="btn" href="?p=domains">← К сайтам</a></p>';
     if ($result) {
         echo '<section class="panel"><p class="' . ($result[0] === 0 ? 'ok-msg' : 'alert') . '">' . ($result[0] === 0 ? 'Сайт создан.' : 'Сайт не создан.') . '</p><pre class="code">' . e($result[1]) . '</pre></section>';
@@ -339,6 +340,70 @@ function page_shot(): void
     readfile($f);
 }
 
+/** Можно ли выпустить или продлить отдельный сертификат сайта одной кнопкой: не общий и не wildcard. */
+function site_ssl_ok(array $site): bool
+{
+    $shared = !empty($site['group']) && (!empty($site['shared']) || !empty($site['cert_wild']));
+    return !$shared && ($site['cert'] || !empty($site['managed'])) && empty($site['wildcard']);
+}
+
+/** То же по имени сайта: проверка для действия, которое вызывает владелец сайта. */
+function site_ssl_self(string $domain): bool
+{
+    foreach (helper_json(['sites'])['data'] ?? [] as $x) {
+        if ($x['domain'] === $domain) {
+            return site_ssl_ok($x);
+        }
+    }
+    return false;
+}
+
+/**
+ * Действия владельца сайта на странице его сайта: FTP-аккаунты. Каждое проверяет, что речь о его сайте:
+ * помощник с правами root доверяет панели, поэтому граница проходит здесь.
+ */
+function site_owner_post(string $domain, array $site): ?array
+{
+    $op = (string) form_post();
+    if ($op === '') { // страницу просто открыли
+        return null;
+    }
+    if ($op === '!csrf') {
+        return [1, 'Сессия устарела, обновите страницу'];
+    }
+    if (!can_site() || !in_array($domain, my_sites(), true)) {
+        return [1, 'У вашей роли нет прав на это действие.'];
+    }
+    $mine = array_column(site_ftp_accounts($site), 'login');
+    $login = strtolower(trim((string) ($_POST['login'] ?? '')));
+    if ($op === 'ftp_add') {
+        $r = helper(['ftp-add'], (string) json_encode(['login' => $login, 'password' => (string) ($_POST['password'] ?? ''), 'domain' => $domain]));
+    } elseif ($op === 'ftp_passwd' && in_array($login, $mine, true)) {
+        $r = helper(['ftp-passwd'], (string) json_encode(['login' => $login, 'password' => (string) ($_POST['password'] ?? '')]));
+    } elseif ($op === 'ftp_delete' && in_array($login, $mine, true)) {
+        $r = helper(['ftp-delete', $login]);
+    } else {
+        return [1, 'Этот FTP-аккаунт не относится к вашему сайту.'];
+    }
+    audit('Владелец сайта: ' . $op, $domain . ' ' . $login, $r[0] === 0);
+    return $r;
+}
+
+/** FTP-аккаунты, которые смотрят в каталог этого сайта. Пустой список и null в server — FTP на сервере не настроен. */
+function site_ftp_accounts(array $site, ?array &$info = null): array
+{
+    $info = helper_json(['ftp-info'])['data'] ?? [];
+    $root = !empty($site['root']) ? rtrim((string) $site['root'], '/') : '';
+    foreach ($info['sites'] ?? [] as $x) { // каталог берём таким, каким его видит помощник: с раскрытыми ссылками аккаунт создаётся именно в нём
+        if ($x['domain'] === $site['domain']) {
+            $root = rtrim((string) (realpath((string) $x['root']) ?: $x['root']), '/');
+        }
+    }
+    return $root === '' ? [] : array_values(array_filter((array) ($info['accounts'] ?? []), function ($a) use ($root) {
+        return rtrim((string) $a['home'], '/') === $root;
+    }));
+}
+
 function page_site_view(): void
 {
     $domain = strtolower((string) ($_GET['d'] ?? ''));
@@ -359,6 +424,8 @@ function page_site_view(): void
         layout('Сайт', 'domains', (string) ob_get_clean());
         return;
     }
+    $result = can_site() ? site_owner_post($domain, $site) : null;
+    echo form_result($result);
     $st = cert_state($site);
     $q = e(rawurlencode($domain));
     $ci = $site['cert_info'] ?? null;
@@ -385,6 +452,10 @@ function page_site_view(): void
     }
     if (can_site()) {
         echo '<a class="btn" href="/dbtool.php" target="_blank" rel="noopener">Базы данных ↗</a>';
+        if (site_ssl_ok($site)) { // свой сертификат владелец сайта выпускает и продлевает сам
+            echo action_btn('', 'ssl_issue', $domain, $site['cert'] ? 'Продлить SSL' : 'Включить SSL', 'Сертификат для ' . $domain, 'Будет запрошен бесплатный сертификат Let\'s Encrypt для ' . $domain
+                . '. Домен должен уже указывать на этот сервер. Обычно это занимает до минуты.');
+        }
     }
     if (can('manager')) {
         echo '<a class="btn" href="?p=config&amp;d=' . $q . '">Настройки и версия PHP</a>';
@@ -431,6 +502,73 @@ function page_site_view(): void
         echo '<p class="muted">Журнал посещений этого сайта не найден или пуст.</p>';
     }
     echo '</section></div>';
+
+    // Журналы сайта: последние строки по запросу, чтобы страница не читала их при каждом открытии
+    $kind = ($_GET['log'] ?? '') === 'error' ? 'error' : (($_GET['log'] ?? '') === 'access' ? 'access' : '');
+    echo '<section class="panel" id="log"><div class="toolbar"><h2 class="grow">Журналы сайта</h2>'
+        . '<a class="btn' . ($kind === 'access' ? ' primary' : '') . '" href="?p=site&amp;d=' . $q . '&amp;log=access#log">Посещения</a>'
+        . '<a class="btn' . ($kind === 'error' ? ' primary' : '') . '" href="?p=site&amp;d=' . $q . '&amp;log=error#log">Ошибки</a></div>';
+    if ($kind === '') {
+        echo '<p class="muted">Последние 200 строк журнала: кто заходил на сайт и какие ошибки отдавал сервер. Пригодится, когда сайт «не открывается» или показывает ошибку 500.</p>';
+    } else {
+        $lg = helper_json(['site-log', $domain, $kind, can('viewer') ? '' : 'strict']);
+        $d = $lg['data'] ?? [];
+        if (isset($lg['error'])) {
+            echo '<p class="alert">' . nl2br(e($lg['error'])) . '</p>';
+        } elseif (($d['note'] ?? '') !== '') {
+            echo '<p class="muted">' . e((string) $d['note']) . '</p>';
+        } elseif (trim((string) ($d['text'] ?? '')) === '') {
+            echo '<p class="muted">Журнал пуст: ' . ($kind === 'error' ? 'ошибок не было.' : 'посещений ещё не было.') . '</p>';
+        } else {
+            echo '<p class="muted">' . ($kind === 'error' ? 'Ошибки' : 'Посещения') . ', последние строки. Свежие внизу. Обновлён ' . date('d.m.Y H:i', (int) $d['time']) . ', размер ' . e(fmt_bytes((float) $d['size'])) . '.</p>'
+                . '<pre class="code site-log" tabindex="0">' . e((string) $d['text']) . '</pre>';
+        }
+    }
+    echo '</section>';
+
+    if (can_site()) {
+        // Резервные копии файлов этого сайта
+        $name = 'site-' . $domain . '.tar.gz';
+        $bk = helper_json(['backups']);
+        echo '<section class="panel" id="backup"><div class="toolbar"><h2 class="grow">Резервные копии файлов</h2>'
+            . (!empty($site['root']) ? action_btn('primary', 'site_backup', $domain, 'Создать копию сейчас', 'Копия файлов сайта', 'Панель упакует все файлы сайта ' . $domain . ' в один архив. Для большого сайта это занимает несколько минут: не закрывайте окно.') : '') . '</div>';
+        $rows = '';
+        foreach ($bk['data']['sets'] ?? [] as $set) {
+            foreach ($set['files'] as $f) {
+                if ($f['name'] === $name && $set['done']) {
+                    $rows .= '<tr><td>' . date('d.m.Y H:i', (int) $set['time']) . '</td><td>' . e(fmt_bytes((float) $f['size'])) . '</td><td class="right"><a class="btn" href="?p=bdownload&amp;id=' . e($set['id']) . '&amp;f=' . e(rawurlencode($f['name'])) . '">Скачать</a></td></tr>';
+                }
+            }
+        }
+        echo ($rows !== '' ? '<table><thead><tr><th>Когда</th><th>Размер</th><th></th></tr></thead><tbody>' . $rows . '</tbody></table>' : '<p class="muted">Копий этого сайта пока нет.</p>')
+            . '<p class="muted">Копии лежат на этом же сервере и со временем удаляются: важные скачивайте к себе. Чтобы вернуть файлы, скачайте архив, распакуйте у себя и загрузите нужное через «Файлы». '
+            . 'Базу данных выгружайте отдельно: «Базы данных» → «Экспорт».</p></section>';
+
+        // FTP-аккаунты этого сайта
+        $acc = site_ftp_accounts($site, $ftp);
+        echo '<section class="panel" id="ftp"><h2>FTP-доступ к файлам</h2>';
+        if (($ftp['server'] ?? null) !== 'proftpd' || empty($ftp['confd'])) {
+            echo '<p class="muted">FTP на этом сервере не настроен. Файлы загружайте через кнопку «Файлы» вверху страницы или попросите администратора включить FTP.</p>';
+        } else {
+            echo '<p class="muted">Аккаунт видит только каталог этого сайта. Адрес для подключения: <span class="mono">' . e($domain) . '</span>, порт 21. В программе включайте шифрование (FTPS), если она его умеет.</p>';
+            $hid = csrf_field();
+            if ($acc) {
+                echo '<table><thead><tr><th>Логин</th><th>Новый пароль</th><th></th></tr></thead><tbody>';
+                foreach ($acc as $a) {
+                    echo '<tr><td><b>' . e($a['login']) . '</b></td><td><form method="post" action="?p=site&amp;d=' . $q . '#ftp" class="inline" style="margin:0" autocomplete="off">' . $hid
+                        . '<input type="hidden" name="op" value="ftp_passwd"><input type="hidden" name="login" value="' . e($a['login']) . '"><input name="password" type="password" minlength="10" required aria-label="Новый пароль" placeholder="не короче 10 символов" autocomplete="new-password" style="width:220px">'
+                        . '<button class="btn" type="submit">Сменить пароль</button></form></td><td class="right"><form method="post" action="?p=site&amp;d=' . $q . '#ftp" style="margin:0" data-confirm="Удалить FTP-аккаунт ' . e($a['login']) . '? Файлы сайта останутся на месте.">'
+                        . $hid . '<input type="hidden" name="op" value="ftp_delete"><input type="hidden" name="login" value="' . e($a['login']) . '"><button class="btn danger" type="submit">Удалить</button></form></td></tr>';
+                }
+                echo '</tbody></table>';
+            }
+            echo '<details' . ($acc ? '' : ' open') . ' style="margin-top:14px"><summary class="btn">Создать FTP-аккаунт</summary><form class="form" method="post" action="?p=site&amp;d=' . $q . '#ftp" autocomplete="off" style="margin-top:16px">' . $hid
+                . '<input type="hidden" name="op" value="ftp_add"><div class="inline"><label>Логин<input name="login" required pattern="[a-z][a-z0-9_\-]{2,31}" placeholder="например, mysite_ftp"></label>'
+                . '<label>Пароль<input name="password" type="password" required minlength="10" autocomplete="new-password" placeholder="не короче 10 символов"></label></div>'
+                . '<div class="row"><button class="btn primary" type="submit">Создать аккаунт</button></div></form></details>';
+        }
+        echo '</section>';
+    }
     layout($domain, 'domains', (string) ob_get_clean());
 }
 

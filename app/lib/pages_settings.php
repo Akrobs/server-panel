@@ -188,56 +188,90 @@ function page_settings(): void
 
 /* ---------- Пользователи ---------- */
 
+/** Роли в том порядке и с теми словами, в которых их выбирают на странице «Пользователи». */
+const ROLE_HINTS = [
+    'site' => 'Для знакомых и клиентов. Видит только назначенные ему сайты: файлы, базы данных, журналы, копии, сертификат и FTP. Сервер и чужие сайты закрыты.',
+    'manager' => 'Помощник по сайтам. Все сайты, сертификаты, приложения, Git, FTP, базы, копии и почта. Без безопасности, служб и настроек панели.',
+    'viewer' => 'Только смотрит: состояние сервера, сайты, аналитика. Ничего изменить не может.',
+    'admin' => 'Может всё, включая безопасность, службы, пользователей и обновление панели.',
+];
+
 function page_users(): void
 {
     $result = null;
+    $made = null; // только что созданный пользователь: его данные показываем одним блоком, чтобы передать человеку
     $op = form_post();
     if ($op === '!csrf') {
         $result = [1, 'Сессия устарела, обновите страницу'];
     } elseif ($op === 'save') {
-        $result = helper(['user-save'], (string) json_encode(['login' => trim((string) ($_POST['login'] ?? '')), 'password' => (string) ($_POST['password'] ?? ''), 'role' => (string) ($_POST['role'] ?? ''),
-            'sites' => preg_split('/[\s,;]+/', strtolower(trim((string) ($_POST['sites'] ?? ''))), -1, PREG_SPLIT_NO_EMPTY)]));
+        $sites = $_POST['sites'] ?? [];
+        $sites = is_array($sites) ? array_map('strval', $sites) : (preg_split('/[\s,;]+/', (string) $sites, -1, PREG_SPLIT_NO_EMPTY) ?: []);
+        $login = strtolower(trim((string) ($_POST['login'] ?? '')));
+        $role = (string) ($_POST['role'] ?? '');
+        $result = helper(['user-save'], (string) json_encode(['login' => $login, 'password' => (string) ($_POST['password'] ?? ''), 'role' => $role,
+            'sites' => array_values(array_filter(array_map('strtolower', array_map('trim', $sites))))]));
+        if ($result[0] === 0 && !empty($_POST['new'])) {
+            $made = ['login' => $login, 'password' => (string) ($_POST['password'] ?? ''), 'role' => $role];
+        }
     }
+    $sitesAll = array_column(helper_json_cached(['sites'], 300)['data'] ?? [], 'domain');
     ob_start();
     echo form_result($result);
-    $roleSelect = function (string $cur): string {
-        $h = '<select name="role" aria-label="Роль">';
-        foreach (ROLE_NAMES as $k => $n) {
-            $h .= '<option value="' . $k . '"' . ($k === $cur ? ' selected' : '') . '>' . $n . '</option>';
+    if ($made) {
+        $url = (is_https() ? 'https://' : 'http://') . (string) ($_SERVER['HTTP_HOST'] ?? '');
+        echo '<section class="panel user-made"><h2>Передайте эти данные человеку</h2><pre class="code">Адрес панели: ' . e($url) . "\nЛогин: " . e($made['login']) . "\nПароль: " . e($made['password']) . '</pre>'
+            . '<p class="muted">Пароль показан один раз: панель хранит только его отпечаток. Человек сможет сменить пароль сам в «Настройках» и там же включить двухфакторный вход.'
+            . ($made['role'] === 'site' ? ' После входа он увидит только свои сайты.' : '') . '</p></section>';
+    }
+    echo howto_block('access', !$made && count(users_all()) < 2);
+
+    $sitePick = function (array $cur, bool $show) use ($sitesAll): string {
+        $h = '<div class="pick-sites" data-role-sites' . ($show ? '' : ' hidden') . '><span class="pick-title">Сайты этого человека</span>';
+        foreach ($sitesAll as $d) {
+            $h .= '<label class="check"><input type="checkbox" name="sites[]" value="' . e((string) $d) . '"' . (in_array($d, $cur, true) ? ' checked' : '') . '> ' . e((string) $d) . '</label>';
         }
-        return $h . '</select>';
+        return $h . ($sitesAll ? '' : '<span class="muted">Сайтов на сервере пока нет: сначала создайте сайт.</span>') . '</div>';
     };
-    echo '<section class="panel"><table><thead><tr><th>Логин</th><th>Роль</th><th>Двухфакторный вход</th><th>Новый пароль</th><th></th></tr></thead><tbody>';
+    $pass = function (string $ph, bool $required): string {
+        return '<span class="pass-row"><input name="password" type="password" minlength="10" autocomplete="new-password" placeholder="' . $ph . '"' . ($required ? ' required' : '') . '>'
+            . '<button class="btn" type="button" data-gen-pass title="Панель придумает надёжный пароль и покажет его">Придумать</button></span>';
+    };
+
+    // Новый пользователь: сначала кто это, потом какие сайты, потом логин и пароль
+    echo '<form class="panel form wide" method="post" action="?p=users" autocomplete="off" data-user-form data-new>' . csrf_field() . '<input type="hidden" name="op" value="save"><input type="hidden" name="new" value="1">'
+        . '<h2>Новый пользователь</h2><div class="step-title"><i>1</i> Кто это будет</div><div class="role-pick">';
+    foreach (ROLE_HINTS as $k => $hint) {
+        echo '<label class="role"><input type="radio" name="role" value="' . $k . '" required><b>' . ROLE_NAMES[$k] . '</b><span>' . $hint . '</span></label>';
+    }
+    echo '</div><div data-role-sites hidden><div class="step-title"><i>2</i> Какими сайтами он управляет</div></div>' . $sitePick([], false)
+        . '<div class="step-title"><i data-step-last>2</i> Логин и пароль</div><div class="inline">'
+        . '<label>Логин<input name="login" required pattern="[a-z][a-z0-9_.\-]{2,31}" placeholder="например, anna"><span class="muted">Латинские буквы и цифры, от 3 знаков.</span></label>'
+        . '<label>Пароль' . $pass('не короче 10 символов', true) . '<span class="muted">Потом человек сменит его сам.</span></label></div>'
+        . '<div class="row"><button class="btn primary" type="submit">Создать пользователя</button></div></form>';
+
+    echo '<section class="panel"><h2>Кто имеет доступ</h2><div class="user-list">';
     foreach (users_all() as $login => $u) {
-        echo '<tr><td><b>' . e($login) . '</b>' . ($u['owner'] ? '<div class="muted">владелец панели</div>' : '') . '</td>';
+        $tfa = $u['totp'] !== '' ? '<span class="badge ok">Двухфакторный вход</span>' : '<span class="badge none">Без двухфакторного входа</span>';
         if ($u['owner']) {
-            echo '<td>Администратор</td><td>' . ($u['totp'] !== '' ? '<span class="badge ok">Включён</span>' : '<span class="badge warn">Выключен</span>')
-                . '</td><td colspan="2" class="muted">Пароль владельца меняется в терминале сервера: <span class="mono">dewiar-panel password</span></td></tr>';
+            echo '<div class="user-row"><div class="user-main"><b>' . e((string) $login) . '</b><span class="badge ok">Владелец панели</span>' . $tfa . '</div>'
+                . '<p class="muted">Создан при установке, может всё, удалить его нельзя. Пароль меняется на сервере: <span class="mono">sudo dewiar-panel password</span></p></div>';
             continue;
         }
-        echo '<td colspan="3"><form method="post" action="?p=users" class="inline" style="margin:0" autocomplete="off">' . csrf_field() . '<input type="hidden" name="op" value="save"><input type="hidden" name="login" value="' . e($login) . '">'
-            . $roleSelect($u['role']) . '<input name="sites" value="' . e(implode(' ', (array) ($u['sites'] ?? []))) . '" placeholder="сайты владельца" aria-label="Сайты владельца" list="site-names" style="width:220px">'
-            . ($u['totp'] !== '' ? '<span class="badge ok">2FA включён</span>' : '<span class="badge none">2FA выключен</span>')
-            . '<input name="password" type="password" minlength="10" placeholder="оставьте пустым" aria-label="Новый пароль" autocomplete="new-password" style="width:170px"><button class="btn" type="submit">Сохранить</button></form></td><td class="right">'
-            . action_btn('', 'user_delete', (string) $login, 'Удалить', 'Удалить пользователя ' . $login, 'Пользователь ' . $login . ' потеряет доступ к панели.') . '</td></tr>';
+        $mine = (array) ($u['sites'] ?? []);
+        echo '<details class="user-row"><summary><span class="user-main"><b>' . e((string) $login) . '</b><span class="badge none">' . e(ROLE_NAMES[$u['role']] ?? $u['role']) . '</span>' . $tfa
+            . ($u['role'] === 'site' ? '<span class="chips">' . implode('', array_map(function ($d) {
+                return '<span>' . e((string) $d) . '</span>';
+            }, $mine)) . '</span>' : '') . '</span><span class="btn">Изменить</span></summary>'
+            . '<form class="form" method="post" action="?p=users" autocomplete="off" data-user-form>' . csrf_field() . '<input type="hidden" name="op" value="save"><input type="hidden" name="login" value="' . e((string) $login) . '">'
+            . '<div class="inline"><label>Роль<select name="role">';
+        foreach (ROLE_HINTS as $k => $hint) {
+            echo '<option value="' . $k . '"' . ($k === $u['role'] ? ' selected' : '') . '>' . ROLE_NAMES[$k] . '</option>';
+        }
+        echo '</select></label><label>Новый пароль' . $pass('оставьте пустым, чтобы не менять', false) . '</label></div>' . $sitePick($mine, $u['role'] === 'site')
+            . '<div class="row"><button class="btn primary" type="submit">Сохранить</button><span class="grow"></span>'
+            . action_btn('danger', 'user_delete', (string) $login, 'Удалить пользователя', 'Удалить пользователя ' . $login, 'Пользователь ' . $login . ' потеряет доступ к панели. Сайты и файлы не затрагиваются.') . '</div></form></details>';
     }
-    echo '</tbody></table></section>';
-    echo '<form class="panel form" method="post" action="?p=users" autocomplete="off">' . csrf_field() . '<input type="hidden" name="op" value="save"><h2>Новый пользователь</h2>'
-        . '<label>Логин<input name="login" required pattern="[a-z][a-z0-9_.\-]{2,31}" placeholder="anna"></label>'
-        . '<label>Пароль<input name="password" type="password" required minlength="10" autocomplete="new-password"><span class="muted">Не короче 10 символов.</span></label>'
-        . '<label>Роль' . $roleSelect('manager') . '</label>'
-        . '<label>Сайты <span class="muted">только для роли «Владелец сайта»: домены через пробел</span><input name="sites" placeholder="example.com shop.example.com" list="site-names"></label>'
-        . '<button class="btn primary" type="submit">Создать пользователя</button></form>';
-    echo '<datalist id="site-names">';
-    foreach (helper_json_cached(['sites'], 300)['data'] ?? [] as $s) {
-        echo '<option value="' . e((string) $s['domain']) . '">';
-    }
-    echo '</datalist>';
-    echo '<section class="panel help"><h2>Что может каждая роль</h2><ul>'
-        . '<li><b>Администратор</b> — всё, включая безопасность, службы, оповещения, пользователей и настройки панели.</li>'
-        . '<li><b>Менеджер</b> — сайты, сертификаты, приложения, Git, FTP, базы данных, резервные копии, почтовая очередь. Без доступа к безопасности, службам, планировщику и настройкам.</li>'
-        . '<li><b>Наблюдатель</b> — только просмотр: состояние сервера, сайты, аналитика, доступность. Ничего изменить не может.</li>'
-        . '<li><b>Владелец сайта</b> — видит только перечисленные сайты: страницу сайта, его файлы и базы данных (со своим паролем от базы). Сервер, другие сайты, настройки nginx, ИИ-помощник и всё остальное ему закрыто.</li></ul>'
-        . '<p class="muted">Двухфакторный вход каждый пользователь включает сам в разделе «Настройки» после входа под своим логином.</p></section>';
+    echo '</div></section>';
+    echo '<p class="muted">Двухфакторный вход каждый включает себе сам: «Настройки» после входа под своим логином. Подробно о ролях: <a href="?p=help#users">справка</a>.</p>';
     layout('Пользователи', 'users', (string) ob_get_clean(), 'Кто имеет доступ к панели и что ему разрешено.');
 }

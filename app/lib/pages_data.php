@@ -128,6 +128,7 @@ function page_backups(): void
     $res = helper_json(['backups']);
     ob_start();
     echo form_result($result);
+    echo howto_block('backup', empty($res['data']['sets']));
     if (isset($res['error'])) {
         echo '<p class="alert">' . nl2br(e($res['error'])) . '</p>';
         layout('Резервные копии', 'backups', (string) ob_get_clean());
@@ -185,6 +186,12 @@ function page_backups(): void
 
 function download_backup(string $id, string $file): void
 {
+    // Владелец сайта скачивает только архивы файлов своих сайтов; дампы баз и чужие архивы ему не отдаются
+    if (!can('manager') && !(can_site() && preg_match('/^site-(.+)\.tar\.gz$/', $file, $m) && in_array($m[1], my_sites(), true))) {
+        http_response_code(403);
+        echo 'У вашей роли нет доступа к этой копии.';
+        return;
+    }
     $res = helper_json(['backups']);
     foreach ($res['data']['sets'] ?? [] as $set) {
         foreach ($set['id'] === $id ? $set['files'] : [] as $f) {

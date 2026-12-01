@@ -14,7 +14,7 @@ const PAGE_HELP = ['overview' => 'overview', 'tools' => 'tools', 'ai' => 'ai', '
 
 /** Раздел панели => наименьшая роль, которой он открыт. Разделы, которых здесь нет, открыты с роли «Наблюдатель». */
 const PAGE_ROLE = ['help' => 'site', 'theme' => 'site', 'news' => 'site', 'tools' => 'manager', 'tool' => 'manager', 'domains' => 'site', 'site' => 'site', 'files' => 'site', 'shot' => 'site', 'settings' => 'site', 'fbpoll' => 'site', 'newsite' => 'manager', 'config' => 'manager', 'apps' => 'manager', 'git' => 'manager', 'ftp' => 'manager', 'download' => 'manager',
-    'bdownload' => 'manager', 'ai' => 'admin', 'widget' => 'admin', 'components' => 'admin', 'security' => 'admin', 'scan' => 'admin', 'alerts' => 'admin', 'cron' => 'admin', 'docker' => 'admin', 'users' => 'admin'];
+    'bdownload' => 'site', 'ai' => 'admin', 'widget' => 'admin', 'components' => 'admin', 'security' => 'admin', 'scan' => 'admin', 'alerts' => 'admin', 'cron' => 'admin', 'docker' => 'admin', 'users' => 'admin'];
 
 /** Раздел панели => функция, которая его показывает. Неизвестный раздел открывает главную страницу. */
 function routes(): array

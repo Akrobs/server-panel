@@ -412,3 +412,26 @@
     show();
   });
 })();
+
+/* ---------- Пользователи: сайты показываются только для роли «Владелец сайта»; пароль можно придумать ---------- */
+(function () {
+  Array.prototype.forEach.call(document.querySelectorAll('form[data-user-form]'), function (form) {
+    function sync() {
+      var el = form.querySelector('[name="role"]:checked') || form.querySelector('select[name="role"]');
+      var site = !!el && el.value === 'site', last = form.querySelector('[data-step-last]');
+      Array.prototype.forEach.call(form.querySelectorAll('[data-role-sites]'), function (box) { box.hidden = !site; });
+      if (last) last.textContent = site ? '3' : '2';
+    }
+    form.addEventListener('change', function (ev) { if (ev.target.name === 'role') sync(); });
+    sync();
+  });
+  document.addEventListener('click', function (ev) {
+    var btn = ev.target.closest ? ev.target.closest('[data-gen-pass]') : null;
+    if (!btn) return;
+    var input = btn.parentNode.querySelector('input[name="password"]'), abc = 'abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789', out = '';
+    var rnd = new Uint32Array(16);
+    crypto.getRandomValues(rnd);
+    for (var i = 0; i < 16; i++) out += abc[rnd[i] % abc.length] + (i % 4 === 3 && i < 15 ? '-' : '');
+    input.type = 'text'; input.value = out; input.focus(); input.select(); // пароль виден: его нужно записать и передать человеку
+  });
+})();

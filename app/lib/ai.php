@@ -456,6 +456,7 @@ function page_ai(): void
             . '<p>Спрашивайте и поручайте обычными словами. Помощник сам смотрит журналы, службы и настройки, находит причину и предлагает исправление. Всё, что меняет сервер, выполняется только после вашего подтверждения.</p>'
             . '<p class="muted">Нужен ключ любого поставщика ИИ или адрес своей модели в локальной сети.</p></div></section>';
     }
+    echo howto_block('ai', !$c['configured']);
     $custom = strpos((string) $c['provider'], 'custom') === 0; // свой сервер: формат OpenAI или Anthropic
     echo '<form class="panel form wide" method="post" action="?p=ai&amp;t=setup" autocomplete="off" id="ai-setup">' . csrf_field() . '<input type="hidden" name="op" value="save"><h2>' . ($c['configured'] ? 'Подключение' : 'Подключить ИИ') . '</h2>';
     if ($c['configured']) {

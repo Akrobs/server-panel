@@ -147,6 +147,7 @@ function page_ftp(): void
     $res = helper_json(['ftp-info']);
     ob_start();
     echo form_result($result);
+    echo howto_block('ftp', empty($res['data']['accounts']));
     if (isset($res['error'])) {
         echo '<p class="alert">' . nl2br(e($res['error'])) . '</p>';
         layout('FTP', 'ftp', (string) ob_get_clean());
@@ -475,6 +476,7 @@ function page_alerts(): void
     }
     $c = $res['data'];
     $ready = $c['has_token'] && $c['chat_id'] !== '';
+    echo howto_block('telegram', !$ready);
     $bot = $c['bot'] !== '' ? '@' . $c['bot'] : 'своего бота';
     $connect = function (string $label, bool $withToken) {
         return '<form class="form" method="post" action="?p=alerts" autocomplete="off">' . csrf_field() . '<input type="hidden" name="op" value="connect">'

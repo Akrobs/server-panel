@@ -274,6 +274,7 @@ function load_sites(bool $withCerts = true): array
         $listens = [];
         $vars = [];
         $alog = null;
+        $elog = null;
         foreach ($srv[1] as $d) {
             if ($d['c'] !== null) {
                 continue;
@@ -300,6 +301,8 @@ function load_sites(bool $withCerts = true): array
                 $vars[$d['a'][0]] = $d['a'][1]; // FastPanel пишет: set $root_path /var/www/...; root $root_path;
             } elseif ($d['n'] === 'access_log' && isset($d['a'][0]) && $d['a'][0] !== 'off' && $alog === null) {
                 $alog = $d['a'][0];
+            } elseif ($d['n'] === 'error_log' && isset($d['a'][0]) && $d['a'][0][0] === '/' && $elog === null) {
+                $elog = $d['a'][0];
             }
         }
         if (!$names) {
@@ -322,6 +325,9 @@ function load_sites(bool $withCerts = true): array
         if ($alog === 'off' || ($alog !== null && ($alog[0] !== '/' || strpos($alog, '$') !== false))) {
             $alog = null;
         }
+        if ($elog !== null && strpos($elog, '$') !== false) {
+            $elog = null;
+        }
         $backend = first_deep($srv[1], 'fastcgi_pass') ?? first_deep($srv[1], 'proxy_pass');
         $primary = $names[0];
         foreach ($names as $nm) { // основное имя — без www и без маски
@@ -332,7 +338,7 @@ function load_sites(bool $withCerts = true): array
         }
         if (!isset($sites[$primary])) {
             $sites[$primary] = ['domain' => $primary, 'names' => [], 'ssl' => false, 'root' => null,
-                'cert' => null, 'key' => null, 'backend' => null, 'files' => [], 'listens' => [], 'access_log' => null];
+                'cert' => null, 'key' => null, 'backend' => null, 'files' => [], 'listens' => [], 'access_log' => null, 'error_log' => null];
         }
         $s = &$sites[$primary];
         $s['names'] = array_values(array_unique(array_merge($s['names'], $names)));
@@ -342,6 +348,7 @@ function load_sites(bool $withCerts = true): array
         $s['key'] = $s['key'] ?? $key;
         $s['backend'] = $s['backend'] ?? $backend;
         $s['access_log'] = $s['access_log'] ?? $alog;
+        $s['error_log'] = $s['error_log'] ?? $elog;
         $s['listens'] = array_merge($s['listens'], $listens);
         if (!in_array($file, $s['files'], true)) {
             $s['files'][] = $file;
@@ -373,7 +380,7 @@ function load_sites(bool $withCerts = true): array
             $s['php_ver'] = $meta['php_ver'] ?? null;
             $st = @json_decode((string) @file_get_contents(dns_state_file($s)), true);
             $s['dns_pending'] = is_array($st) ? $st['records'] : null;
-            unset($s['listens'], $s['access_log']);
+            unset($s['listens'], $s['access_log'], $s['error_log']);
         }
         unset($s);
     }
@@ -1630,6 +1637,86 @@ function backup_run(): void
     file_put_contents("$dir/run.log", implode("\n", $log) . "\n");
     echo implode("\n", $log), "\n";
     exit(0);
+}
+
+/**
+ * Конец журнала одного сайта: посещения (access) или ошибки (error). Владельцу сайта ($strict) журнал показывается,
+ * только если он принадлежит одному этому сайту: в общем журнале видны запросы к чужим сайтам.
+ */
+function site_log(string $domain, string $kind, bool $strict): void
+{
+    $sites = load_sites(false);
+    if (!isset($sites[$domain])) {
+        fail('Такого сайта нет в настройках nginx.');
+    }
+    $key = $kind === 'error' ? 'error_log' : 'access_log';
+    $path = (string) ($sites[$domain][$key] ?? '');
+    $out = ['kind' => $kind === 'error' ? 'error' : 'access', 'path' => '', 'text' => '', 'note' => '', 'time' => 0, 'size' => 0];
+    $users = 0;
+    foreach ($sites as $s) {
+        $users += $path !== '' && ($s[$key] ?? '') === $path ? 1 : 0;
+    }
+    $real = $path !== '' && $path[0] === '/' ? realpath($path) : false;
+    if ($real === false || !is_file($real) || strpos($real, '/var/log/') !== 0) {
+        $out['note'] = $kind === 'error' ? 'У сайта нет отдельного журнала ошибок: ошибки nginx пишет в общий журнал сервера.' : 'Журнал посещений этого сайта не найден: в настройках сайта он не задан или ещё не создан.';
+    } elseif ($strict && ($users > 1 || preg_match('~^/var/log/nginx/(access|error)\.log$~', $real))) {
+        $out['note'] = 'Этот журнал общий с другими сайтами сервера, поэтому здесь он не показывается. Попросите администратора завести сайту отдельный журнал.';
+    } else {
+        run(['tail', '-n', '200', $real], $text);
+        $out = ['path' => $real, 'text' => mb_substr((string) $text, -200000), 'time' => (int) filemtime($real), 'size' => (int) filesize($real)] + $out;
+    }
+    echo json_encode($out, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
+}
+
+/** Копия файлов одного сайта прямо сейчас: отдельный набор с одним архивом. Не чаще раза в 10 минут на сайт. */
+function backup_site(string $domain): void
+{
+    $sites = load_sites(false);
+    $root = isset($sites[$domain]) && $sites[$domain]['root'] ? realpath($sites[$domain]['root']) : false;
+    if (!$root || !is_dir($root) || substr_count($root, '/') < 2) {
+        fail('У этого сайта нет каталога с файлами: копировать нечего.');
+    }
+    if (!is_dir(AUTO_DIR)) {
+        mkdir(AUTO_DIR, 0700, true);
+    }
+    $total = (float) disk_total_space(AUTO_DIR);
+    if ($total > 0 && disk_free_space(AUTO_DIR) / $total < 0.05) {
+        fail('На диске меньше 5% свободного места, копия не создана.');
+    }
+    $name = "site-$domain.tar.gz";
+    if (!preg_match(BFILE_RE, $name)) {
+        fail('У сайта необычное имя: копию создаёт только администратор, вместе с остальными.');
+    }
+    foreach (scandir(AUTO_DIR) as $d) {
+        if (preg_match(SET_RE, $d) && is_file(AUTO_DIR . "/$d/$name") && filemtime(AUTO_DIR . "/$d/$name") > time() - 600) {
+            fail('Копия этого сайта создана меньше 10 минут назад. Скачайте её или повторите позже.');
+        }
+    }
+    $dir = AUTO_DIR . '/' . date('Ymd-Hi');
+    $log = ['Начало: ' . date('d.m.Y H:i:s'), "Копия одного сайта: $domain"];
+    if (is_dir($dir)) { // в эту же минуту уже создан набор: готовый дополняем, а создающийся не трогаем
+        $was = (string) @file_get_contents("$dir/run.log");
+        if (strpos($was, 'Конец:') === false || is_file("$dir/$name")) {
+            fail('Прямо сейчас создаётся другая копия. Повторите через минуту.');
+        }
+        $log = array_merge(array_filter(explode("\n", trim($was)), function ($l) {
+            return strpos($l, 'Конец:') !== 0;
+        }), ["Копия одного сайта: $domain"]);
+    } else {
+        mkdir($dir, 0700);
+    }
+    $rc = run(['tar', '-czf', "$dir/$name", '--warning=no-file-changed', '-C', dirname($root), basename($root)], $o);
+    if ($rc > 1) {
+        @unlink("$dir/$name");
+        @rmdir($dir); // удалится, только если набор был создан сейчас и пуст
+        fail("Не удалось создать копию сайта $domain:\n" . mb_substr(trim((string) $o), -300));
+    }
+    chmod("$dir/$name", 0600);
+    $mb = number_format(filesize("$dir/$name") / 1048576, 1, ',', ' ');
+    $log[] = "готово  сайт $domain ($mb МБ)";
+    $log[] = 'Конец: ' . date('d.m.Y H:i:s');
+    file_put_contents("$dir/run.log", implode("\n", $log) . "\n");
+    echo "Копия сайта $domain готова: $mb МБ. Она появилась в списке ниже, оттуда её можно скачать.\n";
 }
 
 function backups_list(): array
@@ -3332,6 +3419,12 @@ switch ($cmd) {
         break;
     case 'backups':
         echo json_encode(backups_list(), JSON_UNESCAPED_UNICODE);
+        break;
+    case 'backup-site':
+        backup_site(strtolower((string) ($argv[2] ?? '')));
+        break;
+    case 'site-log':
+        site_log(strtolower((string) ($argv[2] ?? '')), (string) ($argv[3] ?? 'access'), ($argv[4] ?? '') === 'strict');
         break;
     case 'backup-read':
         readfile(backup_path((string) ($argv[2] ?? ''), (string) ($argv[3] ?? '')));

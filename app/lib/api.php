@@ -13,10 +13,14 @@ const API_ADMIN_ONLY = '/^(service_|reboot|panel_|sec_|cron_|docker_|user_|alert
 const API_HEAVY_RESET = '/^(sec_|panel_|service_|reboot|docker_|user_)/';
 
 /** Действие страницы => команда помощника. $arg — единственный параметр действия (домен, имя службы и т. п.). */
+/** Действия, доступные владельцу сайта. Аргумент каждого — домен, и он должен быть среди сайтов этого человека. */
+const API_SITE_OWNER = ['ssl_issue' => true, 'site_backup' => true];
+
 function api_actions(string $arg): array
 {
     return [
         'ssl_issue' => ['ssl-issue', $arg],
+        'site_backup' => ['backup-site', $arg],
         'ssl_force' => ['ssl-issue', $arg, 'force'],
         'ssl_dns_start' => ['ssl-dns-start', $arg],
         'ssl_dns_finish' => ['ssl-dns-finish', $arg],
@@ -92,7 +96,9 @@ function api_handle(string $method): void
     @set_time_limit(600);
     $action = (string) ($_POST['action'] ?? '');
     $arg = (string) ($_POST['arg'] ?? '');
-    if (!can(preg_match(API_ADMIN_ONLY, $action) ? 'admin' : 'manager')) {
+    // Владелец сайта: только действия из короткого списка и только со своим сайтом
+    $own = can_site() && isset(API_SITE_OWNER[$action]) && in_array($arg, my_sites(), true) && ($action !== 'ssl_issue' || site_ssl_self($arg));
+    if (!$own && !can(preg_match(API_ADMIN_ONLY, $action) ? 'admin' : 'manager')) {
         http_response_code(403);
         echo json_encode(['ok' => false, 'log' => 'У вашей роли нет прав на это действие.'], JSON_UNESCAPED_UNICODE);
         exit;
