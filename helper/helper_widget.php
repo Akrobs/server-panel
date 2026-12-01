@@ -76,7 +76,7 @@ function widget_sync_ai(bool $force = false): void
     }
     $c = ai_cfg();
     $f = WIDGET_DATA . '/ai.json';
-    file_put_contents($f, json_encode(['type' => AI_PROVIDERS[$c['provider']][2] ?? 'openai', 'base' => (string) $c['base'], 'key' => (string) $c['key'], 'model' => (string) $c['model'], 'proxy' => (string) $c['proxy'],
+    file_put_contents($f, json_encode(['type' => AI_PROVIDERS[$c['provider']][2] ?? 'openai', 'base' => (string) $c['base'], 'key' => (string) $c['key'], 'model' => ai_model_parse((string) $c['model'])[0], 'extra' => ai_model_parse((string) $c['model'])[1], 'proxy' => (string) $c['proxy'],
         'own' => ai_custom((string) $c['provider'])], // свой сервер: в формате Anthropic ключ передаётся двумя заголовками
         JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), LOCK_EX);
     chmod($f, 0600);

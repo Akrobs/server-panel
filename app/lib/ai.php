@@ -311,7 +311,7 @@ function ai_api(string $do): void
             return;
         }
         @set_time_limit(240);
-        [$rc, $out] = helper(['ai-chat'], (string) json_encode(['messages' => ai_for_model($chat)], JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE));
+        [$rc, $out] = helper(['ai-chat'], (string) json_encode(['messages' => ai_for_model($chat), 'session' => (string) $chat['id']], JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE));
         $r = json_decode($out, true);
         if (!is_array($r) || empty($r['ok'])) {
             ai_json(['chat' => $chat['id'], 'error' => is_array($r) ? (string) $r['error'] : 'Помощник не ответил: ' . mb_substr($out, 0, 300)]);
@@ -473,7 +473,7 @@ function page_ai(): void
     echo '<div class="inline"><label>Модель' . ($c['models'] ? '<select name="model"><option value="">Выбрать автоматически</option>' . implode('', array_map(function ($m) use ($c) {
         return '<option' . ($m === $c['model'] ? ' selected' : '') . '>' . e($m) . '</option>';
     }, $c['models'])) . '</select>' : '<span class="muted" style="padding:10px 0">список появится после подключения</span>') . '</label>'
-        . '<label>Или название вручную<input name="model_text" class="mono" placeholder="например, qwen3-coder" value="' . e($c['models'] && in_array($c['model'], $c['models'], true) ? '' : $c['model']) . '"></label></div>';
+        . '<label>Или название вручную <span class="muted">можно с параметрами запроса: <span class="mono">модель@reasoning_effort=high</span></span><input name="model_text" class="mono" placeholder="например, qwen3-coder" value="' . e($c['models'] && in_array($c['model'], $c['models'], true) ? '' : $c['model']) . '"></label></div>';
     echo '<label>Прокси <span class="muted">необязательно: если поставщик недоступен с адреса вашего сервера' . ($c['has_proxy'] ? '. Логин и пароль скрыты; чтобы убрать прокси, очистите поле' : '') . '</span><input name="proxy" class="mono" autocomplete="off" placeholder="http://user:password@203.0.113.5:3128 или socks5://…" value="' . e($c['proxy']) . '"></label>';
     echo '<div class="form-foot"><span class="muted">Панель проверит ключ и сама загрузит список моделей.</span><button class="btn primary" type="submit">' . ($c['configured'] ? 'Сохранить' : 'Подключить') . '</button></div></form>';
 

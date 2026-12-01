@@ -26,10 +26,78 @@ const AI_PROVIDERS = [
     'deepseek'   => ['DeepSeek', 'https://api.deepseek.com/v1', 'openai', '/^sk-[a-f0-9]{32}$/'],
     'mistral'    => ['Mistral', 'https://api.mistral.ai/v1', 'openai', null],
     'opencode'   => ['OpenCode Zen', 'https://opencode.ai/zen/v1', 'openai', null],
+    'opencode-go' => ['OpenCode Go (подписка)', 'https://opencode.ai/zen/go/v1', 'openai', null],
     'custom'     => ['Свой сервер, формат OpenAI (vLLM, Ollama, LM Studio, посредники)', '', 'openai', null],
     // Посредники, продающие доступ к Claude, часто принимают запросы только в формате Anthropic: это тот же адрес и ключ, что вписывают в Claude Code
     'custom-anthropic' => ['Свой сервер, формат Anthropic (адрес и ключ как для Claude Code)', '', 'anthropic', null],
 ];
+
+/**
+ * Составное название модели: «модель@параметр=значение&параметр=значение». Всё после @ уходит в тело запроса
+ * отдельными полями, а поставщику передаётся только само название. Так задают то, чего нет в настройках панели:
+ * глубину рассуждений, выбор исполнителя у шлюза, температуру. Примеры:
+ *   deepseek/deepseek-r2@reasoning_effort=high
+ *   tencent/hy4-flash@provider=tencent/fp8&allow_fallbacks=false
+ * Имя с точкой задаёт вложенное поле (provider.only=a,b). Два сокращения сделаны под OpenRouter и совместимые шлюзы:
+ * provider=… значит provider.order, allow_fallbacks=… значит provider.allow_fallbacks.
+ * Возвращает [название, поля запроса, ошибка]. Название без параметров возвращается как есть.
+ */
+function ai_model_parse(string $model): array
+{
+    if (!preg_match('~^([^@]+)@([a-z_][a-z0-9_.]*=.*)$~s', $model, $m)) {
+        return [$model, [], ''];
+    }
+    $extra = [];
+    $pairs = explode('&', $m[2]);
+    if (count($pairs) > 10) {
+        return [$m[1], [], 'В названии модели не больше 10 параметров.'];
+    }
+    foreach ($pairs as $pair) {
+        if (!preg_match('~^([a-z_][a-z0-9_]*(?:\.[a-z_][a-z0-9_]*){0,2})=([A-Za-z0-9._:/,+\-]{1,80})$~', $pair, $kv)) {
+            return [$m[1], [], "Не разобрал параметр «{$pair}» в названии модели. Вид записи: модель@параметр=значение&параметр=значение, значения без пробелов и кавычек."];
+        }
+        $key = ['provider' => 'provider.order', 'allow_fallbacks' => 'provider.allow_fallbacks'][$kv[1]] ?? $kv[1];
+        $path = explode('.', $key);
+        if (in_array($path[0], ['model', 'messages', 'system', 'stream', 'tools', 'tool_choice', 'functions', 'input', 'prompt'], true)) {
+            return [$m[1], [], "Параметр «{$path[0]}» панель задаёт сама, в названии модели его указать нельзя."];
+        }
+        $v = $kv[2];
+        if (in_array(end($path), ['order', 'only', 'ignore', 'quantizations', 'models', 'stop'], true)) {
+            $val = explode(',', $v); // список через запятую
+        } elseif ($v === 'true' || $v === 'false') {
+            $val = $v === 'true';
+        } elseif (preg_match('~^-?\d+$~', $v)) {
+            $val = (int) $v;
+        } elseif (preg_match('~^-?\d+\.\d+$~', $v)) {
+            $val = (float) $v;
+        } else {
+            $val = $v;
+        }
+        $ref = &$extra;
+        foreach ($path as $i => $part) {
+            if ($i === count($path) - 1) {
+                $ref[$part] = $val;
+            } else {
+                if (!isset($ref[$part]) || !is_array($ref[$part])) {
+                    $ref[$part] = [];
+                }
+                $ref = &$ref[$part];
+            }
+        }
+        unset($ref);
+    }
+    return [$m[1], $extra, ''];
+}
+
+/** Номер разговора для поставщика: OpenCode просит один постоянный номер на диалог, подписка Go без него не работает. */
+function ai_session_header(array $c): array
+{
+    if (stripos((string) parse_url((string) $c['base'], PHP_URL_HOST), 'opencode.ai') === false) {
+        return [];
+    }
+    $sid = (string) ($c['_session'] ?? '');
+    return ['x-opencode-session: ses_' . substr(hash('sha256', $sid !== '' ? $sid . '|' . $c['key'] : random_bytes(16)), 0, 24)];
+}
 
 /** Поставщик со своим адресом: адрес вводит человек, ключ может быть не нужен. */
 function ai_custom(string $prov): bool
@@ -129,7 +197,7 @@ function ai_http(string $method, string $url, array $headers, ?string $body, str
     $bodyFile = null;
     chmod($conf, 0600);
     $lines = ['url = ' . $q($url), 'request = ' . $q($method), 'silent', 'show-error', 'location', 'max-time = ' . $timeout, 'connect-timeout = ' . min(15, max(3, $timeout)),
-        'write-out = "\n%{http_code}"', 'header = "Content-Type: application/json"', 'user-agent = "DewiarServerPanel"'];
+        'write-out = "\n%{http_code}"', 'header = "Content-Type: application/json"', 'user-agent = "DewiarServerPanel/1"']; // своё имя, а не имя библиотеки: так просят шлюзы, например OpenCode
     foreach ($headers as $h) {
         $lines[] = 'header = ' . $q($h);
     }
@@ -258,8 +326,11 @@ function ai_save(): void
     if ($proxy !== '' && !preg_match('~^(https?|socks5h?)://([^@\s/]+@)?[A-Za-z0-9.\-]+:\d{2,5}$~', $proxy)) {
         fail("Адрес прокси выглядит неверно. Примеры:\nhttp://203.0.113.5:3128\nsocks5://user:password@proxy.example.com:1080");
     }
-    if ($model !== '' && !preg_match('~^[A-Za-z0-9._:/@+\-]{1,120}$~', $model)) {
+    if ($model !== '' && !preg_match('~^[A-Za-z0-9._:/@+\-]{1,120}(@[A-Za-z0-9._:/,+=&\-]{1,300})?$~', $model)) {
         fail('Название модели содержит недопустимые символы.');
+    }
+    if ($model !== '' && ($bad = ai_model_parse($model)[2]) !== '') {
+        fail($bad);
     }
     if ($prov === 'auto') {
         $prov = $key !== '' ? (ai_detect($key) ?? '') : $c['provider'];
@@ -454,6 +525,7 @@ function ai_chat(): void
 {
     $in = stdin_json();
     $c = ai_cfg();
+    $c['_session'] = preg_match('~^[A-Za-z0-9_\-]{1,64}$~', (string) ($in['session'] ?? '')) ? (string) $in['session'] : ''; // номер диалога в панели
     $json = JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE;
     if ($c['provider'] === '' || $c['model'] === '') {
         echo json_encode(['ok' => false, 'error' => 'ИИ-помощник ещё не подключён.'], $json);
@@ -537,14 +609,16 @@ function ai_ask(array $c, array $msgs, bool $hasImages): array
         $msgs[$i] = ['role' => $m['role'], 'content' => $anthropic ? array_merge($parts, [$textPart]) : array_merge([$textPart], $parts)];
     }
     $system = ai_system_prompt((bool) $c['exec']);
+    [$model, $extra] = ai_model_parse((string) $c['model']);
     if ($anthropic) {
         $url = $c['base'] . '/messages';
-        $body = ['model' => $c['model'], 'max_tokens' => 4096, 'system' => $system, 'messages' => $msgs];
+        $body = ['model' => $model, 'max_tokens' => 4096, 'system' => $system, 'messages' => $msgs];
     } else {
         $url = $c['base'] . '/chat/completions';
-        $body = ['model' => $c['model'], 'messages' => array_merge([['role' => 'system', 'content' => $system]], $msgs), 'stream' => false];
+        $body = ['model' => $model, 'messages' => array_merge([['role' => 'system', 'content' => $system]], $msgs), 'stream' => false];
     }
-    [$code, $resp, $err] = ai_http('POST', $url, ai_headers($c), (string) json_encode($body, $json), $c['proxy'], 180);
+    $body = array_merge($body, $extra); // параметры из названия модели; поля, которые задаёт панель, среди них не допускаются
+    [$code, $resp, $err] = ai_http('POST', $url, array_merge(ai_headers($c), ai_session_header($c)), (string) json_encode($body, $json), $c['proxy'], 180);
     if ($err !== '') {
         return ['ok' => false, 'error' => $err, 'code' => 0, 'resp' => ''];
     }

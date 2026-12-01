@@ -196,6 +196,12 @@ function w_ask(array $ai, string $system, array $messages): array
             $headers[] = 'Authorization: Bearer ' . $ai['key'];
         }
     }
+    if (is_array($ai['extra'] ?? null)) { // параметры запроса из названия модели: «модель@параметр=значение»
+        $body = array_merge($body, array_diff_key($ai['extra'], array_flip(['model', 'messages', 'system', 'stream'])));
+    }
+    if (stripos((string) parse_url((string) $ai['base'], PHP_URL_HOST), 'opencode.ai') !== false) { // OpenCode просит один номер на разговор: берём его по первому сообщению
+        $headers[] = 'x-opencode-session: ses_' . substr(hash('sha256', json_encode($messages[0] ?? '') . '|' . ($ai['key'] ?? '')), 0, 24);
+    }
     [$code, $resp, $err] = w_http('POST', $url, $headers, (string) json_encode($body, $json), (string) ($ai['proxy'] ?? ''), 90, ['location']);
     $d = json_decode($resp, true);
     if ($err !== '' || $code !== 200 || !is_array($d)) {
