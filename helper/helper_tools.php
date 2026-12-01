@@ -87,9 +87,9 @@ function fm_run(string $domain, string $b64): void
 /* ---------- Загрузка файлов из интернета ---------- */
 
 /** Скачивает адрес в файл: напрямую, при неудаче через прокси, заданный для ИИ-помощника. Возвращает текст ошибки или ''. */
-function net_fetch(string $url, string $dest, array $headers = []): string
+function net_fetch(string $url, string $dest, array $headers = [], int $maxTime = 120): string
 {
-    $args = ['curl', '-fsSL', '--max-time', '120', '--connect-timeout', '12', '-o', $dest];
+    $args = ['curl', '-fsSL', '--max-time', (string) $maxTime, '--connect-timeout', '12', '-o', $dest];
     foreach ($headers as $h) {
         array_push($args, '-H', $h);
     }
@@ -402,6 +402,8 @@ function components(): array
     $add('dig', 'dig', 'Проверка записей DNS перед выпуском сертификата, раздел DNS', which(['dig']) !== null, ['size' => 'около 2 МБ']);
     $add('traceroute', 'traceroute', 'Инструменты: путь до адреса', which(['traceroute', 'tracepath']) !== null, ['size' => 'до 1 МБ']);
     $add('git', 'Git', 'Выкладка сайта из репозитория', which(['git']) !== null, ['size' => 'около 40 МБ']);
+    $node = which(['node']) !== null && run(['node', '-v'], $nv) === 0 ? trim((string) $nv) : '';
+    $add('node', 'Node.js LTS', 'Сборка сайтов через npm, программы и боты на Node.js' . ($node !== '' ? '. Сейчас стоит ' . $node : ''), $node !== '', ['size' => 'около 200 МБ']);
     $add('ftp', 'FTP-сервер ProFTPD', 'FTP-аккаунты для загрузки файлов', which(['proftpd']) !== null || which(['vsftpd']) !== null || which(['pure-ftpd']) !== null, ['size' => 'около 5 МБ']);
     $add('pdf', 'pdftotext', 'Чтение PDF, приложенных к вопросу ИИ-помощнику', which(['pdftotext']) !== null, ['size' => 'около 20 МБ']);
     $add('docker', 'Docker', 'Раздел «Docker»: контейнеры на сервере', which(['docker']) !== null, ['size' => 'около 300 МБ']);
@@ -449,9 +451,109 @@ function acme_install(): void
     echo "Готово: acme.sh установлен. Сертификаты выпускаются на вкладке «SSL» и продлеваются сами.\n";
 }
 
+/** Откуда берётся Node.js и куда ставится. Каждая версия лежит в своём каталоге, в /usr/local/bin — ссылки на неё. */
+const NODE_DIST = 'https://nodejs.org/dist';
+const NODE_HOME = '/opt/dewiar-node';
+const NODE_BIN = '/usr/local/bin';
+
+/**
+ * Ставит свежую версию Node.js с долгой поддержкой (LTS) из официальных сборок nodejs.org.
+ * Пакет из системы для этого не годится: в Debian и Ubuntu он обычно старше и уже без поддержки.
+ * Архив сверяется с контрольной суммой из SHASUMS256.txt того же выпуска. Подпись выпуска не проверяется:
+ * подлинность держится на HTTPS сайта nodejs.org.
+ */
+function node_install(): void
+{
+    if (which(['node']) !== null) {
+        echo "Node.js уже установлен.\n";
+        return;
+    }
+    $arch = ['x86_64' => 'x64', 'aarch64' => 'arm64'][php_uname('m')] ?? null;
+    if ($arch === null) {
+        fail('Готовых сборок Node.js для процессора ' . php_uname('m') . ' панель не ставит. Поддерживаются x86_64 и aarch64.');
+    }
+    foreach (['curl' => 'curl', 'tar' => 'tar'] as $bin => $pkg) {
+        if (!which([$bin])) {
+            apt_install([$pkg]);
+        }
+    }
+    foreach (['node', 'npm', 'npx'] as $name) { // чужие файлы с этими именами не затираем
+        if (file_exists(NODE_BIN . "/$name") || is_link(NODE_BIN . "/$name")) {
+            fail('В ' . NODE_BIN . " уже есть файл $name, хотя Node.js на сервере не найден. Панель чужие файлы не затирает: уберите его и повторите.");
+        }
+    }
+    $tmp = (string) tempnam(sys_get_temp_dir(), 'dwnode');
+    $clean = function () use ($tmp): void {
+        @unlink($tmp);
+        @unlink("$tmp.sum");
+        run(['rm', '-rf', "$tmp.d"], $o);
+    };
+    $err = net_fetch(NODE_DIST . '/index.json', $tmp);
+    $list = $err === '' ? json_decode((string) file_get_contents($tmp), true) : null;
+    $ver = '';
+    foreach (is_array($list) ? $list : [] as $rel) { // список идёт от новых к старым: берём первый выпуск с долгой поддержкой
+        if (is_array($rel) && !empty($rel['lts']) && in_array("linux-$arch", (array) ($rel['files'] ?? []), true) && preg_match('/^v\d+\.\d+\.\d+$/', (string) ($rel['version'] ?? ''))) {
+            $ver = (string) $rel['version'];
+            break;
+        }
+    }
+    if ($ver === '') {
+        $clean();
+        fail('Не удалось узнать текущую версию Node.js на nodejs.org' . ($err !== '' ? ": $err" : ': список выпусков пришёл в незнакомом виде')
+            . "\nПроверьте, что сервер выходит в интернет, или укажите прокси в разделе «ИИ-помощник» → «Подключение».");
+    }
+    $file = "node-$ver-linux-$arch.tar.gz";
+    echo "Скачиваю Node.js $ver (LTS) с nodejs.org…\n";
+    $err = net_fetch(NODE_DIST . "/$ver/$file", $tmp, [], 540); // архив около 50 МБ: на медленном канале двух минут мало; панель ждёт действие до 10 минут
+    $err = $err !== '' ? $err : net_fetch(NODE_DIST . "/$ver/SHASUMS256.txt", "$tmp.sum");
+    if ($err !== '') {
+        $clean();
+        fail("Не удалось скачать $file: $err");
+    }
+    $want = preg_match('/^([a-f0-9]{64})\s+' . preg_quote($file, '/') . '$/m', (string) file_get_contents("$tmp.sum"), $m) ? $m[1] : '';
+    if ($want === '' || !hash_equals($want, (string) hash_file('sha256', $tmp))) {
+        $clean();
+        fail("Скачанный архив $file не совпал с контрольной суммой выпуска. Ничего не установлено. Попробуйте ещё раз: возможно, загрузка оборвалась.");
+    }
+    mkdir("$tmp.d", 0700);
+    $dir = NODE_HOME . "/$ver";
+    if (run(['tar', '-xzf', $tmp, '-C', "$tmp.d", '--no-same-owner'], $out) !== 0 || !is_file("$tmp.d/node-$ver-linux-$arch/bin/node")) {
+        $clean();
+        fail("Архив $file не распаковался:\n" . mb_substr(trim((string) $out), -300));
+    }
+    @mkdir(NODE_HOME, 0755, true);
+    run(['rm', '-rf', $dir], $o);
+    if (run(['mv', "$tmp.d/node-$ver-linux-$arch", $dir], $out) !== 0) {
+        $clean();
+        fail('Не удалось перенести Node.js в ' . NODE_HOME . ":\n" . trim((string) $out));
+    }
+    $clean();
+    run(['chown', '-R', 'root:root', $dir], $o);
+    foreach (['node', 'npm', 'npx', 'corepack'] as $name) {
+        if (file_exists("$dir/bin/$name") && !file_exists(NODE_BIN . "/$name")) {
+            symlink("$dir/bin/$name", NODE_BIN . "/$name");
+        }
+    }
+    if (run([NODE_BIN . '/node', '-v'], $v) !== 0) {
+        foreach (['node', 'npm', 'npx', 'corepack'] as $name) {
+            if (is_link(NODE_BIN . "/$name") && strpos((string) readlink(NODE_BIN . "/$name"), NODE_HOME . '/') === 0) {
+                unlink(NODE_BIN . "/$name");
+            }
+        }
+        run(['rm', '-rf', $dir], $o);
+        fail("Node.js $ver не запустился на этой системе, установка отменена:\n" . mb_substr(trim((string) $v), -300) . "\nСкорее всего, система слишком старая для этой версии.");
+    }
+    run([NODE_BIN . '/npm', '-v'], $npm);
+    echo 'Готово: Node.js ', trim((string) $v), ', npm ', trim((string) $npm), ". Команды node, npm и npx доступны всем пользователям сервера.\n",
+        "Лежит в $dir, в ", NODE_BIN, " стоят ссылки.\n";
+}
+
 function component_install(string $id): void
 {
     switch ($id) {
+        case 'node':
+            node_install();
+            return;
         case 'acme':
             acme_install();
             return;
