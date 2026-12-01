@@ -184,9 +184,18 @@ function sec_checks(array $a, array $vuln): array
             $fwOn ? '' : '<a class="btn" href="?p=security&amp;t=fw">Закрыть файрволом</a>', 'db'];
     }
     $fails = (int) $a['ssh_fail']['count'];
-    $c[] = [$a['f2b']['active'] ? 'ok' : ($fails > 100 ? 'bad' : 'warn'), 'Защита от подбора паролей',
-        $a['f2b']['active'] ? 'fail2ban работает: адреса, подбирающие пароль, блокируются.' : 'Не установлена. За сутки неудачных попыток входа по SSH: ' . $fails . '.',
-        $a['f2b']['active'] ? '<a class="btn" href="?p=security&amp;t=bans">Блокировки</a>' : ($a['apt'] ? action_btn('primary', 'sec_f2b_on', '', 'Включить', 'Включить защиту от подбора', 'Будет установлен fail2ban. После 5 неудачных попыток входа по SSH за 10 минут адрес блокируется на час.') : ''), 'f2b'];
+    $cs = $a['cs'] ?? ['active' => false, 'bouncer' => false]; // CrowdSec засчитывается наравне с fail2ban
+    $bansLink = '<a class="btn" href="?p=security&amp;t=bans">Блокировки</a>';
+    if ($a['f2b']['active']) {
+        $c[] = ['ok', 'Защита от подбора паролей', 'fail2ban работает: адреса, подбирающие пароль, блокируются.', $bansLink, 'f2b'];
+    } elseif ($cs['active'] && $cs['bouncer']) {
+        $c[] = ['ok', 'Защита от подбора паролей', 'CrowdSec работает: адреса, подбирающие пароль, блокируются.', $bansLink, 'f2b'];
+    } elseif ($cs['active']) {
+        $c[] = ['warn', 'Защита от подбора паролей', 'CrowdSec замечает атаки, но его блокировщик (служба crowdsec-firewall-bouncer) не запущен: адреса не блокируются. За сутки неудачных попыток входа по SSH: ' . $fails . '.', $bansLink, 'f2b'];
+    } else {
+        $c[] = [$fails > 100 ? 'bad' : 'warn', 'Защита от подбора паролей', 'Не установлена. За сутки неудачных попыток входа по SSH: ' . $fails . '.',
+            $a['apt'] ? action_btn('primary', 'sec_f2b_on', '', 'Включить', 'Включить защиту от подбора', 'Будет установлен fail2ban. После 5 неудачных попыток входа по SSH за 10 минут адрес блокируется на час.') : '', 'f2b'];
+    }
     if ($a['ssh']['installed']) {
         $rootPw = $a['ssh']['root'] === 'yes' && $a['ssh']['password'] !== 'no';
         $c[] = [$rootPw ? 'warn' : 'ok', 'Вход root по SSH',
@@ -343,7 +352,27 @@ function page_security_bans(): void
         return;
     }
     $f = $aud['data']['f2b'];
-    if (!$f['active']) {
+    $cs = $aud['data']['cs'] ?? ['active' => false, 'bouncer' => false, 'bans' => [], 'count' => 0];
+    if ($cs['active']) { // защиту ведёт CrowdSec: показываем его блокировки, fail2ban поверх не предлагаем
+        echo '<section class="panel"><h2>CrowdSec <span class="badge ' . ($cs['bouncer'] ? 'ok">Защищает' : 'warn">Не блокирует') . '</span></h2>'
+            . ($cs['bouncer'] ? '<p>CrowdSec следит за журналами и блокирует адреса, с которых подбирают пароли или ищут уязвимости. Заблокировано им на этом сервере сейчас: <b>' . (int) $cs['count'] . '</b>. Адреса из общего списка CrowdSec сюда не входят.</p>'
+                : '<p class="alert">CrowdSec замечает атаки, но служба <span class="mono">crowdsec-firewall-bouncer</span> не запущена, поэтому адреса не блокируются. Запустите её в разделе <a href="?p=services">«Службы»</a> или поставьте пакет <span class="mono">crowdsec-firewall-bouncer-nftables</span> (для iptables: <span class="mono">-iptables</span>).</p>');
+        if ($cs['bans']) {
+            echo '<table><thead><tr><th>Адрес</th><th>За что</th><th>Осталось</th><th></th></tr></thead><tbody>';
+            foreach ($cs['bans'] as $x) {
+                $single = filter_var($x['ip'], FILTER_VALIDATE_IP) !== false; // подсети снимаются в самом CrowdSec
+                echo '<tr><td class="mono">' . e($x['ip']) . '</td><td class="mono muted">' . e($x['why']) . '</td><td class="muted">' . e($x['left']) . '</td><td class="right">'
+                    . ($single ? action_btn('', 'sec_cs_unban', $x['ip'], 'Разблокировать', 'Разблокировать ' . $x['ip'], 'Адрес ' . $x['ip'] . ' снова сможет подключаться к серверу.') : '') . '</td></tr>';
+            }
+            echo '</tbody></table>';
+        } elseif ($cs['bouncer']) {
+            echo '<p class="muted">Заблокированных адресов сейчас нет.</p>';
+        }
+        echo '</section>';
+    }
+    if (!$f['active'] && $cs['active']) {
+        echo '<p class="muted">fail2ban на этом сервере не нужен: защиту от подбора паролей ведёт CrowdSec. Два механизма блокировки сразу дублировали бы правила файрвола.</p>';
+    } elseif (!$f['active']) {
         echo '<section class="panel"><h2>Защита от подбора паролей <span class="badge warn">' . ($f['installed'] ? 'Остановлена' : 'Не установлена') . '</span></h2>'
             . '<p>fail2ban следит за журналом входов и на час блокирует адрес, с которого 5 раз подряд ввели неверный пароль SSH.</p><p>'
             . ($aud['data']['apt'] ? action_btn('primary', 'sec_f2b_on', '', 'Включить защиту', 'Включить защиту от подбора', 'Будет установлен и запущен fail2ban с защитой входа по SSH.') : 'Установите пакет fail2ban средствами системы.') . '</p></section>';

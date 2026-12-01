@@ -410,7 +410,7 @@ function components(): array
     $add('browser', 'Браузер для снимков', 'Снимки сайтов на вкладке «Сайты»', function_exists('shot_browser') && shot_browser() !== null, ['action' => 'shot_setup']);
     $add('dbtool', 'Adminer', 'Таблицы и запросы SQL в разделе «Базы данных»', is_file(DBTOOL_DIR . '/www/dbtool.php'), ['link' => '?p=databases#dbtool']);
     $add('ufw', 'Файрвол ufw', 'Закрывает снаружи лишние порты', which(['ufw']) !== null, ['link' => '?p=security&t=fw']);
-    $add('fail2ban', 'fail2ban', 'Блокирует адреса, подбирающие пароли', which(['fail2ban-client']) !== null, ['link' => '?p=security&t=bans']);
+    $add('fail2ban', 'fail2ban или CrowdSec', 'Блокирует адреса, подбирающие пароли. Достаточно одного из двух', which(['fail2ban-client']) !== null || which(['cscli']) !== null, ['link' => '?p=security&t=bans']);
     $add('autoupd', 'Автообновления безопасности', 'Система сама ставит исправления раз в сутки', which(['unattended-upgrade', 'unattended-upgrades']) !== null, ['link' => '?p=security']);
     $mail = which(['exim4', 'exim']) !== null || which(['postqueue']) !== null;
     $c[] = ['id' => 'mail', 'title' => 'Почтовый сервер', 'why' => 'Раздел «Почта»: очередь писем и ящики. Панель показывает уже работающий Exim или Postfix, сама почтовый сервер не ставит: ему нужна настройка домена и подписи писем',

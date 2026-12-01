@@ -51,6 +51,7 @@ function api_actions(string $arg): array
         'sec_autoupd_on' => ['sec-autoupd-on'],
         'sec_f2b_on' => ['sec-f2b-on'],
         'sec_f2b_unban' => ['sec-f2b-unban', $arg],
+        'sec_cs_unban' => ['sec-cs-unban', $arg],
         'sec_fw_on' => ['sec-fw-on'],
         'sec_fw_confirm' => ['sec-fw-confirm'],
         'sec_fw_off' => ['sec-fw-off'],

@@ -31,7 +31,7 @@ const DNS_STATE  = '/root/.acme.sh/dewiar-dns';
 const CONF_BAK   = '/var/backups/dewiar-panel/configs';
 const SITES_ROOT = '/var/www/dewiar';
 const DNS_MANUAL = '--yes-I-know-dns-manual-mode-enough-go-ahead-please';
-const SERVICE_RE = '/^(nginx|apache2|httpd|mariadb|mysql|mysqld|exim4|postfix|dovecot|proftpd|vsftpd|pure-ftpd|named|bind9|fail2ban|cron|crond|redis-server|redis|memcached|(fp2-)?php[0-9.]*-?fpm)\.service$/';
+const SERVICE_RE = '/^(nginx|apache2|httpd|mariadb|mysql|mysqld|exim4|postfix|dovecot|proftpd|vsftpd|pure-ftpd|named|bind9|fail2ban|crowdsec|crowdsec-firewall-bouncer|cron|crond|redis-server|redis|memcached|(fp2-)?php[0-9.]*-?fpm)\.service$/';
 
 function run(array $cmd, ?string &$out = null): int
 {
@@ -2948,6 +2948,51 @@ function fw_plan(): array
     return ['allow' => array_values($uniq), 'close' => $close];
 }
 
+/**
+ * CrowdSec — другая защита от подбора паролей: служба crowdsec замечает атаки, а блокирует адреса отдельная служба
+ * crowdsec-firewall-bouncer. Панель засчитывает их наравне с fail2ban и второй механизм поверх не предлагает.
+ */
+function crowdsec_status(): array
+{
+    if (!which(['cscli']) && !which(['crowdsec'])) {
+        return ['installed' => false, 'active' => false, 'bouncer' => false, 'bans' => [], 'count' => 0];
+    }
+    run(['systemctl', 'is-active', 'crowdsec'], $act);
+    run(['systemctl', 'is-active', 'crowdsec-firewall-bouncer'], $bn);
+    $active = trim((string) $act) === 'active';
+    $bans = [];
+    if ($active && which(['cscli']) && run(['cscli', 'decisions', 'list', '-o', 'json', '--limit', '200'], $out) === 0) {
+        $list = json_decode((string) $out, true);
+        foreach (is_array($list) ? $list : [] as $alert) { // в ответе тревоги, внутри каждой — решения; на случай другой версии принимаем и плоский список
+            foreach (is_array($alert) && isset($alert['decisions']) && is_array($alert['decisions']) ? $alert['decisions'] : [$alert] as $d) {
+                $ip = is_array($d) ? (string) ($d['value'] ?? '') : '';
+                if (($d['type'] ?? 'ban') !== 'ban' || !preg_match('~^[0-9a-fA-F:.]+(/\d{1,3})?$~', $ip) || isset($bans[$ip])) {
+                    continue;
+                }
+                $bans[$ip] = ['ip' => $ip, 'why' => mb_substr((string) preg_replace('~[^A-Za-z0-9_/.:-]~', '', (string) ($d['scenario'] ?? $d['origin'] ?? '')), 0, 60),
+                    'left' => mb_substr((string) preg_replace('~[^0-9a-z.]~', '', (string) ($d['duration'] ?? '')), 0, 24)];
+            }
+        }
+    }
+    return ['installed' => true, 'active' => $active, 'bouncer' => trim((string) $bn) === 'active', 'bans' => array_slice(array_values($bans), 0, 60), 'count' => count($bans)];
+}
+
+function sec_cs_unban(string $ip): void
+{
+    if (filter_var($ip, FILTER_VALIDATE_IP) === false) {
+        fail('Неверный адрес.');
+    }
+    if (!which(['cscli'])) {
+        fail('На сервере нет программы cscli.');
+    }
+    $rc = run(['cscli', 'decisions', 'delete', '--ip', $ip], $out);
+    if ($rc !== 0) {
+        fail("CrowdSec не снял блокировку с $ip:\n" . mb_substr(trim((string) $out), -300));
+    }
+    echo "Блокировка с адреса $ip снята. Блокировщик уберёт его из правил файрвола в течение нескольких секунд.\n";
+    exit(0);
+}
+
 function f2b_status(): array
 {
     if (!which(['fail2ban-client'])) {
@@ -2993,7 +3038,7 @@ function sec_audit(): array
         $secUpd = preg_match_all('/^\S+\/\S*security\S*\s/m', (string) $o);
     }
     $cfg = is_file(PANEL_CFG) ? (require PANEL_CFG) : [];
-    return ['ssh' => sshd_conf(), 'ssh_fail' => ssh_failures(), 'fw' => fw_status(), 'plan' => fw_plan(), 'f2b' => f2b_status(), 'ports' => listening_ports(),
+    return ['ssh' => sshd_conf(), 'ssh_fail' => ssh_failures(), 'fw' => fw_status(), 'plan' => fw_plan(), 'f2b' => f2b_status(), 'cs' => crowdsec_status(), 'ports' => listening_ports(),
         'apt' => which(['apt-get']) !== null,
         'autoupd' => which(['unattended-upgrade', 'unattended-upgrades']) !== null && (bool) preg_match('/Unattended-Upgrade\s+"1"/', $auto),
         'sec_updates' => (int) $secUpd, 'reboot' => is_file('/var/run/reboot-required'), 'uid0' => $uid0, 'nopass' => $nopass,
@@ -3021,6 +3066,11 @@ function sec_autoupd_on(): void
 
 function sec_f2b_on(): void
 {
+    $cs = crowdsec_status();
+    if ($cs['active']) { // два механизма блокировки дублировали бы правила файрвола и мешали друг другу
+        fail('На сервере уже работает CrowdSec. Ставить поверх него fail2ban панель не будет: два механизма блокировки дублируют правила файрвола и мешают друг другу.'
+            . ($cs['bouncer'] ? '' : "\nНо блокировщик crowdsec-firewall-bouncer не запущен: без него CrowdSec только замечает атаки."));
+    }
     apt_install(['fail2ban']);
     $ports = implode(',', sshd_conf()['ports']);
     if (!is_dir('/etc/fail2ban/jail.d')) {
@@ -3291,6 +3341,9 @@ switch ($cmd) {
         break;
     case 'sec-f2b-on':
         sec_f2b_on();
+        break;
+    case 'sec-cs-unban':
+        sec_cs_unban((string) ($argv[2] ?? ''));
         break;
     case 'sec-f2b-unban':
         sec_f2b_unban((string) ($argv[2] ?? ''));

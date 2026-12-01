@@ -954,7 +954,7 @@ function diag_bundle(array $opt): array
         run([$ab, '-v'], $av);
     }
     $tools = [];
-    foreach (['curl', 'tar', 'git', 'ufw', 'fail2ban-client', 'docker', 'doveadm', 'exim4', 'postqueue', 'proftpd', 'mariadb', 'mysql', 'apt-get', 'yum', 'ss', 'runuser', 'ssh-keygen', 'nvidia-smi'] as $t) {
+    foreach (['curl', 'tar', 'git', 'ufw', 'fail2ban-client', 'cscli', 'docker', 'doveadm', 'exim4', 'postqueue', 'proftpd', 'mariadb', 'mysql', 'apt-get', 'yum', 'ss', 'runuser', 'ssh-keygen', 'nvidia-smi'] as $t) {
         if (which([$t])) {
             $tools[] = $t;
         }
