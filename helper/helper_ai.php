@@ -32,7 +32,56 @@ const AI_PROVIDERS = [
 function ai_cfg(): array
 {
     $c = json_decode((string) @file_get_contents(AI_CFG), true);
-    return (is_array($c) ? $c : []) + ['provider' => '', 'base' => '', 'key' => '', 'model' => '', 'proxy' => '', 'exec' => false, 'models' => []];
+    $c = (is_array($c) ? $c : []) + ['provider' => '', 'base' => '', 'key' => '', 'model' => '', 'proxy' => '', 'exec' => false, 'models' => [], 'saved' => []];
+    $c['saved'] = array_values(array_filter(is_array($c['saved']) ? $c['saved'] : [], function ($x) {
+        return is_array($x) && isset(AI_PROVIDERS[$x['provider'] ?? '']) && ($x['model'] ?? '') !== '';
+    }));
+    return $c;
+}
+
+/**
+ * Запасные подключения. Основное подключение лежит в настройках как раньше (его же использует ИИ-виджет),
+ * запасные — в списке saved. У каждого своё разрешение на доступ к серверу: оно выдаётся поставщику, а не помощнику вообще.
+ */
+const AI_CONN_KEYS = ['provider', 'base', 'key', 'model', 'models', 'exec'];
+const AI_SAVED_MAX = 8;
+
+/** Подключение из настроек: только то, что относится к поставщику. */
+function ai_conn(array $c): array
+{
+    return ['provider' => (string) $c['provider'], 'base' => (string) $c['base'], 'key' => (string) $c['key'], 'model' => (string) $c['model'],
+        'models' => array_values((array) ($c['models'] ?? [])), 'exec' => !empty($c['exec'])];
+}
+
+/** Номер подключения: по нему панель называет его помощнику. Ключ в номер не попадает в открытом виде. */
+function ai_conn_id(array $x): string
+{
+    return substr(sha1($x['provider'] . '|' . $x['base'] . '|' . $x['key']), 0, 12);
+}
+
+function ai_conn_name(array $x): string
+{
+    return AI_PROVIDERS[$x['provider']][0] . ' · ' . $x['model'];
+}
+
+/** Делает запасное подключение основным, а прежнее основное кладёт на его место в списке. */
+function ai_conn_swap(array $c, int $i): array
+{
+    $new = ai_conn($c['saved'][$i]);
+    $old = ai_conn($c);
+    if ($old['provider'] !== '' && $old['model'] !== '') {
+        $c['saved'][$i] = $old;
+    } else {
+        array_splice($c['saved'], $i, 1);
+    }
+    return $new + $c;
+}
+
+/** Ошибка, после которой есть смысл пробовать запасное подключение: ключ не принят или на счёте кончились деньги. Перегрузка и сбои сюда не относятся. */
+function ai_dead_key(int $code, string $body): bool
+{
+    return in_array($code, [401, 402, 403], true)
+        || (in_array($code, [400, 429], true) && preg_match('~insufficient[_ ](quota|balance|credit|fund)|credit balance|exceeded your current quota|billing|payment required|out of credits|недостаточно средств~i', $body));
 }
 
 function ai_cfg_write(array $c): void
@@ -116,7 +165,7 @@ function ai_error(int $code, string $body): string
     $d = json_decode($body, true);
     $msg = is_array($d) ? ($d['error']['message'] ?? ($d['error'] ?? ($d['message'] ?? ($d[0]['error']['message'] ?? '')))) : '';
     $msg = is_string($msg) && $msg !== '' ? $msg : mb_substr(trim(strip_tags($body)), 0, 300);
-    $what = [401 => 'ключ не принят', 403 => 'доступ запрещён (ключ, регион или тариф)', 404 => 'адрес или модель не найдены', 429 => 'превышен лимит запросов или закончились средства',
+    $what = [401 => 'ключ не принят', 402 => 'на счёте поставщика кончились деньги', 403 => 'доступ запрещён (ключ, регион или тариф)', 404 => 'адрес или модель не найдены', 429 => 'превышен лимит запросов или закончились средства',
         500 => 'ошибка на стороне поставщика', 502 => 'поставщик недоступен', 503 => 'поставщик перегружен'][$code] ?? "ответ $code";
     return "Поставщик ИИ: $what." . ($msg !== '' ? "\n" . scrub($msg) : '');
 }
@@ -160,7 +209,18 @@ function ai_pick_model(array $models): string
 function ai_save(): void
 {
     $in = stdin_json();
-    $c = ai_cfg();
+    $all = ai_cfg();
+    $spare = !empty($in['spare']); // запасное подключение: проверяется так же, но основное не трогает
+    $c = $spare ? ['provider' => '', 'base' => '', 'key' => '', 'model' => '', 'exec' => false, 'models' => []] + $all : $all;
+    if ($spare) {
+        $in['proxy'] = ai_mask_proxy($all['proxy']); // прокси общий для всех подключений
+        if ($all['provider'] === '' || $all['model'] === '') {
+            fail('Сначала подключите основного поставщика, потом добавляйте запасных.');
+        }
+        if (count($all['saved']) >= AI_SAVED_MAX) {
+            fail('Запасных подключений уже ' . AI_SAVED_MAX . '. Удалите лишнее.');
+        }
+    }
     $key = trim((string) ($in['key'] ?? ''));
     $prov = (string) ($in['provider'] ?? 'auto');
     $base = rtrim(trim((string) ($in['base'] ?? '')), '/');
@@ -238,6 +298,19 @@ function ai_save(): void
     if ($c['model'] === '') {
         fail('Сервер не сообщил ни одной модели. Впишите название модели вручную.');
     }
+    if ($spare) {
+        $new = ai_conn($c);
+        if (ai_conn_id($new) === ai_conn_id($all)) {
+            fail('Это подключение уже основное. Запасным добавляют другой ключ или другого поставщика.');
+        }
+        $all['saved'] = array_values(array_filter($all['saved'], function ($x) use ($new) {
+            return ai_conn_id($x) !== ai_conn_id($new); // тот же ключ, добавленный повторно, заменяет прежнюю запись
+        }));
+        $all['saved'][] = $new;
+        ai_cfg_write($all);
+        echo 'Запасное подключение добавлено: ', ai_conn_name($new), ".\nЕсли основной ключ перестанут принимать или на нём кончатся деньги, помощник перейдёт на запасное сам.\n";
+        exit(0);
+    }
     ai_cfg_write($c);
     echo 'Подключено: ', AI_PROVIDERS[$prov][0], ".\n", $models ? 'Доступно моделей: ' . count($models) . ".\n" : "Список моделей получить не удалось, используется название, введённое вручную.\n", 'Выбрана модель: ', $c['model'], "\n",
         $changed && $wasExec ? "Поставщик сменился, поэтому доступ помощника к серверу выключен. Включите его заново ниже.\n" : '';
@@ -253,7 +326,36 @@ function ai_get(): void
     }
     echo json_encode(['configured' => $c['provider'] !== '' && $c['model'] !== '', 'provider' => $c['provider'], 'provider_name' => AI_PROVIDERS[$c['provider']][0] ?? '',
         'base' => $c['base'], 'model' => $c['model'], 'models' => $c['models'], 'proxy' => ai_mask_proxy($c['proxy']), 'has_proxy' => $c['proxy'] !== '',
-        'key_tail' => $c['key'] !== '' ? substr($c['key'], -4) : '', 'exec' => (bool) $c['exec'], 'providers' => $names], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        'key_tail' => $c['key'] !== '' ? substr($c['key'], -4) : '', 'exec' => (bool) $c['exec'], 'providers' => $names,
+        'saved' => array_map(function ($x) {
+            return ['id' => ai_conn_id($x), 'provider_name' => AI_PROVIDERS[$x['provider']][0], 'model' => $x['model'], 'key_tail' => $x['key'] !== '' ? substr($x['key'], -4) : '',
+                'base' => $x['provider'] === 'custom' ? $x['base'] : '', 'exec' => !empty($x['exec'])];
+        }, $c['saved'])], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+}
+
+/** Запасное подключение: сделать основным (use) или удалить (drop). */
+function ai_saved(string $what): void
+{
+    $in = stdin_json();
+    $c = ai_cfg();
+    $id = (string) ($in['id'] ?? '');
+    foreach ($c['saved'] as $i => $x) {
+        if (ai_conn_id($x) !== $id) {
+            continue;
+        }
+        if ($what === 'drop') {
+            array_splice($c['saved'], $i, 1);
+            ai_cfg_write($c);
+            echo 'Запасное подключение удалено, его ключ стёрт с сервера: ', ai_conn_name($x), ".\n";
+            return;
+        }
+        $c = ai_conn_swap($c, $i);
+        ai_cfg_write($c);
+        echo 'Основное подключение теперь: ', ai_conn_name($c), '. Прежнее осталось запасным.', "\n",
+            $c['exec'] ? '' : "Доступ к серверу у этого подключения выключен: он выдаётся каждому поставщику отдельно.\n";
+        return;
+    }
+    fail('Такого запасного подключения нет. Обновите страницу.');
 }
 
 /** Включение выполнения команд: только с паролем администратора, который проверяется здесь, а не в веб-части. */
@@ -366,6 +468,37 @@ function ai_chat(): void
         echo json_encode(['ok' => false, 'error' => 'Пустой вопрос.'], $json);
         return;
     }
+    $r = ai_ask($c, $msgs, $hasImages);
+    $notice = '';
+    if (!$r['ok'] && $c['saved'] && ai_dead_key($r['code'], $r['resp'])) {
+        // Основной ключ не приняли или на нём кончились деньги: по очереди пробуем запасные. Первое ответившее становится основным.
+        foreach ($c['saved'] as $n => $alt) {
+            $r2 = ai_ask(ai_conn($alt) + $c, $msgs, $hasImages);
+            if (!$r2['ok']) {
+                continue;
+            }
+            $notice = 'Основное подключение «' . ai_conn_name($c) . '» не ответило: ' . trim((string) strtok(str_replace('Поставщик ИИ: ', '', $r['error']), "\n"), '. ')
+                . '. Помощник перешёл на запасное «' . ai_conn_name($alt) . '», теперь оно основное.'
+                . (!empty($c['exec']) && empty($alt['exec']) ? ' Доступ к серверу у него выключен: включите его во вкладке «Подключение», если он нужен.' : '');
+            $c = ai_conn_swap($c, $n);
+            ai_cfg_write($c);
+            $r = $r2;
+            break;
+        }
+        if ($notice === '') {
+            $r['error'] .= "\nЗапасные подключения тоже не ответили. Проверьте ключи и счета у поставщиков: «ИИ-помощник» → «Подключение».";
+        }
+    }
+    echo json_encode($r['ok'] ? ['ok' => true, 'text' => $r['text'], 'model' => $c['model']] + ($notice !== '' ? ['notice' => $notice] : []) : ['ok' => false, 'error' => $r['error']], $json);
+}
+
+/**
+ * Один запрос к одному подключению. $msgs — разговор в общем виде (роль, текст, изображения); в вид поставщика он переводится здесь.
+ * Возвращает ok, text или error, а также code и resp, чтобы решить, пробовать ли запасное подключение.
+ */
+function ai_ask(array $c, array $msgs, bool $hasImages): array
+{
+    $json = JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE;
     $anthropic = AI_PROVIDERS[$c['provider']][2] === 'anthropic';
     foreach ($msgs as $i => $m) { // сообщение с изображениями передаётся частями: у каждого поставщика свой вид
         if (!$m['images']) {
@@ -390,14 +523,12 @@ function ai_chat(): void
     }
     [$code, $resp, $err] = ai_http('POST', $url, ai_headers($c), (string) json_encode($body, $json), $c['proxy'], 180);
     if ($err !== '') {
-        echo json_encode(['ok' => false, 'error' => $err], $json);
-        return;
+        return ['ok' => false, 'error' => $err, 'code' => 0, 'resp' => ''];
     }
     $d = json_decode($resp, true);
     if ($code !== 200 || !is_array($d)) {
-        echo json_encode(['ok' => false, 'error' => ai_error($code, $resp) . ($hasImages && $code >= 400 && $code < 500 && $code !== 401 && $code !== 402 && $code !== 429
-            ? "\nВ сообщении есть изображение. Возможно, выбранная модель не умеет их читать: выберите другую модель или уберите изображение." : '')], $json);
-        return;
+        return ['ok' => false, 'code' => $code, 'resp' => $resp, 'error' => ai_error($code, $resp) . ($hasImages && $code >= 400 && $code < 500 && $code !== 401 && $code !== 402 && $code !== 429
+            ? "\nВ сообщении есть изображение. Возможно, выбранная модель не умеет их читать: выберите другую модель или уберите изображение." : '')];
     }
     $text = '';
     if (isset($d['content']) && is_array($d['content'])) { // Anthropic
@@ -415,7 +546,8 @@ function ai_chat(): void
         }
     }
     $text = trim((string) preg_replace('~<think>.*?</think>~s', '', $text)); // размышления локальных моделей не показываем
-    echo json_encode($text === '' ? ['ok' => false, 'error' => 'Модель вернула пустой ответ. Попробуйте ещё раз или выберите другую модель.'] : ['ok' => true, 'text' => $text, 'model' => $c['model']], $json);
+    return $text === '' ? ['ok' => false, 'error' => 'Модель вернула пустой ответ. Попробуйте ещё раз или выберите другую модель.', 'code' => 200, 'resp' => '']
+        : ['ok' => true, 'text' => $text, 'code' => 200, 'resp' => ''];
 }
 
 /* ---------- Оценка команды: можно ли выполнить её без подтверждения ---------- */
@@ -618,8 +750,14 @@ function ai_dispatch(string $cmd): bool
             return true;
         case 'ai-forget':
             $c = ai_cfg();
-            ai_cfg_write(['exec' => false] + ['provider' => '', 'base' => '', 'key' => '', 'model' => '', 'proxy' => '', 'models' => []] + $c);
-            echo "ИИ-помощник отключён, ключ удалён с сервера.\n";
+            ai_cfg_write(['exec' => false] + ['provider' => '', 'base' => '', 'key' => '', 'model' => '', 'proxy' => '', 'models' => [], 'saved' => []] + $c);
+            echo "ИИ-помощник отключён, ключи удалены с сервера.\n";
+            return true;
+        case 'ai-use':
+            ai_saved('use');
+            return true;
+        case 'ai-drop':
+            ai_saved('drop');
             return true;
         case 'ai-exec-mode':
             ai_exec_mode();

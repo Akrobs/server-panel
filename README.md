@@ -14,7 +14,7 @@ curl -fsSL https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/ge
 
 ![Главная страница](docs/home.png)
 
-> **Версия 0.31.0, ранняя.** Панель работает на реальном сервере автора, но ещё не прошла широкую
+> **Версия 0.32.0, ранняя.** Панель работает на реальном сервере автора, но ещё не прошла широкую
 > проверку и независимый аудит безопасности. Она управляет сервером с правами администратора,
 > учитывайте это. Для своих сайтов панель бесплатна, условия в разделе [«Лицензия»](#лицензия).
 
@@ -57,7 +57,7 @@ curl -fsSL https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/ge
   выполняются сразу. Всё, что меняет сервер, обращается в интернет или читает файлы с паролями,
   ждёт кнопки «Выполнить». Команда видна целиком до запуска, опасные отмечены красным.
 - **Любой поставщик ИИ.** Вставьте ключ: Anthropic, OpenAI, Google, DeepSeek, Groq, xAI и OpenRouter
-  определяются по виду ключа, список моделей загружается сам. Mistral и OpenCode Zen выбираются в списке.
+  определяются по виду ключа, список моделей загружается сам. Mistral и OpenCode Zen выбираются в списке. Можно держать несколько подключений: если основной ключ не приняли или на счёте кончились деньги, помощник сам переходит на запасное.
 - **Своя модель в локальной сети.** Любой сервер с интерфейсом OpenAI: vLLM, Ollama, LM Studio.
   Данные при этом не покидают вашу сеть.
 - **Прокси** HTTP или SOCKS5, если поставщик недоступен с адреса сервера. Через него же панель при
@@ -293,7 +293,7 @@ curl -fsSL https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/ge
 
 A minute later the installer prints the address, login and password. Everything else happens in the browser.
 
-> **Version 0.31.0, early.** The panel runs on the author's production server, but it has not yet
+> **Version 0.32.0, early.** The panel runs on the author's production server, but it has not yet
 > been widely tested or independently audited. It manages the server with administrator
 > privileges, so keep that in mind. It is free for your own sites; see [License](#license).
 
@@ -333,7 +333,7 @@ reads logs, services and configs on its own, finds the cause and proposes a fix.
   that changes the server, reaches the internet or reads files with secrets waits for the "Run"
   button. You see the whole command first; dangerous ones are marked in red.
 - **Any AI provider.** Paste a key: Anthropic, OpenAI, Google, DeepSeek, Groq, xAI and OpenRouter
-  are detected from the key, and the model list loads by itself. Mistral and OpenCode Zen are picked from the list.
+  are detected from the key, and the model list loads by itself. Mistral and OpenCode Zen are picked from the list. Several connections can be kept: if the main key is rejected or the account runs out of money, the assistant switches to a spare one by itself.
 - **Your own model on the local network.** Any OpenAI-compatible server: vLLM, Ollama, LM Studio.
   Nothing leaves your network.
 - **Proxy** over HTTP or SOCKS5 if the provider is unreachable from the server's address.

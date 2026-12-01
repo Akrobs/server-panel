@@ -8,6 +8,10 @@
     prov.addEventListener('change', sync);
     sync();
   }
+  Array.prototype.forEach.call(document.querySelectorAll('[data-ai-provider]'), function (sel) { // форма запасного подключения: то же поле адреса
+    var row = sel.form.querySelector('[data-ai-custom]');
+    sel.addEventListener('change', function () { row.hidden = sel.value !== 'custom'; });
+  });
   var dataEl = document.getElementById('ai-data');
   if (!dataEl) return;
 
@@ -149,6 +153,7 @@
 
   function handle(res) {
     if (res.error) { addNote(res.error, true); return; }
+    if (res.notice) addNote(res.notice, false); // помощник перешёл на запасное подключение
     if (res.text) addBot(res.text);
     if (res.state === 'ran') addRan(res);
     else if (res.state === 'confirm') { addConfirm(res); return; }
@@ -266,6 +271,7 @@
   if (data.chat) {
     data.chat.messages.forEach(function (m) {
       if (m.role === 'user') addUser(m.content, m.files);
+      else if (m.role === 'note') addNote(m.content, false);
       else if (m.role === 'assistant') addBot(String(m.content).replace(/```run[ \t]*\r?\n[\s\S]*?```/g, '').trim());
       else if (m.state === 'ran') addRan(m);
       else if (m.state === 'denied') addDenied(m.cmd);

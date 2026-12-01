@@ -190,6 +190,9 @@ function ai_for_model(array $chat): array
     $budget = 170000;
     $imagesGiven = false;
     foreach (array_reverse($chat['messages']) as $age => $m) {
+        if ($m['role'] === 'note') { // пометка панели для человека (переход на запасное подключение): модели она не нужна
+            continue;
+        }
         $text = (string) $m['content'];
         $images = [];
         if ($m['role'] === 'tool') {
@@ -317,8 +320,11 @@ function ai_api(string $do): void
         $text = (string) $r['text'];
         $cmd = preg_match('/```run[ \t]*\r?\n(.*?)\r?\n?```/s', $text, $m) ? trim($m[1]) : '';
         $shown = trim((string) preg_replace('/```run[ \t]*\r?\n.*?```/s', '', $text));
+        if (!empty($r['notice'])) {
+            $chat['messages'][] = ['role' => 'note', 'content' => (string) $r['notice']];
+        }
         $chat['messages'][] = ['role' => 'assistant', 'content' => $text];
-        $res = ['chat' => $chat['id'], 'text' => $shown, 'state' => 'done'];
+        $res = ['chat' => $chat['id'], 'text' => $shown, 'state' => 'done'] + (!empty($r['notice']) ? ['notice' => (string) $r['notice']] : []);
         if ($cmd !== '') {
             $res = ai_run($chat, $cmd, false) + $res;
         }
@@ -386,6 +392,14 @@ function page_ai(): void
     } elseif ($op === 'exec_on' || $op === 'exec_off') {
         $result = helper(['ai-exec-mode'], (string) json_encode(['on' => $op === 'exec_on', 'login' => (string) $_SESSION['user'], 'password' => (string) ($_POST['password'] ?? '')]));
         audit('ai: выполнение команд ' . ($op === 'exec_on' ? 'включено' : 'выключено'), '', $result[0] === 0);
+    } elseif ($op === 'spare') { // запасное подключение: другой ключ или другой поставщик
+        @set_time_limit(120);
+        $result = helper(['ai-save'], (string) json_encode(['spare' => true, 'provider' => (string) ($_POST['provider'] ?? 'auto'), 'key' => trim((string) ($_POST['key'] ?? '')),
+            'base' => trim((string) ($_POST['base'] ?? '')), 'model' => trim((string) ($_POST['model_text'] ?? ''))]));
+        audit('ai: добавлено запасное подключение', '', $result[0] === 0);
+    } elseif ($op === 'use' || $op === 'drop') {
+        $result = helper([$op === 'use' ? 'ai-use' : 'ai-drop'], (string) json_encode(['id' => (string) ($_POST['id'] ?? '')]));
+        audit($op === 'use' ? 'ai: основное подключение сменено' : 'ai: запасное подключение удалено', '', $result[0] === 0);
     } elseif ($op === 'forget') {
         $result = helper(['ai-forget']);
     }
@@ -463,6 +477,31 @@ function page_ai(): void
     echo '<div class="form-foot"><span class="muted">Панель проверит ключ и сама загрузит список моделей.</span><button class="btn primary" type="submit">' . ($c['configured'] ? 'Сохранить' : 'Подключить') . '</button></div></form>';
 
     if ($c['configured']) {
+        // Запасные подключения: ключи других поставщиков или второй ключ того же. Переключение одной кнопкой; при отказе основного ключа — само.
+        $saved = (array) ($c['saved'] ?? []);
+        $hid = csrf_field();
+        echo '<section class="panel" id="spare"><h2>Запасные подключения</h2><p class="muted">Добавьте ключи других поставщиков или второй ключ того же. Переключаться между ними можно одной кнопкой. '
+            . 'Если основной ключ перестанут принимать или на нём кончатся деньги, помощник сам перейдёт на первое работающее запасное и скажет об этом в диалоге.</p>';
+        echo '<ul class="ai-conns"><li class="on"><span class="badge ok">Основное</span><b>' . e($c['provider_name']) . '</b><span class="mono">' . e($c['model']) . '</span>'
+            . ($c['key_tail'] !== '' ? '<span class="muted">ключ …' . e($c['key_tail']) . '</span>' : '') . ($c['exec'] ? '<span class="muted">доступ к серверу включён</span>' : '') . '</li>';
+        foreach ($saved as $x) {
+            echo '<li><span class="badge none">Запасное</span><b>' . e((string) $x['provider_name']) . '</b><span class="mono">' . e((string) $x['model']) . '</span>'
+                . ($x['key_tail'] !== '' ? '<span class="muted">ключ …' . e((string) $x['key_tail']) . '</span>' : '') . ($x['base'] !== '' ? '<span class="muted mono">' . e((string) $x['base']) . '</span>' : '')
+                . ($x['exec'] ? '<span class="muted">доступ к серверу включён</span>' : '') . '<span class="grow"></span>'
+                . '<form method="post" action="?p=ai&amp;t=setup">' . $hid . '<input type="hidden" name="op" value="use"><input type="hidden" name="id" value="' . e((string) $x['id']) . '"><button class="btn" type="submit">Сделать основным</button></form>'
+                . '<form method="post" action="?p=ai&amp;t=setup" data-confirm="Удалить запасное подключение? Его ключ будет стёрт с сервера.">' . $hid . '<input type="hidden" name="op" value="drop"><input type="hidden" name="id" value="' . e((string) $x['id']) . '"><button class="btn danger" type="submit">Удалить</button></form></li>';
+        }
+        echo '</ul><details class="ai-spare-add"' . ($saved ? '' : ' open') . '><summary class="btn">Добавить запасное подключение</summary>'
+            . '<form class="form" method="post" action="?p=ai&amp;t=setup" autocomplete="off">' . $hid . '<input type="hidden" name="op" value="spare">'
+            . '<div class="inline"><label>Поставщик<select name="provider" data-ai-provider><option value="auto">Определить по ключу</option>';
+        foreach ($c['providers'] as $pid => $name) {
+            echo '<option value="' . e($pid) . '">' . e($name) . '</option>';
+        }
+        echo '</select></label><label style="flex:2">Ключ API<input name="key" type="text" class="masked" autocomplete="off" spellcheck="false" data-lpignore="true" placeholder="sk-…  ·  sk-ant-…  ·  AIza…"></label></div>'
+            . '<div class="inline" data-ai-custom hidden><label style="flex:2">Адрес своего сервера<input name="base" class="mono" placeholder="http://192.168.1.50:8000/v1"></label></div>'
+            . '<div class="inline"><label>Модель <span class="muted">необязательно: панель выберет сама, потом можно сменить</span><input name="model_text" class="mono" placeholder="выбрать автоматически"></label></div>'
+            . '<div class="form-foot"><span class="muted">Панель проверит ключ запросом к поставщику. Основное подключение при этом не меняется.</span><button class="btn primary" type="submit">Добавить</button></div></form></details></section>';
+
         echo '<section class="panel" id="exec"><h2>Доступ к серверу</h2>';
         if ($c['exec']) {
             echo '<p><span class="badge ok">Включён</span> Помощник выполняет команды на сервере от имени root.</p>';
@@ -486,7 +525,7 @@ function page_ai(): void
             . '<li>Ключ API хранится на вашем сервере в файле, доступном только root, и в панели не показывается.</li>'
             . '<li>Если данные не должны покидать вашу сеть, подключите свою модель: «Поставщик» → «Свой сервер».</li></ul>'
             . '<details><summary class="muted" style="cursor:pointer">Отключить помощника</summary><p style="margin-top:12px">'
-            . action_btn('danger', 'ai_forget', '', 'Удалить ключ и отключить', 'Отключить ИИ-помощника', 'Ключ будет удалён с сервера, доступ помощника к серверу выключен. Диалоги сохранятся.') . '</p></details></section>';
+            . action_btn('danger', 'ai_forget', '', 'Удалить ключи и отключить', 'Отключить ИИ-помощника', 'Ключи основного и запасных подключений будут удалены с сервера, доступ помощника к серверу выключен. Диалоги сохранятся.') . '</p></details></section>';
     }
     echo '<script src="' . asset('ai.js') . '"></script>';
     layout('ИИ-помощник', $c['configured'] ? 'ai-setup' : 'ai', (string) ob_get_clean(), $c['configured'] ? '' : 'Подключите модель, и помощник начнёт работать. <a href="?p=help#ai">Как это устроено</a>');
