@@ -723,3 +723,5 @@ dl.kv dt { color: var(--muted); } dl.kv dd { margin: 0; min-width: 0; }
 .login-forgot { align-self: center; font-size: .88rem; color: var(--muted); text-decoration: none; } .login-forgot:hover { color: var(--accent); }
 .login.forgot { width: min(460px, 92vw); gap: 12px; } .login.forgot form { display: flex; flex-direction: column; gap: 16px; }
 .login.forgot h3 { margin: 10px 0 0; font-size: 1rem; } .login.forgot p { margin: 0; } .login.forgot .code { margin: 0; user-select: all; }
+/* Счётчик знаков под полем с пределом длины */
+.char-count { display: block; margin-top: 6px; font-size: .82rem; } .char-count.over { color: var(--bad); font-weight: 600; }

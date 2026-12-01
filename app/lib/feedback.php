@@ -296,6 +296,28 @@ function fb_unread(bool $poll = false, bool $now = false): int
     return $n;
 }
 
+/** Предел длины одного сообщения: столько принимает центр обращений. */
+const FB_MAX = 6000;
+
+/** Текст из формы: переводы строк приводятся к одному знаку, чтобы длина считалась так же, как её видит человек. */
+function fb_text(string $raw): string
+{
+    return trim(str_replace(["\r\n", "\r"], "\n", $raw));
+}
+
+/**
+ * Замечание о длине или null. Длинный текст панель не обрезает молча: человек должен знать, что дошло не всё.
+ * Раньше обращение просто укорачивалось до 6000 знаков, и конец подробного описания терялся.
+ */
+function fb_text_error(string $text): ?string
+{
+    $n = mb_strlen($text);
+    if ($n < 5) {
+        return 'Опишите подробнее: что вы делали и что получилось.';
+    }
+    return $n > FB_MAX ? 'Текст длиннее ' . FB_MAX . " знаков: сейчас в нём $n. Сократите его или отправьте по частям: продолжение можно дописать ответом в этом же обращении. Ничего не потеряно, текст остался в поле." : null;
+}
+
 function fb_package(array $t): array
 {
     unset($t['hub_key']);
@@ -377,11 +399,11 @@ function page_feedback(): void
         $result = [1, 'Сессия устарела, обновите страницу'];
     } elseif ($op === 'prepare') {
         $type = ($_POST['type'] ?? '') === 'idea' ? 'idea' : 'bug';
-        $text = trim((string) ($_POST['text'] ?? ''));
-        if (mb_strlen($text) < 5) {
-            $result = [1, 'Опишите подробнее: что вы делали и что получилось.'];
+        $text = fb_text((string) ($_POST['text'] ?? ''));
+        if (($why = fb_text_error($text)) !== null) {
+            $result = [1, $why];
         } else {
-            $t = ['lid' => bin2hex(random_bytes(5)), 'type' => $type, 'text' => mb_substr($text, 0, 6000), 'contact' => mb_substr(trim((string) ($_POST['contact'] ?? '')), 0, 200),
+            $t = ['lid' => bin2hex(random_bytes(5)), 'type' => $type, 'text' => $text, 'contact' => mb_substr(trim((string) ($_POST['contact'] ?? '')), 0, 200),
                 'page' => mb_substr(preg_replace('/[^a-z0-9_&=.\-]/i', '', (string) ($_POST['from'] ?? '')), 0, 80), 'time' => time(), 'status' => 'draft', 'messages' => [],
                 'version' => DSP_VERSION, 'diag' => null];
             if ($admin && !empty($_POST['inc_diag'])) { // диагностику может приложить только администратор
@@ -410,11 +432,11 @@ function page_feedback(): void
         $editable = in_array($t['status'], ['draft', 'local'], true); // пока обращение не ушло, его можно править
         $bad = null;
         if ($editable && in_array($op, ['send', 'save', 'savedl'], true) && isset($_POST['text'])) {
-            $text = trim((string) $_POST['text']);
-            if (mb_strlen($text) < 5) {
-                $bad = [1, 'Опишите подробнее: что вы делали и что получилось.'];
+            $text = fb_text((string) $_POST['text']);
+            if (($why = fb_text_error($text)) !== null) {
+                $bad = [1, $why];
             } else {
-                $t['text'] = mb_substr($text, 0, 6000);
+                $t['text'] = $text;
                 $t['contact'] = mb_substr(trim((string) ($_POST['contact'] ?? $t['contact'])), 0, 200);
                 fb_save($t);
             }
@@ -447,10 +469,14 @@ function page_feedback(): void
             }
             $result = [0, 'Снимок страницы убран.'];
         } elseif ($op === 'reply') {
-            $text = trim((string) ($_POST['text'] ?? ''));
-            $r = ($text !== '' && !empty($t['hub_id'])) ? hub_call('a=reply&id=' . $t['hub_id'] . '&key=' . $t['hub_key'], ['text' => mb_substr($text, 0, 6000)]) : null;
-            $result = !empty($r['ok']) ? [0, 'Сообщение отправлено.'] : [1, 'Не удалось отправить: ' . (string) ($r['error'] ?? 'центр обращений не ответил')];
-            fb_poll($t);
+            $text = fb_text((string) ($_POST['text'] ?? ''));
+            if (mb_strlen($text) > FB_MAX) {
+                $result = [1, 'Сообщение длиннее ' . FB_MAX . ' знаков: сейчас в нём ' . mb_strlen($text) . '. Отправьте его двумя частями. Текст остался в поле.'];
+            } else {
+                $r = ($text !== '' && !empty($t['hub_id'])) ? hub_call('a=reply&id=' . $t['hub_id'] . '&key=' . $t['hub_key'], ['text' => $text]) : null;
+                $result = !empty($r['ok']) ? [0, 'Сообщение отправлено.'] : [1, 'Не удалось отправить: ' . (string) ($r['error'] ?? 'центр обращений не ответил')];
+                fb_poll($t);
+            }
         } elseif ($op === 'delete') {
             @unlink(fb_dir() . "/{$t['lid']}.json");
             @unlink(fb_shot_file($t));
@@ -503,7 +529,7 @@ function page_feedback(): void
                 . '<form id="fb-nodiag" method="post" action="' . $here . '">' . $hid . '<input type="hidden" name="op" value="nodiag"></form>';
             echo '<form class="panel form wide" method="post" action="' . $here . '" data-fb-draft>' . $hid . '<button type="submit" name="op" value="save" hidden></button>' . $head
                 . '<label>' . ($t['type'] === 'bug' ? 'Что пошло не так' : 'Ваша идея') . ' <span class="muted">пока обращение не отправлено, текст можно править и дополнять</span>'
-                . '<textarea name="text" rows="' . max(5, min(16, substr_count((string) $t['text'], "\n") + 3)) . '" required>' . e($posted ? (string) $_POST['text'] : (string) $t['text']) . '</textarea></label>'
+                . '<textarea name="text" rows="' . max(5, min(16, substr_count((string) $t['text'], "\n") + 3)) . '" required data-max="' . FB_MAX . '">' . e($posted ? (string) $_POST['text'] : (string) $t['text']) . '</textarea></label>'
                 . '<label>Как с вами связаться <span class="muted">необязательно: ответ и так придёт в панель</span><input name="contact" placeholder="почта или Telegram" value="' . e($posted ? (string) ($_POST['contact'] ?? '') : (string) $t['contact']) . '"></label>'
                 . '<h2 style="margin:8px 0 -8px">Что будет отправлено</h2><p>' . ($hub !== '' ? 'Сообщение уйдёт разработчику панели на <span class="mono">' . e((string) parse_url($hub, PHP_URL_HOST)) . '</span>.' : 'Центр обращений ещё не подключён: скачайте пакет и передайте его разработчику любым удобным способом.')
                 . ' Вместе с текстом отправляются версия панели и название страницы.' . ($t['diag'] ? ' Ниже — диагностика, которую вы приложили. Пароли, токены, ключи и почтовые адреса из неё вырезаны.' : ' Диагностика не приложена.') . '</p>';
@@ -531,7 +557,7 @@ function page_feedback(): void
         if (!$draft) {
             if ($t['status'] !== 'closed') {
                 echo '<form class="panel form" method="post" action="?p=feedback&amp;id=' . e($t['lid']) . '">' . csrf_field() . '<input type="hidden" name="op" value="reply"><input type="hidden" name="id" value="' . e($t['lid']) . '">'
-                    . '<label>' . ($mine ? 'Дополнить или ответить' : 'Ответить разработчику') . '<textarea name="text" rows="3" required></textarea></label><div><button class="btn primary" type="submit">Отправить</button></div></form>';
+                    . '<label>' . ($mine ? 'Дополнить или ответить' : 'Ответить разработчику') . '<textarea name="text" rows="3" required data-max="' . FB_MAX . '">' . e($result && $result[0] !== 0 && $op === 'reply' ? (string) ($_POST['text'] ?? '') : '') . '</textarea></label><div><button class="btn primary" type="submit">Отправить</button></div></form>';
             }
             echo '<div class="fb-actions">' . ($mine ? '<a class="btn" href="?p=feedback&amp;dl=' . e($t['lid']) . '">Скачать пакет</a>' : '') . $form('delete', 'Убрать из списка') . '</div>';
         }
@@ -545,7 +571,7 @@ function page_feedback(): void
         $bug = $new === 'bug';
         echo '<p><a class="btn" href="?p=feedback">← Все обращения</a></p><form class="panel form wide" method="post" action="?p=feedback">' . csrf_field()
             . '<input type="hidden" name="op" value="prepare"><input type="hidden" name="type" value="' . $new . '"><input type="hidden" name="from" value="' . e((string) ($_GET['from'] ?? ($_POST['from'] ?? ''))) . '">'
-            . '<label>' . ($bug ? 'Что пошло не так' : 'Ваша идея') . '<textarea name="text" rows="6" required autofocus placeholder="' . ($bug ? 'Что вы делали, что ожидали увидеть и что получилось. Текст ошибки, если он был.' : 'Что добавить или сделать удобнее и зачем это вам.') . '">'
+            . '<label>' . ($bug ? 'Что пошло не так' : 'Ваша идея') . '<textarea name="text" rows="6" required autofocus data-max="' . FB_MAX . '" placeholder="' . ($bug ? 'Что вы делали, что ожидали увидеть и что получилось. Текст ошибки, если он был.' : 'Что добавить или сделать удобнее и зачем это вам.') . '">'
             . e((string) ($_POST['text'] ?? '')) . '</textarea></label>'
             . '<label>Как с вами связаться <span class="muted">необязательно: ответ и так придёт в панель</span><input name="contact" placeholder="почта или Telegram" value="' . e((string) ($_POST['contact'] ?? '')) . '"></label>';
         if ($bug) { // блок показывает скрипт, если в момент нажатия на жучка удалось сделать снимок страницы

@@ -394,3 +394,21 @@
   }
   if (document.querySelector('[data-fb-draft]')) { try { sessionStorage.removeItem(KEY); } catch (e) {} } // снимок уже в черновике
 })();
+
+/* ---------- Счётчик знаков в полях с пределом длины ----------
+   Поле не обрезает ввод само: человек видит, сколько набрано и на сколько больше предела. */
+(function () {
+  Array.prototype.forEach.call(document.querySelectorAll('textarea[data-max]'), function (ta) {
+    var max = parseInt(ta.dataset.max, 10), note = document.createElement('span');
+    note.className = 'char-count muted';
+    ta.insertAdjacentElement('afterend', note);
+    function show() {
+      var n = ta.value.replace(/\r\n?/g, '\n').trim().length, over = n > max;
+      note.hidden = n < max * 0.8;
+      note.classList.toggle('over', over);
+      note.textContent = over ? n + ' из ' + max + ' знаков: лишних ' + (n - max) + '. Сократите текст или отправьте продолжение отдельным сообщением.' : n + ' из ' + max + ' знаков';
+    }
+    ta.addEventListener('input', show);
+    show();
+  });
+})();
