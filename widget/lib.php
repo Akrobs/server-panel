@@ -185,6 +185,9 @@ function w_ask(array $ai, string $system, array $messages): array
         $body = ['model' => $ai['model'], 'max_tokens' => 900, 'system' => $system, 'messages' => $messages];
         if (($ai['key'] ?? '') !== '') {
             array_push($headers, 'x-api-key: ' . $ai['key'], 'anthropic-version: 2023-06-01');
+            if (!empty($ai['own'])) { // посредники ждут ключ то в x-api-key, то в Authorization, как его шлёт Claude Code
+                $headers[] = 'Authorization: Bearer ' . $ai['key'];
+            }
         }
     } else {
         $url = $ai['base'] . '/chat/completions';

@@ -26,8 +26,16 @@ const AI_PROVIDERS = [
     'deepseek'   => ['DeepSeek', 'https://api.deepseek.com/v1', 'openai', '/^sk-[a-f0-9]{32}$/'],
     'mistral'    => ['Mistral', 'https://api.mistral.ai/v1', 'openai', null],
     'opencode'   => ['OpenCode Zen', 'https://opencode.ai/zen/v1', 'openai', null],
-    'custom'     => ['Свой сервер (vLLM, Ollama, LM Studio)', '', 'openai', null],
+    'custom'     => ['Свой сервер, формат OpenAI (vLLM, Ollama, LM Studio, посредники)', '', 'openai', null],
+    // Посредники, продающие доступ к Claude, часто принимают запросы только в формате Anthropic: это тот же адрес и ключ, что вписывают в Claude Code
+    'custom-anthropic' => ['Свой сервер, формат Anthropic (адрес и ключ как для Claude Code)', '', 'anthropic', null],
 ];
+
+/** Поставщик со своим адресом: адрес вводит человек, ключ может быть не нужен. */
+function ai_custom(string $prov): bool
+{
+    return (AI_PROVIDERS[$prov][1] ?? null) === '';
+}
 
 function ai_cfg(): array
 {
@@ -156,7 +164,11 @@ function ai_headers(array $c): array
     if ($c['key'] === '') {
         return [];
     }
-    return AI_PROVIDERS[$c['provider']][2] === 'anthropic' ? ['x-api-key: ' . $c['key'], 'anthropic-version: 2023-06-01'] : ['Authorization: Bearer ' . $c['key']];
+    if (AI_PROVIDERS[$c['provider']][2] !== 'anthropic') {
+        return ['Authorization: Bearer ' . $c['key']];
+    }
+    // Свой сервер в формате Anthropic: одни посредники ждут ключ в x-api-key, другие в Authorization, как его шлёт Claude Code. Передаём оба.
+    return array_merge(['x-api-key: ' . $c['key'], 'anthropic-version: 2023-06-01'], ai_custom($c['provider']) ? ['Authorization: Bearer ' . $c['key']] : []);
 }
 
 /** Текст ошибки из ответа поставщика. */
@@ -167,7 +179,13 @@ function ai_error(int $code, string $body): string
     $msg = is_string($msg) && $msg !== '' ? $msg : mb_substr(trim(strip_tags($body)), 0, 300);
     $what = [401 => 'ключ не принят', 402 => 'на счёте поставщика кончились деньги', 403 => 'доступ запрещён (ключ, регион или тариф)', 404 => 'адрес или модель не найдены', 429 => 'превышен лимит запросов или закончились средства',
         500 => 'ошибка на стороне поставщика', 502 => 'поставщик недоступен', 503 => 'поставщик перегружен'][$code] ?? "ответ $code";
-    return "Поставщик ИИ: $what." . ($msg !== '' ? "\n" . scrub($msg) : '');
+    $hint = '';
+    if (is_string($msg) && preg_match('~no available channel for model|model.{0,40}(not found|does not exist|not supported)|no such model~i', $msg)) {
+        // Посредник отвечает кодом 503, хотя дело не в нагрузке: этому ключу модель недоступна
+        $what = 'этому ключу выбранная модель недоступна';
+        $hint = "\nВыберите другую модель: «ИИ-помощник» → «Подключение». Если ключ выдан для Claude Code, выберите поставщика «Свой сервер, формат Anthropic» с тем же адресом и ключом.";
+    }
+    return "Поставщик ИИ: $what." . ($msg !== '' ? "\n" . scrub($msg) : '') . $hint;
 }
 
 /** Список моделей, пригодных для разговора. Возвращает [список, ошибка, код ответа]. */
@@ -252,11 +270,15 @@ function ai_save(): void
     if (!isset(AI_PROVIDERS[$prov])) {
         fail('Неизвестный поставщик.');
     }
-    if ($prov === 'custom') {
+    if (ai_custom($prov)) {
+        $base = rtrim($base, '/');
         if (!preg_match('~^https?://[A-Za-z0-9.\-]+(:\d{2,5})?(/[A-Za-z0-9._\-/]*)?$~', $base)) {
             fail("Укажите адрес своего сервера, например:\nhttp://192.168.1.50:8000/v1");
         }
-        if ($key === '' && $c['provider'] !== 'custom') {
+        if (AI_PROVIDERS[$prov][2] === 'anthropic' && !preg_match('~/v\d+$~', $base)) {
+            $base .= '/v1'; // как в Claude Code: адрес указывают без /v1, запросы идут на /v1/messages
+        }
+        if ($key === '' && !ai_custom((string) $c['provider'])) {
             $c['key'] = ''; // ключ другого поставщика на свой сервер не отправляем
         }
     } else {
@@ -278,7 +300,8 @@ function ai_save(): void
     $c['proxy'] = $proxy;
 
     [$models, $err, $code] = ai_models($c);
-    if ($err !== '' && $prov === 'custom' && $code === 404 && !preg_match('~/v\d+$~', $base)) { // адрес без /v1
+    // Адрес без /v1: по нему отвечает не API (ошибка 404 или страница сайта вместо списка моделей). Пробуем с /v1.
+    if (ai_custom($prov) && !preg_match('~/v\d+$~', $base) && ($err !== '' ? $code === 404 : !$models)) {
         $try = $c;
         $try['base'] = $base . '/v1';
         [$m2, $e2] = ai_models($try);
@@ -329,7 +352,7 @@ function ai_get(): void
         'key_tail' => $c['key'] !== '' ? substr($c['key'], -4) : '', 'exec' => (bool) $c['exec'], 'providers' => $names,
         'saved' => array_map(function ($x) {
             return ['id' => ai_conn_id($x), 'provider_name' => AI_PROVIDERS[$x['provider']][0], 'model' => $x['model'], 'key_tail' => $x['key'] !== '' ? substr($x['key'], -4) : '',
-                'base' => $x['provider'] === 'custom' ? $x['base'] : '', 'exec' => !empty($x['exec'])];
+                'base' => ai_custom($x['provider']) ? $x['base'] : '', 'exec' => !empty($x['exec'])];
         }, $c['saved'])], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
 }
 

@@ -4,13 +4,13 @@
   var prov = document.getElementById('ai-provider');
   if (prov) { // страница подключения: поле адреса только для своего сервера
     var box = document.getElementById('ai-custom');
-    var sync = function () { box.hidden = prov.value !== 'custom'; };
+    var sync = function () { box.hidden = prov.value.indexOf('custom') !== 0; };
     prov.addEventListener('change', sync);
     sync();
   }
   Array.prototype.forEach.call(document.querySelectorAll('[data-ai-provider]'), function (sel) { // форма запасного подключения: то же поле адреса
     var row = sel.form.querySelector('[data-ai-custom]');
-    sel.addEventListener('change', function () { row.hidden = sel.value !== 'custom'; });
+    sel.addEventListener('change', function () { row.hidden = sel.value.indexOf('custom') !== 0; });
   });
   var dataEl = document.getElementById('ai-data');
   if (!dataEl) return;
