@@ -14,7 +14,7 @@ curl -fsSL https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/ge
 
 ![Главная страница](docs/home.png)
 
-> **Версия 0.34.0, ранняя.** Панель работает на реальном сервере автора, но ещё не прошла широкую
+> **Версия 0.35.0, ранняя.** Панель работает на реальном сервере автора, но ещё не прошла широкую
 > проверку и независимый аудит безопасности. Она управляет сервером с правами администратора,
 > учитывайте это. Для своих сайтов панель бесплатна, условия в разделе [«Лицензия»](#лицензия).
 
@@ -263,7 +263,7 @@ Linux с systemd и доступ root по SSH. На Debian и Ubuntu устан
 |---|---|
 | `dewiar-panel update` | Обновляет панель до последней версии |
 | `dewiar-panel address` | Показывает адрес панели |
-| `dewiar-panel password` | Задаёт новый пароль администратора |
+| `dewiar-panel password` | Задаёт новый пароль администратора. Если пароль забыт, это основной способ; второй, через код в Telegram, владелец включает заранее в «Оповещениях» |
 | `dewiar-panel ai-access on` | Разрешает ИИ-помощнику выполнять команды (`off` запрещает) |
 | `dewiar-panel setup` | Заново задаёт адрес, порт, логин и пароль |
 | `dewiar-panel status` | Показывает состояние службы панели |
@@ -293,7 +293,7 @@ curl -fsSL https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/ge
 
 A minute later the installer prints the address, login and password. Everything else happens in the browser.
 
-> **Version 0.34.0, early.** The panel runs on the author's production server, but it has not yet
+> **Version 0.35.0, early.** The panel runs on the author's production server, but it has not yet
 > been widely tested or independently audited. It manages the server with administrator
 > privileges, so keep that in mind. It is free for your own sites; see [License](#license).
 
@@ -487,7 +487,7 @@ from the internet, attach your own domain with HTTPS under Settings and enable t
 |---|---|
 | `dewiar-panel update` | Updates the panel to the latest version |
 | `dewiar-panel address` | Prints the panel address |
-| `dewiar-panel password` | Sets a new administrator password |
+| `dewiar-panel password` | Sets a new administrator password. This is the main way to recover a forgotten one; the other, a code sent to Telegram, has to be enabled by the owner beforehand under Alerts |
 | `dewiar-panel ai-access on` | Lets the AI assistant run commands (`off` revokes it) |
 | `dewiar-panel setup` | Sets address, port, login and password again |
 | `dewiar-panel status` | Shows the panel service status |

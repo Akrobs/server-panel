@@ -26,7 +26,104 @@ function render_login(?string $error): void
   <label>Пароль<input name="password" type="password" required></label>
   <?php $anyTotp = (bool) array_filter(array_column(users_all(), 'totp')); if ($anyTotp): ?><label>Код из приложения<input name="code" inputmode="numeric" pattern="[0-9 ]{6,7}" autocomplete="one-time-code" placeholder="6 цифр, если включён двухфакторный вход"></label><?php endif; ?>
   <button class="btn primary" type="submit">Войти</button>
+  <a class="login-forgot" href="?p=forgot">Забыли пароль?</a>
 </form>
+</body>
+</html><?php
+}
+
+/**
+ * «Забыли пароль?»: страница открыта без входа. Способ, который есть всегда, — команда на сервере.
+ * Если владелец заранее разрешил, второй способ — одноразовый код в личный чат Telegram.
+ */
+function route_forgot(string $method): void
+{
+    $msg = null;       // [успех?, текст]
+    $step = 'start';   // start — выбор способа, code — ввод кода и нового пароля, done — пароль сменён
+    $op = $method === 'POST' ? (string) ($_POST['op'] ?? '') : '';
+    if ($op !== '' && !csrf_ok()) {
+        $msg = [false, 'Страница устарела, обновите её и повторите.'];
+    } elseif ($op === 'send') {
+        [$rc, $out] = helper(['recover-send', client_ip()]);
+        $msg = [$rc === 0, trim($out)];
+        $step = $rc === 0 ? 'code' : 'start';
+        audit('Восстановление пароля', 'запрошен код в Telegram', $rc === 0);
+    } elseif ($op === 'apply') {
+        $step = 'code';
+        $owner = current(array_filter(users_all(), function ($u) {
+            return !empty($u['owner']);
+        })) ?: [];
+        $p1 = (string) ($_POST['password'] ?? '');
+        if (($wait = throttle_wait()) > 0) {
+            $msg = [false, 'Слишком много попыток. Повторите через ' . (int) ceil($wait / 60) . ' мин.'];
+        } elseif ($p1 !== (string) ($_POST['password2'] ?? '')) {
+            $msg = [false, 'Пароли не совпали. Введите новый пароль дважды одинаково.'];
+        } elseif (strlen($p1) < 10) {
+            $msg = [false, 'Пароль должен быть не короче 10 символов.'];
+        } elseif (($owner['totp'] ?? '') !== '' && !totp_verify((string) $owner['totp'], (string) preg_replace('/\D/', '', (string) ($_POST['totp'] ?? '')))) {
+            // двухфакторный вход кодом из Telegram не обходится
+            throttle_fail();
+            sleep(1);
+            $msg = [false, 'Неверный код из приложения. У владельца включён двухфакторный вход: без этого кода пароль не сменить. Потеряли телефон — выполните на сервере sudo dewiar-panel 2fa-off'];
+            audit('Восстановление пароля', 'неверный код из приложения', false);
+        } else {
+            [$rc, $out] = helper(['recover-apply'], (string) json_encode(['code' => (string) ($_POST['code'] ?? ''), 'password' => $p1]));
+            $msg = [$rc === 0, trim($out)];
+            if ($rc === 0) {
+                $step = 'done';
+            } else {
+                throttle_fail();
+            }
+            audit('Восстановление пароля', $rc === 0 ? 'пароль сменён по коду из Telegram' : 'код не подошёл', $rc === 0);
+        }
+    }
+    $tg = $step === 'start' && trim(helper(['recover-state'])[1]) === 'on';
+    $totp = (bool) array_filter(array_column(array_filter(users_all(), function ($u) {
+        return !empty($u['owner']);
+    }), 'totp'));
+    ?><!doctype html>
+<html <?= html_attrs(null) ?>>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Забыли пароль — Dewiar Server Panel</title>
+<link rel="icon" href="/assets/favicon.ico" sizes="any">
+<link rel="stylesheet" href="<?= asset('style.css') ?>">
+<script src="<?= asset('theme.js') ?>"></script>
+</head>
+<body class="login-body">
+<div class="login forgot">
+  <div class="brand"><?= brand_logo() ?> Забыли пароль?</div>
+  <?php if ($msg): ?><p class="<?= $msg[0] ? 'ok-msg' : 'alert' ?>"><?= nl2br(e($msg[1])) ?></p><?php endif; ?>
+  <?php if ($step === 'done'): ?>
+    <a class="btn primary" href="?p=login">Войти с новым паролем</a>
+  <?php elseif ($step === 'code'): ?>
+    <form method="post" action="?p=forgot" autocomplete="off">
+      <input type="hidden" name="csrf" value="<?= e($_SESSION['csrf']) ?>"><input type="hidden" name="op" value="apply">
+      <label>Код из Telegram<input name="code" inputmode="numeric" pattern="[0-9 ]{8,9}" autocomplete="one-time-code" placeholder="8 цифр" required autofocus value="<?= e((string) ($_POST['code'] ?? '')) ?>"></label>
+      <label>Новый пароль<input name="password" type="password" minlength="10" autocomplete="new-password" placeholder="не короче 10 символов" required></label>
+      <label>Новый пароль ещё раз<input name="password2" type="password" minlength="10" autocomplete="new-password" required></label>
+      <?php if ($totp): ?><label>Код из приложения<input name="totp" inputmode="numeric" pattern="[0-9 ]{6,7}" placeholder="6 цифр: у владельца включён двухфакторный вход" required></label><?php endif; ?>
+      <button class="btn primary" type="submit">Сменить пароль</button>
+    </form>
+    <a class="login-forgot" href="?p=forgot">Начать заново</a>
+  <?php else: ?>
+    <h3>На сервере</h3>
+    <p>Подключитесь к серверу по SSH и выполните команду. Она спросит новый пароль или придумает его сама:</p>
+    <pre class="code">sudo dewiar-panel password</pre>
+    <p class="muted">Потеряли телефон с кодами двухфакторного входа: <span class="mono">sudo dewiar-panel 2fa-off</span></p>
+    <h3>Через Telegram</h3>
+    <?php if ($tg): ?>
+      <p>Панель пришлёт одноразовый код в чат Telegram, куда приходят её оповещения. Способ работает для владельца панели.</p>
+      <form method="post" action="?p=forgot"><input type="hidden" name="csrf" value="<?= e($_SESSION['csrf']) ?>"><input type="hidden" name="op" value="send">
+        <button class="btn primary" type="submit">Прислать код в Telegram</button></form>
+    <?php else: ?>
+      <p class="muted">Этот способ на сервере не включён. Владелец может включить его заранее, после входа: «Сервер» → «Оповещения» → «Восстановление пароля».</p>
+    <?php endif; ?>
+    <p class="muted">Если вы не владелец панели, пароль вам сменит администратор: «Настройки» → «Пользователи».</p>
+    <a class="login-forgot" href="?p=login">← Вернуться ко входу</a>
+  <?php endif; ?>
+</div>
 </body>
 </html><?php
 }

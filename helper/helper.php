@@ -2293,6 +2293,131 @@ function alerts_api(): void
     }
 }
 
+/* ---------- Восстановление пароля владельца через Telegram ----------
+   Чат оповещений при этом становится вторым ключом от панели, поэтому возможность выключена, пока владелец
+   сам не включит её, подтвердив паролем. Работает только с личным чатом и только при прямой связи с Telegram:
+   в группе код увидели бы все участники, а сервер-посредник видит тексты сообщений. Разрешение привязано
+   к чату, для которого выдано: стоит сменить бота или чат, и оно перестаёт действовать. */
+
+const RECOVER_STATE = '/etc/dewiar-panel/recover.json';
+
+/** Почему восстановление через Telegram сейчас невозможно; пустая строка — возможно. */
+function recover_block(array $c): string
+{
+    if ($c['token'] === '' || (string) $c['chat_id'] === '') {
+        return 'Сначала подключите бота Telegram и получите от него проверочное сообщение.';
+    }
+    if (!preg_match('/^[1-9]\d*$/', (string) $c['chat_id'])) {
+        return 'Оповещения приходят в группу или канал. Код для смены пароля увидели бы все участники, поэтому восстановление работает только с личным чатом.';
+    }
+    if ((string) ($c['api'] ?? '') !== '') {
+        return 'Telegram подключён через сервер-посредник, а он видит тексты сообщений, в том числе код для смены пароля. Восстановление работает только при прямой связи с api.telegram.org.';
+    }
+    return '';
+}
+
+function recover_on(array $c): bool
+{
+    return (string) ($c['recover'] ?? '') !== '' && (string) $c['recover'] === (string) $c['chat_id'] && recover_block($c) === '';
+}
+
+/** Включает или выключает восстановление. Включить может только владелец панели, подтвердив своим паролем. */
+function alerts_recover(): void
+{
+    $in = json_decode((string) stream_get_contents(STDIN), true) ?: [];
+    $c = alerts_cfg();
+    if (empty($in['on'])) {
+        unset($c['recover']);
+        alerts_cfg_write($c);
+        @unlink(RECOVER_STATE);
+        echo "Восстановление пароля через Telegram выключено. Сменить забытый пароль теперь можно только на сервере: sudo dewiar-panel password\n";
+        return;
+    }
+    $panel = is_file(PANEL_CFG) ? (array) (require PANEL_CFG) : [];
+    if ((string) ($in['login'] ?? '') !== (string) ($panel['login'] ?? '')) {
+        fail('Включить восстановление может только владелец панели: пользователь, созданный при установке.');
+    }
+    if ((string) ($in['password'] ?? '') === '' || !password_verify((string) $in['password'], (string) ($panel['pass_hash'] ?? ''))) {
+        sleep(2);
+        fail('Пароль не подошёл. Введите тот пароль, с которым вы входите в панель.');
+    }
+    if (($why = recover_block($c)) !== '') {
+        fail($why);
+    }
+    [$ok, $err] = tg_call($c['token'], 'sendMessage', ['chat_id' => $c['chat_id'], 'text' => "🔑 Dewiar Server Panel на " . gethostname()
+        . ": через этот чат теперь можно сменить забытый пароль панели.\n\nБерегите доступ к чату: тот, кто его читает, сможет войти в панель. Выключается в разделе «Оповещения»."]);
+    if (!$ok) {
+        fail('Не удалось отправить сообщение в чат, восстановление не включено: ' . (is_string($err) ? $err : 'нет ответа'));
+    }
+    $c['recover'] = (string) $c['chat_id'];
+    alerts_cfg_write($c);
+    echo "Восстановление пароля через Telegram включено. В чат отправлено сообщение об этом.\nНа странице входа появится «Забыли пароль?» → «Прислать код в Telegram».\n";
+}
+
+/** Вызывается до входа в панель: отправляет в чат одноразовый код. Не больше трёх кодов в час. */
+function recover_send(string $ip): void
+{
+    $c = alerts_cfg();
+    if (!recover_on($c)) {
+        fail('Восстановление пароля через Telegram не включено.');
+    }
+    $st = json_decode((string) @file_get_contents(RECOVER_STATE), true) ?: [];
+    $sent = array_values(array_filter((array) ($st['sent'] ?? []), function ($t) {
+        return (int) $t > time() - 3600;
+    }));
+    if (count($sent) >= 3) {
+        fail('Код уже запрашивали три раза за последний час. Следующий можно получить через ' . max(1, (int) ceil(($sent[0] + 3600 - time()) / 60)) . ' мин. Или смените пароль на сервере: sudo dewiar-panel password');
+    }
+    $code = str_pad((string) random_int(0, 99999999), 8, '0', STR_PAD_LEFT);
+    $sent[] = time();
+    // Код на диске не хранится: только его хеш, срок и число попыток
+    file_put_contents(RECOVER_STATE, json_encode(['sent' => $sent, 'hash' => hash('sha256', $code), 'exp' => time() + 600, 'tries' => 0]), LOCK_EX);
+    chmod(RECOVER_STATE, 0600);
+    [$ok, $err] = tg_call($c['token'], 'sendMessage', ['chat_id' => $c['chat_id'], 'text' => "🔑 Код для смены пароля Dewiar Server Panel на " . gethostname() . ":\n\n"
+        . substr($code, 0, 4) . ' ' . substr($code, 4) . "\n\nДействует 10 минут, сработает один раз."
+        . (filter_var($ip, FILTER_VALIDATE_IP) ? "\nЗапрошен с адреса $ip." : '') . "\n\nЕсли вы его не запрашивали, ничего не делайте: без кода пароль не изменится."]);
+    if (!$ok) {
+        fail('Не удалось отправить код в Telegram: ' . (is_string($err) ? $err : 'нет ответа') . "\nСмените пароль на сервере: sudo dewiar-panel password");
+    }
+    echo "Код отправлен в чат Telegram, куда приходят оповещения панели. Он действует 10 минут.\n";
+}
+
+/** Вызывается до входа в панель: по коду из чата задаёт владельцу новый пароль. Пять попыток на код. */
+function recover_apply(): void
+{
+    $in = json_decode((string) stream_get_contents(STDIN), true) ?: [];
+    $c = alerts_cfg();
+    $st = json_decode((string) @file_get_contents(RECOVER_STATE), true) ?: [];
+    if (!recover_on($c) || empty($st['hash']) || (int) ($st['exp'] ?? 0) < time() || (int) ($st['tries'] ?? 0) >= 5) {
+        fail('Код не подошёл или уже не действует. Запросите новый.');
+    }
+    $pass = (string) ($in['password'] ?? '');
+    if (strlen($pass) < 10 || strlen($pass) > 200) {
+        fail('Пароль должен быть не короче 10 символов.');
+    }
+    $st['tries'] = (int) $st['tries'] + 1; // попытку считаем до сравнения: оборванный запрос не даёт лишней
+    file_put_contents(RECOVER_STATE, json_encode($st), LOCK_EX);
+    $code = (string) preg_replace('/\D/', '', (string) ($in['code'] ?? ''));
+    if (strlen($code) !== 8 || !hash_equals((string) $st['hash'], hash('sha256', $code))) {
+        sleep(2);
+        fail('Код не подошёл или уже не действует.' . ($st['tries'] >= 5 ? ' Попытки закончились: запросите новый код.' : ' Осталось попыток: ' . (5 - $st['tries']) . '.'));
+    }
+    file_put_contents(RECOVER_STATE, json_encode(['sent' => (array) ($st['sent'] ?? [])]), LOCK_EX); // код сработал: второй раз он не подойдёт
+    panel_cfg_update(function ($cfg) use ($pass) {
+        $cfg['pass_hash'] = password_hash($pass, PASSWORD_DEFAULT);
+        return $cfg;
+    });
+    $panel = (array) (require PANEL_CFG);
+    $data = (string) ($panel['data_dir'] ?? '/var/lib/dewiar-panel');
+    @unlink(THROTTLE);
+    foreach (glob("$data/sessions/sess_*") ?: [] as $f) { // все открытые сеансы закрываются: войти можно только с новым паролем
+        @unlink($f);
+    }
+    tg_call($c['token'], 'sendMessage', ['chat_id' => $c['chat_id'], 'text' => "✅ Пароль Dewiar Server Panel на " . gethostname() . " изменён по коду из этого чата. Все открытые сеансы закрыты.\n\n"
+        . "Если это сделали не вы: выполните на сервере sudo dewiar-panel password и выключите восстановление через Telegram в разделе «Оповещения»."]);
+    echo 'Пароль изменён. Войдите с логином «', (string) ($panel['login'] ?? ''), "» и новым паролем.\n";
+}
+
 function tg_call(string $token, string $method, array $params): array
 {
     $base = tg_base();
@@ -3276,7 +3401,7 @@ switch ($cmd) {
                 return (bool) preg_match('/^[^\s@]+@[^\s@]+$/', $l);
             })), 0, 300);
         }
-        echo json_encode(['enabled' => $c['enabled'], 'has_token' => $c['token'] !== '', 'api' => (string) ($c['api'] ?? ''), 'chat_id' => $c['chat_id'], 'bot' => (string) ($c['bot'] ?? ''), 'chat_name' => (string) ($c['chat_name'] ?? ''), 'rules' => $c['rules'],
+        echo json_encode(['enabled' => $c['enabled'], 'has_token' => $c['token'] !== '', 'api' => (string) ($c['api'] ?? ''), 'recover' => recover_on($c), 'recover_block' => recover_block($c), 'chat_id' => $c['chat_id'], 'bot' => (string) ($c['bot'] ?? ''), 'chat_name' => (string) ($c['chat_name'] ?? ''), 'rules' => $c['rules'],
             'mailboxes' => $c['mailboxes'], 'all_mailboxes' => $boxes,
             'last' => $st['last'] ?? 0, 'last_error' => $st['last_error'] ?? '', 'active' => array_column($st['keys'] ?? [], 'text')], JSON_UNESCAPED_UNICODE);
         break;
@@ -3291,6 +3416,18 @@ switch ($cmd) {
         break;
     case 'alerts-api':
         alerts_api();
+        break;
+    case 'alerts-recover':
+        alerts_recover();
+        break;
+    case 'recover-state': // до входа в панель: показывать ли на странице «Забыли пароль?» кнопку с кодом
+        echo recover_on(alerts_cfg()) ? "on\n" : "off\n";
+        break;
+    case 'recover-send':
+        recover_send((string) ($argv[2] ?? ''));
+        break;
+    case 'recover-apply':
+        recover_apply();
         break;
     case 'alerts-disconnect':
         alerts_disconnect();

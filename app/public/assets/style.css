@@ -719,3 +719,7 @@ dl.kv dt { color: var(--muted); } dl.kv dd { margin: 0; min-width: 0; }
 .ai-conns li.on { box-shadow: var(--down); } .ai-conns form { margin: 0; }
 .ai-spare-add > summary { display: inline-flex; list-style: none; cursor: pointer; } .ai-spare-add > summary::-webkit-details-marker { display: none; }
 .ai-spare-add[open] > summary { margin-bottom: 16px; }
+/* Вход: ссылка «Забыли пароль?» и страница восстановления */
+.login-forgot { align-self: center; font-size: .88rem; color: var(--muted); text-decoration: none; } .login-forgot:hover { color: var(--accent); }
+.login.forgot { width: min(460px, 92vw); gap: 12px; } .login.forgot form { display: flex; flex-direction: column; gap: 16px; }
+.login.forgot h3 { margin: 10px 0 0; font-size: 1rem; } .login.forgot p { margin: 0; } .login.forgot .code { margin: 0; user-select: all; }

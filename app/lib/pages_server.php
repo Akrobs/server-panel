@@ -443,6 +443,9 @@ function page_alerts(): void
         $result = [1, 'Сессия устарела, обновите страницу'];
     } elseif ($op === 'api' && can('admin')) {
         $result = helper(['alerts-api'], (string) json_encode(['api' => trim((string) ($_POST['api'] ?? ''))]));
+    } elseif (($op === 'recover_on' || $op === 'recover_off') && !empty(current_user()['owner'])) { // чат как второй ключ от панели: решает только владелец
+        $result = helper(['alerts-recover'], (string) json_encode(['on' => $op === 'recover_on', 'login' => (string) current_user()['login'], 'password' => (string) ($_POST['password'] ?? '')]));
+        audit('Восстановление пароля через Telegram', $op === 'recover_on' ? 'включено' : 'выключено', $result[0] === 0);
     } elseif ($op === 'connect') {
         $result = helper(['alerts-connect'], (string) json_encode(['token' => trim((string) ($_POST['token'] ?? ''))]));
     } elseif ($op === 'save') {
@@ -504,6 +507,27 @@ function page_alerts(): void
             . '<div class="row"><button class="btn" type="submit">Сохранить адрес</button><span class="muted">Пустое поле — обращаться к Telegram напрямую.</span></div></form></details>';
     }
     echo '</section>';
+
+    if (!empty(current_user()['owner'])) {
+        $on = !empty($c['recover']);
+        $block = (string) ($c['recover_block'] ?? '');
+        echo '<section class="panel" id="recover"><h2>Восстановление пароля <span class="badge ' . ($on ? 'ok">Включено' : 'none">Выключено') . '</span></h2>'
+            . '<p>Если вы забудете пароль от панели, на странице входа можно будет нажать «Забыли пароль?» и получить одноразовый код в этот чат Telegram. '
+            . 'Без этого пароль меняется только на сервере, командой <span class="mono">sudo dewiar-panel password</span>.</p>';
+        if ($on) {
+            echo '<p class="muted">Берегите доступ к чату и к самому Telegram: тот, кто читает чат, сможет сменить пароль панели. Код действует 10 минут и один раз, не больше трёх кодов в час. Двухфакторный вход код не обходит.</p>'
+                . '<form method="post" action="?p=alerts#recover">' . csrf_field() . '<input type="hidden" name="op" value="recover_off"><button class="btn" type="submit">Выключить</button></form>';
+        } elseif ($block !== '') {
+            echo '<p class="alert">' . e($block) . '</p>';
+        } else {
+            echo '<p class="muted"><b>Чат станет вторым ключом от панели:</b> тот, кто его читает, сможет сменить пароль и войти. Включайте, только если Telegram на вашем телефоне защищён, а чат с ботом личный. '
+                . 'Код действует 10 минут и один раз, не больше трёх кодов в час. Если включён двухфакторный вход, код из приложения понадобится и здесь.</p>'
+                . '<form class="form" method="post" action="?p=alerts#recover" autocomplete="off">' . csrf_field() . '<input type="hidden" name="op" value="recover_on">'
+                . '<div class="inline"><label>Ваш пароль от панели <span class="muted">подтверждает, что включаете именно вы</span><input name="password" type="password" autocomplete="current-password" required style="max-width:320px"></label></div>'
+                . '<div class="row"><button class="btn primary" type="submit">Включить восстановление через Telegram</button></div></form>';
+        }
+        echo '</section>';
+    }
 
     echo '<form class="panel form wide" method="post" action="?p=alerts" autocomplete="off">' . csrf_field() . '<input type="hidden" name="op" value="save"><h2>О чём сообщать</h2>';
     echo '<label class="check"><input type="checkbox" name="enabled" value="1"' . ($c['enabled'] || !$ready ? ' checked' : '') . ($ready ? '' : ' disabled') . '> <b>Оповещения включены</b>'

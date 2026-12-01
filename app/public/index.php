@@ -44,6 +44,10 @@ if ($page === 'login') {
     render_login($error);
     exit;
 }
+if ($page === 'forgot') { // забытый пароль: страница открыта без входа
+    route_forgot($method);
+    exit;
+}
 if ($page === 'hook') { // вызов из GitHub или GitLab после отправки изменений
     [$rc, $out] = helper(['git-hook', (string) ($_GET['d'] ?? ''), (string) ($_GET['t'] ?? '')]);
     http_response_code($rc === 0 ? 200 : 403);

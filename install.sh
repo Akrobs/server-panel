@@ -97,8 +97,10 @@ ask_pass() { # пустой ввод = сгенерировать
 write_config() {
   install -d -m 750 -o root -g "$PUSER" "$ETC"
   PANEL_LOGIN="$PLOGIN" PANEL_PASS="$PPASS" PANEL_DATA="$DATA" PANEL_CFG="$ETC/config.php" "$PHP" -r '
-    $c = ["login" => getenv("PANEL_LOGIN"), "pass_hash" => password_hash(getenv("PANEL_PASS"), PASSWORD_DEFAULT), "data_dir" => getenv("PANEL_DATA")];
-    file_put_contents(getenv("PANEL_CFG"), "<?php\nreturn " . var_export($c, true) . ";\n");'
+    $f = getenv("PANEL_CFG");
+    $old = is_file($f) ? include $f : [];   // остальные настройки сохраняем: иначе смена пароля молча выключала двухфакторный вход владельца
+    $c = ["login" => getenv("PANEL_LOGIN"), "pass_hash" => password_hash(getenv("PANEL_PASS"), PASSWORD_DEFAULT), "data_dir" => getenv("PANEL_DATA")] + (is_array($old) ? $old : []);
+    file_put_contents($f, "<?php\nreturn " . var_export($c, true) . ";\n");'
   chown root:"$PUSER" "$ETC/config.php"; chmod 640 "$ETC/config.php"
 }
 
@@ -107,7 +109,7 @@ if [ "$MODE" = "--password" ]; then
   [ -f "$ETC/config.php" ] || { echo "Панель ещё не установлена."; exit 1; }
   PLOGIN="$("$PHP" -r '$c = require "'"$ETC"'/config.php"; echo $c["login"];')"
   ask_pass; write_config
-  rm -f "$DATA/login-throttle.json"
+  rm -f "$DATA/login-throttle.json" "$DATA"/sessions/sess_* 2>/dev/null || true   # снимаем блокировку входа и закрываем открытые сеансы
   echo "Пароль для входа «$PLOGIN» изменён."
   [ "$SHOWPASS" = "1" ] && echo "Новый пароль: $PPASS"
   exit 0
