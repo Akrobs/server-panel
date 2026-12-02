@@ -77,7 +77,26 @@ main { max-width: 1180px; }
 .map-panel { padding: 18px 18px 14px; }
 .map-panel .muted { margin: 10px 4px 0; font-size: .8rem; }
 .world { display: block; width: 100%; height: auto; border-radius: 16px; box-shadow: var(--down); background: linear-gradient(180deg, #e3e8ef, #edf1f6); }
-.world .land { fill: #f7f9fc; stroke: #c3cbd8; stroke-width: .7; filter: drop-shadow(1.2px 1.6px 1.4px rgba(150, 162, 182, .55)); }
+.world .land { fill: #f7f9fc; stroke: #c3cbd8; stroke-width: .7; vector-effect: non-scaling-stroke; filter: drop-shadow(calc(1.2px / var(--k, 1)) calc(1.6px / var(--k, 1)) calc(1.4px / var(--k, 1)) rgba(150, 162, 182, .55)); }
+/* Приближение карты: --k ставит hub.js. Тень суши и точки делятся на него, поэтому на экране остаются прежнего размера. */
+.world-wrap { position: relative; }
+.world { touch-action: pan-y; user-select: none; -webkit-user-select: none; }
+.world.zoomed { touch-action: none; cursor: grab; }
+.world.drag { cursor: grabbing; }
+.world.drag .land { filter: none; }
+.world .pt .lbl { fill: var(--text); font-size: 10px; font-weight: 650; text-anchor: start; paint-order: stroke; stroke: #f7f9fc; stroke-width: 3px; stroke-linejoin: round; opacity: 0; transition: opacity .2s; }
+.world.labels .pt .lbl { opacity: 1; }
+.world.labels .pt.off .lbl { fill: var(--muted); }
+.map-zoom { position: absolute; top: 12px; right: 12px; display: flex; flex-direction: column; gap: 8px; }
+.map-zoom button { width: 36px; height: 36px; padding: 0; display: grid; place-items: center; border: 0; border-radius: 11px; background: var(--bg); color: var(--text); box-shadow: var(--up-sm); font-family: inherit; font-size: 1.35rem; font-weight: 500; line-height: 1; cursor: pointer; }
+.map-zoom button:hover { color: var(--accent-dark); }
+.map-zoom button:active { box-shadow: var(--down); }
+.map-zoom button:disabled { opacity: .45; cursor: default; box-shadow: var(--up-sm); color: var(--text); }
+.map-zoom button[hidden] { display: none; }
+.map-zoom button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.map-zoom svg { width: 16px; height: 16px; }
+/* На телефоне карта низкая, кнопки на ней закрывали бы точки: ставим их под карту */
+@media (max-width: 640px) { .world .pt .lbl { font-size: 12px; } .map-zoom { position: static; flex-direction: row; justify-content: flex-end; margin-top: 12px; } .map-zoom button { width: 44px; height: 40px; } }
 .world .pt circle { fill: var(--accent); stroke: #fff; stroke-width: 1.2; } .world .pt .halo { fill: var(--accent); stroke: none; opacity: .2; animation: pulse 2.6s ease-in-out infinite; transform-origin: center; transform-box: fill-box; }
 .world .pt.off circle { fill: #9aa6b8; } .world .pt.off .halo { animation: none; opacity: .14; }
 .world .pt text { fill: #fff; font-size: 9px; font-weight: 800; text-anchor: middle; pointer-events: none; }

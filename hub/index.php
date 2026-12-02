@@ -306,10 +306,18 @@ if ($view === 'devices') {
         $x = round(($pt['lon'] + 180) / 360 * $map['w'], 1);
         $y = round((90 - $pt['lat']) / 180 * $map['full'], 1);
         $r = round(min(22, 4 + 3 * sqrt($pt['n'])), 1);
-        $svg .= '<g class="pt' . ($pt['on'] ? '' : ' off') . '"><circle class="halo" cx="' . $x . '" cy="' . $y . '" r="' . ($r + 5) . '"/><circle cx="' . $x . '" cy="' . $y . '" r="' . $r . '"/>'
-            . ($pt['n'] > 1 ? '<text x="' . $x . '" y="' . ($y + 3.5) . '">' . $pt['n'] . '</text>' : '') . '<title>' . hub_h($pt['name'] . ': установок ' . $pt['n'] . ', на связи ' . $pt['on']) . '</title></g>';
+        // Точка рисуется вокруг своего начала координат и ставится на место сдвигом: при приближении hub.js уменьшает её
+        // во столько же раз, во сколько выросла карта, поэтому размер точки на экране не меняется и соседние расходятся.
+        $svg .= '<g class="pt' . ($pt['on'] ? '' : ' off') . '" data-x="' . $x . '" data-y="' . $y . '" transform="translate(' . $x . ' ' . $y . ')"><circle class="halo" r="' . ($r + 5) . '"/><circle r="' . $r . '"/>'
+            . ($pt['n'] > 1 ? '<text y="3.5">' . $pt['n'] . '</text>' : '') . '<text class="lbl" x="' . ($r + 5) . '" y="3.5">' . hub_h((string) strtok($pt['name'], ',')) . '</text>'
+            . '<title>' . hub_h($pt['name'] . ': установок ' . $pt['n'] . ', на связи ' . $pt['on']) . '</title></g>';
     }
-    $b .= '<section class="panel map-panel">' . $svg . '</svg><p class="muted">Точка стоит в городе часового пояса сервера, а не по его адресу: адреса серверов центр не хранит. Яркие точки на связи, серые давно не отмечались.</p></section>';
+    $b .= '<section class="panel map-panel"><div class="world-wrap">' . $svg . '</svg><div class="map-zoom"><button type="button" data-z="in" aria-label="Приблизить" title="Приблизить">+</button>'
+        . '<button type="button" data-z="out" aria-label="Отдалить" title="Отдалить">−</button><button type="button" data-z="reset" aria-label="Показать всю карту" title="Вся карта" hidden>'
+        . '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 6V2h4M14 6V2h-4M2 10v4h4M14 10v4h-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div></div>'
+        . '<p class="muted">Точка стоит в городе часового пояса сервера, а не по его адресу: адреса серверов центр не хранит. Яркие точки на связи, серые давно не отмечались. '
+        . 'Карту можно приблизить: кнопки в углу, двойной щелчок или колесо мыши с Ctrl. Приближенная карта двигается мышью или пальцем, при сильном приближении у точек появляются названия.</p></section>'
+        . '<script src="hub.js?v=' . (int) @filemtime(__DIR__ . '/hub.js') . '"></script>';
 
     $bars = function (string $title, array $rows) use ($cnt): string {
         $h = '<section class="panel"><h2>' . $title . '</h2>';
