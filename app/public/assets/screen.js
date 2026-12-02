@@ -21,6 +21,9 @@
   var lastOk = 0;             // когда сервер ответил в последний раз
   var view = 'bad';           // какие источники в таблице: подозрительные или все
   var busy = {};              // адреса, по которым идёт блокировка
+  var site = '';              // выбранный сайт: пусто — все сайты
+  var openIp = '';            // источник, у которого раскрыты подробности
+  var details = {};           // подробности по источникам: { адрес: { t: когда получены, d: данные } }
   var confirming = '';        // адрес, для которого ждём подтверждения блокировки
   var confirmNet = false;     // подтверждаем блокировку всей подсети, а не одного адреса
   var feedSeen = null;        // ключи уже показанных событий ленты
@@ -66,10 +69,12 @@
   /* ---------- Опрос ---------- */
 
   function poll() {
-    fetch('?p=screen', { cache: 'no-store' })
+    var asked = site;
+    fetch('?p=screen' + (site ? '&site=' + encodeURIComponent(site) : ''), { cache: 'no-store' })
       .then(function (r) { return r.json(); })
       .then(function (d) {
         if (d && d.error) { fail(d.error, d.detail); return; }
+        if (asked !== site) { return; } // пока шёл ответ, выбрали другой сайт: этот ответ уже не нужен
         elLoading.hidden = true;
         last = d;
         lastOk = Date.now();
@@ -99,6 +104,7 @@
     kpi('scr-blocked', t.blocked);
     $('scr-cdn').hidden = !last.cdn_hint;
     level(t, rows);
+    drawSites();
     drawMap();
     drawPulse();
     drawFeed();
@@ -326,7 +332,7 @@
       elEmpty.innerHTML = q || type ? 'Под эти условия никто не подходит.'
         : (view === 'bad' ? '<b>Подозрительных источников нет.</b> Сайты получают обычный трафик. Все источники — на вкладке «Все».' : 'Пока тихо: запросов за 15 минут не было.');
     }
-    elRows.innerHTML = list.map(function (r) { return rowHtml(r, maxRpm); }).join('');
+    elRows.innerHTML = list.map(function (r) { return rowHtml(r, maxRpm) + (r.ip === openIp ? detailHtml(r.ip) : ''); }).join('');
   }
 
   function rowHtml(r, maxRpm) {
@@ -362,7 +368,7 @@
         + (r.rank ? '<button type="button" class="scr-btn ghost own" data-trust="' + esc(r.ip) + '" title="Это мой адрес или известная мне служба: не считать подозрительным">свой</button>' : '');
     }
 
-    return '<tr class="r-' + (tn === 'trust' ? 'ok' : tn) + (r.blocked ? ' is-blocked' : '') + '">'
+    return '<tr data-row="' + esc(r.ip) + '" title="Щёлкните, чтобы увидеть, что запрашивал этот источник" class="r-' + (tn === 'trust' ? 'ok' : tn) + (r.blocked ? ' is-blocked' : '') + (r.ip === openIp ? ' is-open' : '') + '">'
       + '<td class="mono">' + esc(r.ip) + '</td>'
       + '<td class="ctry">' + country + '</td>'
       + '<td class="sites">' + sitesHtml + '</td>'
@@ -420,6 +426,68 @@
       });
   }
 
+  /* ---------- Выбор сайта ---------- */
+
+  // Список сайтов в шапке: сначала те, к кому идут запросы. Выбор сужает весь экран до одного сайта.
+  function drawSites() {
+    var sel = $('scr-site'), l = last.sites || [];
+    if (document.activeElement === sel) { return; } // список открыт — не перерисовываем под рукой
+    var html = '<option value="">ко всем сайтам</option>';
+    l.forEach(function (x) {
+      html += '<option value="' + esc(x.d) + '"' + (x.d === site ? ' selected' : '') + '>' + esc(x.d) + ' — '
+        + (x.hits ? fmt(x.hits) + ' ' + plural(x.hits, 'запрос', 'запроса', 'запросов') + (x.bad ? ', подозрительных: ' + x.bad : '') : 'запросов нет') + '</option>';
+    });
+    sel.innerHTML = html;
+  }
+  $('scr-site').addEventListener('change', function () {
+    site = this.value;
+    openIp = '';
+    this.blur();
+    poll();
+  });
+
+  /* ---------- Подробности об источнике ---------- */
+
+  function toggleDetail(ip) {
+    openIp = openIp === ip ? '' : ip;
+    if (openIp && (!details[ip] || Date.now() - details[ip].t > 20000)) {
+      details[ip] = { t: Date.now(), d: null };
+      fetch('?p=screen&detail=' + encodeURIComponent(ip), { cache: 'no-store' })
+        .then(function (r) { return r.json(); })
+        .catch(function () { return { error: 'Нет связи с сервером.' }; })
+        .then(function (d) { details[ip] = { t: Date.now(), d: d }; if (last) { drawTable(); } });
+    }
+    if (last) { drawTable(); }
+  }
+
+  // Строка с фактами: сколько, как часто, что именно и чем запрашивал источник и что отвечал сервер.
+  function detailHtml(ip) {
+    var x = details[ip] && details[ip].d, body;
+    if (!x) {
+      body = '<span class="dim">Смотрю журналы…</span>';
+    } else if (x.error) {
+      body = '<span class="dim">' + esc(x.error) + '</span>';
+    } else if (!x.hits) {
+      body = '<span class="dim">За последние 15 минут запросов от этого адреса в журналах уже нет.</span>';
+    } else {
+      var c = x.codes || {}, parts = [];
+      if (c['2']) { parts.push(fmt(c['2']) + ' успешных'); }
+      if (c['3']) { parts.push(fmt(c['3']) + ' перенаправлений'); }
+      if (c['4']) { parts.push('<b class="t-warn">' + fmt(c['4']) + ' отказов</b>'); }
+      if (c['5']) { parts.push('<b class="t-bad">' + fmt(c['5']) + ' сбоев сервера</b>'); }
+      var top = x.requests[0];
+      body = '<p><b>' + fmt(x.hits) + ' ' + plural(x.hits, 'запрос', 'запроса', 'запросов') + '</b> за ' + Math.max(1, x.minutes) + ' мин, в пике ' + fmt(x.peak) + ' в минуту. '
+        + 'Разных запросов: ' + fmt(x.kinds) + '. Ответы сервера: ' + parts.join(', ') + '.'
+        + (top && top.n >= x.hits * 0.8 && x.hits >= 20 ? ' Почти все обращения — к одной странице.' : '') + '</p>'
+        + '<div class="scr-dcols"><div><h4>Что запрашивал</h4><ul>' + x.requests.map(function (q) {
+          return '<li><span class="n">' + fmt(q.n) + '×</span><code>' + esc(q.what) + '</code><span class="st s' + String(q.st).charAt(0) + '">' + q.st + '</span>' + (q.site ? '<em>' + esc(q.site) + '</em>' : '') + '</li>';
+        }).join('') + '</ul></div><div><h4>Какой программой</h4><ul>' + x.ua.map(function (u) {
+          return '<li><span class="n">' + fmt(u.n) + '×</span><code>' + esc(u.ua || 'не назвалась') + '</code></li>';
+        }).join('') + '</ul></div></div>';
+    }
+    return '<tr class="scr-detail"><td colspan="8">' + body + '</td></tr>';
+  }
+
   // «Свой адрес»: собственная служба, офис или известный клиент. В тревогу и в число подозрительных не попадает.
   function trust(ip, on) {
     fetch('?p=api', { method: 'POST', headers: { 'X-CSRF': CSRF }, body: new URLSearchParams({ action: on ? 'screen_trust' : 'screen_untrust', arg: ip }) })
@@ -444,7 +512,11 @@
 
   root.addEventListener('click', function (ev) {
     var b = ev.target.closest('button');
-    if (!b) { return; }
+    if (!b) {
+      var tr = ev.target.closest('tr[data-row]');
+      if (tr && !ev.target.closest('a, select, input')) { toggleDetail(tr.dataset.row); }
+      return;
+    }
     if (b.dataset.view) {
       view = b.dataset.view;
       root.dataset.view = view;

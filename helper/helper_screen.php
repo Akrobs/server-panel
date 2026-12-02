@@ -259,7 +259,7 @@ function screen_score(array $b): float
 function screen_state_load(): array
 {
     $s = json_decode((string) @file_get_contents(screen_dir() . '/' . SCREEN_STATE), true);
-    $empty = ['v' => SCREEN_STATE_V, 'logs' => [], 'ips' => [], 'min' => [], 'feed' => [], 'bans' => ['t' => 0, 'list' => []], 'home' => ['t' => 0, 'cc' => '']];
+    $empty = ['v' => SCREEN_STATE_V, 'logs' => [], 'ips' => [], 'min' => [], 'feed' => [], 'smin' => [], 'bans' => ['t' => 0, 'list' => []], 'home' => ['t' => 0, 'cc' => '']];
     return is_array($s) && (int) ($s['v'] ?? 0) === SCREEN_STATE_V ? $s + $empty : $empty; // состояние старого формата не разбираем: начинаем окно заново
 }
 
@@ -340,7 +340,7 @@ function screen_logs(array $sites): array
  * Один опрос: дочитывает новые строки журналов каждого сайта, обновляет накопительную картину за окно,
  * выбрасывает умолкшие адреса и отдаёт готовое для показа.
  */
-function screen_scan(): array
+function screen_scan(string $site = ''): array
 {
     $lock = screen_lock();
     $now = time();
@@ -424,6 +424,11 @@ function screen_scan(): array
             $mk = (string) intdiv($ts, 60); // поминутный пульс: [всего запросов, из них к входу и служебным файлам]
             $st['min'][$mk] = $st['min'][$mk] ?? [0, 0];
             $st['min'][$mk][0]++;
+            if ($domain !== '') { // то же по каждому сайту: для выбора сайта на экране
+                $st['smin'][$domain][$mk] = $st['smin'][$domain][$mk] ?? [0, 0];
+                $st['smin'][$domain][$mk][0]++;
+                $st['smin'][$domain][$mk][1] += $notable ? 1 : 0;
+            }
             if ($notable) {
                 $st['min'][$mk][1]++;
                 $feed[] = [$ts, $ip, $domain, $m[3], mb_substr(mb_scrub((string) strtok($url, '?'), 'UTF-8'), 0, 64), $stt, $isAuth ? 'a' : 'p'];
@@ -459,6 +464,16 @@ function screen_scan(): array
     foreach ($st['min'] as $k => $_) {
         if ((int) $k < $minFrom) {
             unset($st['min'][$k]);
+        }
+    }
+    foreach ((array) ($st['smin'] ?? []) as $d => $mins) {
+        foreach ($mins as $k => $_) {
+            if ((int) $k < $minFrom) {
+                unset($st['smin'][$d][$k]);
+            }
+        }
+        if (!$st['smin'][$d]) {
+            unset($st['smin'][$d]);
         }
     }
     $st['feed'] = array_values(array_filter(array_merge((array) $st['feed'], $feed), function ($f) use ($since) {
@@ -531,6 +546,8 @@ function screen_scan(): array
     $tot = ['hits' => 0, 'probe' => 0, 'bad' => 0, 'attack' => 0];
     $trust = screen_trust_list();
     $topIp = ['', 0, 'ok'];
+    $perSite = []; // сайт → [источников, из них подозрительных]
+    $shown = 0;
     foreach ($st['ips'] as $ip => $b) {
         $ip = (string) $ip;
         [$label, $labelText] = screen_label($b);
@@ -540,6 +557,15 @@ function screen_scan(): array
             [$label, $labelText] = ['trust', 'свой адрес']; // владелец отметил адрес своим: в тревогу он не попадает
         }
         $rank = SCREEN_ATTACK[$label] ?? 0;
+        foreach ((array) $b['sites'] as $d => $_) {
+            $perSite[$d] = $perSite[$d] ?? [0, 0];
+            $perSite[$d][0]++;
+            $perSite[$d][1] += $rank > 0 ? 1 : 0;
+        }
+        if ($site !== '' && !isset($b['sites'][$site])) {
+            continue; // выбран сайт: показываем только тех, кто к нему обращался
+        }
+        $shown++;
         $hits = (int) $b['hits'];
         $tot['hits'] += $hits;
         $tot['probe'] += (int) ($b['authx'] ?? 0) + (int) ($b['probe'] ?? 0);
@@ -572,12 +598,26 @@ function screen_scan(): array
     foreach ($byCc as $cc => $v) {
         $countries[] = ['cc' => (string) $cc, 'hits' => $v['hits'], 'bad' => $v['bad'], 'ips' => $v['ips'], 'top' => $v['top']];
     }
+    // Список сайтов для выбора: сколько запросов и источников у каждого за окно. Сайты без запросов тоже в списке.
+    $siteHits = function (string $d) use ($st): int {
+        return (int) array_sum(array_column((array) ($st['smin'][$d] ?? []), 0));
+    };
+    $sitesOut = [];
+    foreach (array_unique(array_merge(array_map('strval', array_keys($sites)), array_map('strval', array_keys($perSite)))) as $d) {
+        $sitesOut[] = ['d' => $d, 'hits' => $siteHits($d), 'ips' => $perSite[$d][0] ?? 0, 'bad' => $perSite[$d][1] ?? 0];
+    }
+    usort($sitesOut, function ($a, $b) {
+        return [$b['hits'], $a['d']] <=> [$a['hits'], $b['d']];
+    });
     $series = []; // пятнадцать минут, от старой к текущей
     for ($k = intdiv($now, 60) - 14; $k <= intdiv($now, 60); $k++) {
-        $series[] = $st['min'][(string) $k] ?? [0, 0];
+        $series[] = ($site !== '' ? ($st['smin'][$site][(string) $k] ?? null) : ($st['min'][(string) $k] ?? null)) ?? [0, 0];
     }
     $feedOut = [];
-    foreach (array_slice($st['feed'], -14) as $f) {
+    $feedSrc = $site === '' ? $st['feed'] : array_values(array_filter($st['feed'], function ($f) use ($site) {
+        return (string) $f[2] === $site;
+    }));
+    foreach (array_slice($feedSrc, -14) as $f) {
         $feedOut[] = ['t' => (int) $f[0], 'ip' => (string) $f[1], 'cc' => (string) ($st['ips'][$f[1]]['cc'] ?? ''), 'site' => (string) $f[2],
             'm' => (string) $f[3], 'url' => (string) $f[4], 'st' => (int) $f[5], 'k' => (string) $f[6]];
     }
@@ -587,7 +627,9 @@ function screen_scan(): array
         'window' => SCREEN_WINDOW,
         'geo_ready' => geo_ready(),
         'home' => (string) ($st['home']['cc'] ?? ''),
-        'totals' => ['hits' => $tot['hits'], 'ips' => count($st['ips']), 'bad' => $tot['bad'], 'attack' => $tot['attack'], 'probe' => $tot['probe'],
+        'site' => $site,
+        'sites' => $sitesOut,
+        'totals' => ['hits' => $site !== '' ? $siteHits($site) : $tot['hits'], 'ips' => $shown, 'bad' => $tot['bad'], 'attack' => $tot['attack'], 'probe' => $tot['probe'],
             'blocked' => count($banned) + count($own)],
         'blocks' => array_map(function ($t, $v) {
             return ['target' => (string) $t, 'until' => (int) $v['until'], 'at' => (int) $v['at'], 'via' => (string) $v['via']];
@@ -712,6 +754,79 @@ function screen_export(): array
             'scan' => 'от 5 проб, либо от 20 разных путей при доле 4xx от 40%', 'bot' => 'от 70% запросов с признаком программы в User-Agent и от 10 запросов', 'bot_re' => BOT_RE],
         'totals' => ['requests' => $lines, 'sources' => count($ips), 'by_label' => $labels, 'trusted_entries' => count($trust), 'geo_ready' => geo_ready()],
         'sources' => array_slice($src, 0, 250), 'user_agents' => $uaTop, 'requests' => array_slice($pathAll, 0, 80, true)];
+}
+
+/* ---------- Подробности об одном источнике ---------- */
+
+/**
+ * Что делал один адрес за окно наблюдения: какие страницы запрашивал, какой программой, какие получал ответы.
+ * Нужно, чтобы решение о блокировке принималось по фактам, а не по одному ярлыку.
+ */
+function screen_detail(string $ip): array
+{
+    if (filter_var($ip, FILTER_VALIDATE_IP) === false) {
+        fail('Неверный адрес.');
+    }
+    $now = time();
+    $since = $now - SCREEN_WINDOW;
+    $req = [];
+    $ua = [];
+    $codes = [];
+    $perMin = [];
+    $hits = 0;
+    $first = 0;
+    $last = 0;
+    foreach (screen_logs(load_sites(false)) as $log => $domain) {
+        $h = @fopen($log, 'rb');
+        if (!$h) {
+            continue;
+        }
+        $size = (int) filesize($log);
+        if ($size > SCREEN_MAX_READ * 2) {
+            fseek($h, $size - SCREEN_MAX_READ * 2);
+            fgets($h);
+        }
+        $prefix = $ip . ' ';
+        while (($line = fgets($h)) !== false) {
+            if (strncmp($line, $prefix, strlen($prefix)) !== 0 || !preg_match(LOG_RE, $line, $m)) {
+                continue; // чужие строки отсеиваем до разбора: так быстрее на больших журналах
+            }
+            $ts = log_time($m[2]);
+            if ($ts < $since || $ts > $now + 60) {
+                continue;
+            }
+            $hits++;
+            $first = $first === 0 ? $ts : min($first, $ts);
+            $last = max($last, $ts);
+            $stt = (int) $m[5];
+            $k = $m[3] . ' ' . mb_substr(mb_scrub((string) strtok((string) $m[4], '?'), 'UTF-8'), 0, 90) . "\t" . $stt . "\t" . $domain;
+            if (isset($req[$k]) || count($req) < 300) {
+                $req[$k] = ($req[$k] ?? 0) + 1;
+            }
+            $u = mb_substr(mb_scrub((string) ($m[8] ?? ''), 'UTF-8'), 0, 120);
+            if (isset($ua[$u]) || count($ua) < 50) {
+                $ua[$u] = ($ua[$u] ?? 0) + 1;
+            }
+            $c = (string) intdiv($stt, 100);
+            $codes[$c] = ($codes[$c] ?? 0) + 1;
+            $mk = intdiv($ts, 60);
+            $perMin[$mk] = ($perMin[$mk] ?? 0) + 1;
+        }
+        fclose($h);
+    }
+    arsort($req);
+    arsort($ua);
+    $reqOut = [];
+    foreach (array_slice($req, 0, 8, true) as $k => $n) {
+        [$what, $stt, $d] = explode("\t", (string) $k);
+        $reqOut[] = ['what' => $what, 'st' => (int) $stt, 'site' => $d, 'n' => $n];
+    }
+    $uaOut = [];
+    foreach (array_slice($ua, 0, 3, true) as $u => $n) {
+        $uaOut[] = ['ua' => (string) $u, 'n' => $n];
+    }
+    return ['ip' => $ip, 'hits' => $hits, 'first' => $first, 'last' => $last, 'kinds' => count($req), 'peak' => $perMin ? max($perMin) : 0, 'minutes' => count($perMin),
+        'codes' => $codes, 'requests' => $reqOut, 'ua' => $uaOut];
 }
 
 /* ---------- Свои адреса ---------- */
@@ -890,10 +1005,14 @@ function screen_dispatch(string $cmd, array $argv): bool
 {
     switch ($cmd) {
         case 'screen':
-            echo json_encode(screen_scan(), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+            $site = strtolower((string) ($argv[2] ?? '')); // необязательный сайт: экран показывает только его
+            echo json_encode(screen_scan(preg_match('/^[a-z0-9.-]{1,253}$/', $site) ? $site : ''), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
             return true;
         case 'screen-block':
             screen_block((string) ($argv[2] ?? ''), (string) ($argv[3] ?? ''));
+            return true;
+        case 'screen-detail':
+            echo json_encode(screen_detail((string) ($argv[2] ?? '')), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
             return true;
         case 'screen-unblock':
             screen_unblock((string) ($argv[2] ?? ''));

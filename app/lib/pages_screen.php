@@ -69,7 +69,7 @@ function screen_shell(): string
     // Шапка: признак живого эфира, уровень угрозы и часы.
     $h .= '<header class="scr-head">'
         . '<span class="scr-live" id="scr-live"><i></i>В эфире</span>'
-        . '<span class="scr-head-t">Запросы к сайтам · последние 15 минут</span>'
+        . '<span class="scr-head-t">Запросы за 15 минут <select id="scr-site" class="scr-site" aria-label="Сайт"><option value="">ко всем сайтам</option></select></span>'
         . '<span class="scr-level" id="scr-level" data-l="wait">Собираю данные</span>'
         . '<span class="scr-clock" id="scr-clock" aria-hidden="true">--:--:--</span>'
         . '</header>';
@@ -182,7 +182,13 @@ function route_screen(): void
         echo $out;
         return;
     }
-    [$rc, $out] = helper(['screen']);
+    if (isset($_GET['detail'])) { // подробности об одном источнике: что он запрашивал
+        [$rc, $out] = helper(['screen-detail', (string) $_GET['detail']]);
+        echo $rc === 0 && json_decode($out) !== null ? $out : json_encode(['error' => mb_substr(trim($out), 0, 200) ?: 'Не удалось получить подробности.'], JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
+        return;
+    }
+    $site = strtolower((string) ($_GET['site'] ?? ''));
+    [$rc, $out] = helper(preg_match('/^[a-z0-9.-]{1,253}$/', $site) ? ['screen', $site] : ['screen']);
     $d = $rc === 0 ? json_decode($out, true) : null;
     if (!is_array($d)) {
         // Сырой текст ошибки человеку ничего не скажет: объясняем, что случилось и что нажать; подробность — отдельной строкой

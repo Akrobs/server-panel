@@ -786,6 +786,7 @@ dl.kv dt { color: var(--muted); } dl.kv dd { margin: 0; min-width: 0; }
 .scr-live.off i { animation: none; }
 @keyframes scrBeat { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, currentColor 70%, transparent); } 100% { box-shadow: 0 0 0 9px transparent; } }
 .scr-head-t { color: var(--scr-soft); font-size: .95rem; margin-right: auto; }
+.screen .scr-site { margin-left: 6px; padding: 5px 10px; font-size: .9rem; font-weight: 600; max-width: 340px; border-radius: 9px; color: var(--scr-text); cursor: pointer; }
 .scr-level { font-size: .8rem; font-weight: 650; padding: 5px 14px; border-radius: 999px; color: var(--scr-lvc, var(--scr-dim)); border: 1px solid color-mix(in srgb, var(--scr-lvc, var(--scr-dim)) 45%, transparent); background: color-mix(in srgb, var(--scr-lvc, var(--scr-dim)) 10%, transparent); transition: color .4s, border-color .4s, background .4s; }
 .scr-level[data-l="ok"] { --scr-lvc: var(--scr-ok); }
 .scr-level[data-l="warn"] { --scr-lvc: var(--scr-warn); }
@@ -936,6 +937,24 @@ dl.kv dt { color: var(--muted); } dl.kv dd { margin: 0; min-width: 0; }
 .scr-table tr.r-warn { --scr-rc: var(--scr-warn); }
 .scr-table tbody tr:hover td { background: color-mix(in srgb, var(--scr-teal) 5%, transparent); }
 .scr-table tr.is-blocked td { opacity: .45; }
+.scr-table tr[data-row] { cursor: pointer; }
+.scr-table tr.is-open td { background: color-mix(in srgb, var(--scr-teal) 7%, transparent); border-bottom-color: transparent; }
+.scr-table tr.scr-detail td { white-space: normal; padding: 4px 16px 18px; background: color-mix(in srgb, var(--scr-teal) 7%, transparent); color: var(--scr-soft); font-size: .86rem; line-height: 1.5; }
+.scr-detail p { margin: 6px 0 12px; }
+.scr-detail p b { color: var(--scr-text); }
+.scr-detail .t-warn { color: var(--scr-warn); }
+.scr-detail .t-bad { color: var(--scr-bad); }
+.scr-dcols { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 8px 28px; }
+.scr-detail h4 { margin: 0 0 6px; font-size: .7rem; letter-spacing: .08em; text-transform: uppercase; color: var(--scr-dim); font-weight: 700; }
+.scr-detail ul { list-style: none; margin: 0; padding: 0; }
+.scr-detail li { display: flex; align-items: baseline; gap: 10px; padding: 3px 0; min-width: 0; }
+.scr-detail .n { flex: none; min-width: 52px; text-align: right; font-variant-numeric: tabular-nums; color: var(--scr-text); font-weight: 600; }
+.scr-detail code { font: .8rem ui-monospace, "SF Mono", Menlo, Consolas, monospace; color: var(--scr-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.scr-detail .st { flex: none; font-weight: 700; font-size: .78rem; color: var(--scr-ok); }
+.scr-detail .st.s3 { color: var(--scr-dim); }
+.scr-detail .st.s4 { color: var(--scr-warn); }
+.scr-detail .st.s5 { color: var(--scr-bad); }
+.scr-detail em { flex: none; font-style: normal; color: var(--scr-dim); font-size: .78rem; }
 .scr-table .ctry { white-space: nowrap; }
 .scr-table .cc { margin-right: 8px; }
 .scr-table .sites { max-width: 190px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1023,6 +1042,10 @@ main:has(> .screen) { min-width: 0; }
   .scr-table td:nth-child(4)::after { content: " запр."; }
   .scr-table .scr-act { grid-column: 2; grid-row: 2 / span 2; align-self: end; white-space: normal; }
   .scr-table .scr-btn { padding: 8px 14px; }
+  .scr-table tr.scr-detail { display: block; padding: 0; box-shadow: none; }
+  .scr-table tr.scr-detail td { padding: 4px 14px 16px; }
+  .scr-dcols { grid-template-columns: 1fr; }
+  .scr-detail em { display: none; }
   .scr-table .scr-btn.ghost { display: none; } /* подсеть — с большого экрана: на телефоне важнее не промахнуться */
 }
 
