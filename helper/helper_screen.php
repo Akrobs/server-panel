@@ -341,22 +341,134 @@ function screen_own_ips(): array
     return $ips;
 }
 
-/** Журналы, которые читает экран: свой журнал каждого сайта и общий журнал сервера. Путь → домен ('' у общего). */
+/**
+ * План чтения журналов: какой файл к какому сайту относить и какие сайты экран увидеть не сможет.
+ * Сайт может писать посещения в несколько файлов (по одному на блок server) — читаем все; может не писать вовсе,
+ * писать в общий журнал сервера или делить файл с другим сайтом — тогда честно говорим, что данных по нему нет.
+ */
+function screen_log_plan(array $sites): array
+{
+    $http = nginx_http_logs();
+    $std = function (string $fmt): bool {
+        return $fmt === '' || $fmt === 'combined' || $fmt === 'main';
+    };
+    $common = []; // общие журналы сервера: сюда пишут сайты без своего журнала
+    $httpOff = false;
+    foreach ($http['targets'] as $t) {
+        if ($t['to'] === 'off') {
+            $httpOff = true;
+        } elseif ($t['to'][0] === '/') {
+            $common[$t['to']] = $t;
+        }
+    }
+    $read = [];
+    $info = [];
+    foreach ($sites as $domain => $s) {
+        $domain = (string) $domain;
+        $blocks = (array) ($s['access_logs'] ?? []);
+        $i = ['files' => [], 'gone' => [], 'flags' => [], 'shared' => '', 'conf' => []];
+        foreach ($blocks as $targets) {
+            // Несколько журналов одного уровня повторяют друг друга: берём один, по возможности в обычном формате
+            $main = null;
+            foreach ($targets as $t) {
+                $i['conf'][] = $t['to'] . ($t['fmt'] !== '' ? ' ' . $t['fmt'] : '') . (!empty($t['gz']) ? ' gzip' : '') . (!empty($t['nested']) ? ' (location)' : '');
+                if (empty($t['nested']) && $t['to'][0] === '/' && ($main === null || (!$std($main['fmt']) && $std($t['fmt'])))) {
+                    $main = $t;
+                }
+            }
+            foreach ($targets as $t) {
+                $to = (string) $t['to'];
+                if ($to[0] !== '/') {
+                    if ($main === null) {
+                        $i['flags'][$to] = 1; // off, other, inherit
+                    }
+                    continue;
+                }
+                if (empty($t['nested']) && $t !== $main) {
+                    continue;
+                }
+                if (isset($common[$to])) {
+                    $i['flags']['inherit'] = 1; // сайт сам направлен в общий журнал сервера
+                } elseif (!is_file($to)) {
+                    $i['gone'][$to] = 1;
+                } elseif (isset($read[$to]) && $read[$to] !== $domain) {
+                    $i['shared'] = $read[$to];
+                } else {
+                    $read[$to] = $domain;
+                    $i['files'][$to] = ['fmt' => (string) $t['fmt'], 'gz' => !empty($t['gz'])];
+                }
+            }
+        }
+        $i['conf'] = array_values(array_unique($i['conf']));
+        $info[$domain] = $i;
+    }
+    foreach ($common as $path => $_) {
+        if (is_file($path) && !isset($read[$path])) {
+            $read[$path] = '';
+        }
+    }
+    return ['read' => $read, 'sites' => $info, 'http_off' => $httpOff, 'http' => $http['targets'], 'formats' => $http['formats']];
+}
+
+/** Журналы для чтения: файл => сайт ('' — общий журнал сервера). */
 function screen_logs(array $sites): array
 {
-    $logs = [];
-    foreach ($sites as $domain => $s) {
-        $log = (string) ($s['access_log'] ?? '');
-        if ($log !== '' && is_file($log) && !isset($logs[$log])) {
-            $logs[$log] = (string) $domain;
+    return screen_log_plan($sites)['read'];
+}
+
+/**
+ * Сайты, по которым экран ничего показать не может, и почему: сайт => [код, объяснение].
+ * $seen — что известно о каждом файле: 'ok' — время последней разобранной строки, 'miss' — [когда, сколько строк не разобрано].
+ * Ноль запросов у такого сайта — не «посетителей нет», а «нет данных», и владелец должен это видеть.
+ */
+function screen_blind(array $plan, array $seen, int $now): array
+{
+    $since = $now - SCREEN_WINDOW;
+    $out = [];
+    foreach ($plan['sites'] as $d => $i) {
+        if ($i['files']) {
+            $ok = 0;
+            $miss = 0;
+            $gz = false;
+            foreach ($i['files'] as $f => $t) {
+                $ok = max($ok, (int) ($seen[$f]['ok'] ?? 0));
+                if ((int) ($seen[$f]['miss'][0] ?? 0) >= $since) {
+                    $miss += (int) ($seen[$f]['miss'][1] ?? 0);
+                }
+                $gz = $gz || $t['gz'];
+            }
+            if ($ok >= $since) {
+                continue; // запросы видим
+            }
+            if ($gz) {
+                $out[$d] = ['gzip', 'журнал пишется сжатым, читать его на лету нельзя'];
+            } elseif ($miss >= 3) {
+                $out[$d] = ['format', 'журнал ведётся в своём формате, панель его пока не понимает'];
+            }
+            continue; // иначе запросов за окно действительно не было
+        }
+        if ($i['shared'] !== '') {
+            $out[$d] = ['shared', 'журнал общий с сайтом ' . $i['shared'] . ', запросы показаны у него'];
+        } elseif ($i['gone']) {
+            $out[$d] = ['missing', 'файл журнала не найден'];
+        } elseif (isset($i['flags']['off']) || (isset($i['flags']['inherit']) && $plan['http_off'])) {
+            $out[$d] = ['off', 'журнал посещений выключен в настройках nginx (access_log off)'];
+        } elseif (isset($i['flags']['other'])) {
+            $out[$d] = ['other', 'журнал пишется не в файл или путь к нему задан переменной'];
+        } elseif (isset($i['flags']['inherit'])) {
+            $out[$d] = ['common', 'своего журнала нет, запросы пишутся в общий журнал сервера и видны только в общем счёте'];
         }
     }
-    foreach (['/var/log/nginx/access.log'] as $common) { // сайты без своего журнала пишут в общий журнал сервера
-        if (is_file($common) && !isset($logs[$common])) {
-            $logs[$common] = '';
-        }
-    }
-    return $logs;
+    return $out;
+}
+
+/** Вид строки журнала без содержимого: буквы и цифры заменены, остаются только разделители. По нему виден формат. */
+function screen_line_shape(string $line): string
+{
+    $s = mb_scrub(substr(rtrim($line), 0, 600), 'UTF-8');
+    $s = (string) preg_replace('/\p{L}+/u', 'a', $s);
+    $s = (string) preg_replace('/\d+/', '9', $s);
+    return mb_substr($s, 0, 240);
 }
 
 /**
@@ -382,7 +494,8 @@ function screen_scan(string $site = ''): array
     $seen = [];
     $feed = [];
 
-    $logs = screen_logs($sites);
+    $plan = screen_log_plan($sites);
+    $logs = $plan['read'];
     foreach ($logs as $log => $domain) {
         $seen[$log] = true;
         $size = (int) filesize($log);
@@ -401,18 +514,21 @@ function screen_scan(string $site = ''): array
                 fgets($h); // не с границы строки — выкидываем обрезок
             }
         }
+        $okTs = (int) ($prev['ok'] ?? 0); // время последней понятой строки: по нему видно, читается ли журнал вообще
+        $missN = 0;
         while (($line = fgets($h)) !== false) {
-            if (!preg_match(LOG_RE, $line, $m)) {
+            if (!preg_match(LOG_RE, $line, $m) || filter_var($m[1], FILTER_VALIDATE_IP) === false) {
+                $missN += trim($line) !== '' ? 1 : 0;
                 continue;
             }
             $ts = log_time($m[2]);
+            if ($ts > $okTs && $ts <= $now + 60) {
+                $okTs = $ts;
+            }
             if ($ts < $since || $ts > $now + 60) {
                 continue;
             }
             $ip = $m[1];
-            if (filter_var($ip, FILTER_VALIDATE_IP) === false) {
-                continue;
-            }
             $stt = (int) $m[5];
             $url = (string) $m[4];
             $ua = (string) ($m[8] ?? '');
@@ -469,7 +585,11 @@ function screen_scan(string $site = ''): array
                 }
             }
         }
-        $st['logs'][$log] = ['off' => ftell($h), 'size' => $size];
+        $miss = (array) ($prev['miss'] ?? [0, 0]);
+        if ($missN > 0) { // непонятые строки копим в пределах окна: по ним отличаем «чужой формат» от «тишины»
+            $miss = [$now, min(1000000, ((int) ($miss[0] ?? 0) >= $since ? (int) ($miss[1] ?? 0) : 0) + $missN)];
+        }
+        $st['logs'][$log] = ['off' => ftell($h), 'size' => $size, 'ok' => $okTs, 'miss' => $miss];
         fclose($h);
     }
 
@@ -557,6 +677,7 @@ function screen_scan(string $site = ''): array
         }
         $st['home'] = ['t' => $now, 'cc' => $cc];
     }
+    $blind = screen_blind($plan, (array) $st['logs'], $now);
     screen_state_save($st);
     if ($lock) {
         flock($lock, LOCK_UN);
@@ -638,7 +759,7 @@ function screen_scan(string $site = ''): array
     };
     $sitesOut = [];
     foreach (array_unique(array_merge(array_map('strval', array_keys($sites)), array_map('strval', array_keys($perSite)))) as $d) {
-        $sitesOut[] = ['d' => $d, 'hits' => $siteHits($d), 'ips' => $perSite[$d][0] ?? 0, 'bad' => $perSite[$d][1] ?? 0];
+        $sitesOut[] = ['d' => $d, 'hits' => $siteHits($d), 'ips' => $perSite[$d][0] ?? 0, 'bad' => $perSite[$d][1] ?? 0, 'log' => (string) ($blind[$d][0] ?? '')];
     }
     usort($sitesOut, function ($a, $b) {
         return [$b['hits'], $a['d']] <=> [$a['hits'], $b['d']];
@@ -664,6 +785,10 @@ function screen_scan(string $site = ''): array
         'home' => (string) ($st['home']['cc'] ?? ''),
         'site' => $site,
         'sites' => $sitesOut,
+        // Сайты, по которым данных нет (журнал выключен, общий, в чужом формате): ноль у них — не «тишина»
+        'blind' => array_map(function ($d, $v) {
+            return ['d' => (string) $d, 'code' => $v[0], 'why' => $v[1]];
+        }, array_keys($blind), array_values($blind)),
         // запросы считаем по поминутным счётчикам: у адресов счёт копится дольше окна и завышал бы итог
         'totals' => ['hits' => $site !== '' ? $siteHits($site) : (int) array_sum(array_column($st['min'], 0)), 'ips' => $shown, 'bad' => $tot['bad'], 'attack' => $tot['attack'], 'probe' => $tot['probe'],
             'blocked' => count($banned) + count($own)],
@@ -700,7 +825,9 @@ function screen_export(): array
     $uaAll = [];
     $pathAll = [];
     $lines = 0;
-    foreach (screen_logs(load_sites(false)) as $log => $domain) {
+    $plan = screen_log_plan(load_sites(false));
+    $seen = []; // по каждому файлу: сколько строк понято и не понято — чтобы было видно, почему у сайта нет данных
+    foreach ($plan['read'] as $log => $domain) {
         $h = @fopen($log, 'rb');
         if (!$h) {
             continue;
@@ -710,14 +837,23 @@ function screen_export(): array
             fseek($h, $size - SCREEN_MAX_READ * 2);
             fgets($h);
         }
+        $seen[$log] = ['ok' => 0, 'miss' => [$now, 0], 'in' => 0, 'shape' => ''];
         while (($line = fgets($h)) !== false) {
-            if (!preg_match(LOG_RE, $line, $m)) {
+            if (!preg_match(LOG_RE, $line, $m) || filter_var($m[1], FILTER_VALIDATE_IP) === false) {
+                if (trim($line) !== '') {
+                    $seen[$log]['miss'][1]++;
+                    $seen[$log]['shape'] = $line;
+                }
                 continue;
             }
             $ts = log_time($m[2]);
-            if ($ts < $since || $ts > $now + 60 || filter_var($m[1], FILTER_VALIDATE_IP) === false) {
+            if ($ts <= $now + 60) {
+                $seen[$log]['ok'] = max($seen[$log]['ok'], $ts);
+            }
+            if ($ts < $since || $ts > $now + 60) {
                 continue;
             }
+            $seen[$log]['in']++;
             $lines++;
             $ip = $m[1];
             $stt = (int) $m[5];
@@ -765,6 +901,35 @@ function screen_export(): array
         }
         fclose($h);
     }
+    // Журналы по сайтам: откуда экран берёт данные и где их нет. Содержимого строк здесь нет — только счётчики и вид строки.
+    $blind = screen_blind($plan, $seen, $now);
+    $fileInfo = function (string $f, array $t) use ($seen, $now) {
+        $x = $seen[$f] ?? null;
+        return ['file' => $f, 'format' => $t['fmt'] !== '' ? $t['fmt'] : 'combined', 'bytes' => (int) @filesize($f), 'written_seconds_ago' => $now - (int) @filemtime($f),
+            'lines_understood_in_window' => (int) ($x['in'] ?? 0), 'lines_not_understood' => (int) ($x['miss'][1] ?? 0),
+            'last_understood_seconds_ago' => !empty($x['ok']) ? $now - (int) $x['ok'] : null,
+            'not_understood_looks_like' => ($x['shape'] ?? '') !== '' ? screen_line_shape((string) $x['shape']) : null];
+    };
+    $logsOut = [];
+    $usedFmt = [];
+    foreach ($plan['sites'] as $d => $i) {
+        $files = [];
+        foreach ($i['files'] as $f => $t) {
+            $files[] = $fileInfo((string) $f, $t);
+            $usedFmt[$t['fmt']] = 1;
+        }
+        $logsOut[] = ['site' => (string) $d, 'no_data' => isset($blind[$d]) ? $blind[$d][0] : null, 'reason' => $blind[$d][1] ?? null,
+            'nginx' => $i['conf'], 'files' => $files, 'missing_files' => array_keys($i['gone']), 'shared_with' => $i['shared'] !== '' ? $i['shared'] : null];
+    }
+    $serverLog = [];
+    foreach ($plan['read'] as $f => $domain) {
+        if ($domain === '') {
+            $serverLog[] = $fileInfo((string) $f, ['fmt' => '', 'gz' => false]);
+        }
+    }
+    foreach ($plan['http'] as $t) {
+        $usedFmt[$t['fmt']] = 1;
+    }
     $trust = screen_trust_list();
     $labels = [];
     $src = [];
@@ -795,6 +960,9 @@ function screen_export(): array
             'scan' => 'от 5 проб, либо от 20 разных путей при доле 4xx от 40%', 'bot' => 'от 70% запросов с признаком программы в User-Agent и от 10 запросов', 'bot_re' => BOT_RE],
         'last_scan_ms' => (int) (screen_last('', 3600)['took_ms'] ?? -1),
         'totals' => ['requests' => $lines, 'sources' => count($ips), 'by_label' => $labels, 'trusted_entries' => count($trust), 'geo_ready' => geo_ready()],
+        'logs' => ['sites' => $logsOut, 'server_log' => $serverLog, 'http_level' => array_map(function ($t) {
+            return $t['to'] . ($t['fmt'] !== '' ? ' ' . $t['fmt'] : '');
+        }, $plan['http']), 'formats' => array_intersect_key($plan['formats'], $usedFmt)],
         'sources' => array_slice($src, 0, 250), 'user_agents' => $uaTop, 'requests' => array_slice($pathAll, 0, 80, true)];
 }
 

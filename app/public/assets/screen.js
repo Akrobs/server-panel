@@ -116,6 +116,7 @@
     kpi('scr-probe', t.probe);
     kpi('scr-blocked', t.blocked);
     $('scr-cdn').hidden = !last.cdn_hint;
+    drawBlind();
     level(t, rows);
     drawSites();
     drawMap();
@@ -448,10 +449,29 @@
     var html = '<option value="">ко всем сайтам</option>';
     l.forEach(function (x) {
       html += '<option value="' + esc(x.d) + '"' + (x.d === site ? ' selected' : '') + '>' + esc(x.d) + ' — '
-        + (x.hits ? fmt(x.hits) + ' ' + plural(x.hits, 'запрос', 'запроса', 'запросов') + (x.bad ? ', подозрительных: ' + x.bad : '') : 'запросов нет') + '</option>';
+        + (x.log ? 'нет данных' : (x.hits ? fmt(x.hits) + ' ' + plural(x.hits, 'запрос', 'запроса', 'запросов') + (x.bad ? ', подозрительных: ' + x.bad : '') : 'запросов нет')) + '</option>';
     });
     sel.innerHTML = html;
   }
+  // Сайты, по которым данных нет. Ноль у такого сайта — не «посетителей нет»: говорим прямо, каких сайтов не видно и почему.
+  function drawBlind() {
+    var el = $('scr-blind'), l = last.blind || [], by = {}, order = [];
+    if (!l.length) { el.hidden = true; return; }
+    l.forEach(function (x) {
+      if (!by[x.why]) { by[x.why] = []; order.push(x.why); }
+      by[x.why].push(x.d);
+    });
+    var html = '<b>Нет данных по ' + (l.length === 1 ? 'сайту ' + esc(l[0].d) : l.length + ' ' + plural(l.length, 'сайту', 'сайтам', 'сайтам')) + '</b>'
+      + 'Ноль у ' + (l.length === 1 ? 'него' : 'них') + ' — не «посетителей нет». Остальные сайты считаются как обычно.<ul>'
+      + order.map(function (why) {
+        var n = by[why];
+        return '<li>' + (l.length === 1 ? '' : '<i>' + esc(n.slice(0, 5).join(', ')) + (n.length > 5 ? ' и ещё ' + (n.length - 5) : '') + '</i> — ')
+          + esc(l.length === 1 ? why.charAt(0).toUpperCase() + why.slice(1) : why) + '.</li>';
+      }).join('') + '</ul>';
+    if (el.dataset.h !== html) { el.innerHTML = html; el.dataset.h = html; } // без нужды не перерисовываем: текст можно выделить и скопировать
+    el.hidden = false;
+  }
+
   $('scr-site').addEventListener('change', function () {
     site = this.value;
     openIp = '';

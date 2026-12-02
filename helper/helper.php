@@ -184,6 +184,98 @@ function first_deep(array $nodes, string $name): ?string
     return null;
 }
 
+/** Все директивы с этим именем во вложенных блоках (сами блоки верхнего уровня не смотрим): список их аргументов. */
+function nested_all(array $nodes, string $name, bool $top = true): array
+{
+    $out = [];
+    foreach ($nodes as $node) {
+        if ($node['c'] !== null) {
+            $out = array_merge($out, nested_all($node['c'], $name, false));
+        } elseif (!$top && $node['n'] === $name) {
+            $out[] = $node['a'];
+        }
+    }
+    return $out;
+}
+
+/**
+ * Куда пишется журнал посещений по одной директиве access_log: ['to' => путь | 'off' | 'other', 'fmt' => формат, 'gz' => сжат].
+ * Путь с именем сайта в переменной ($host, $server_name) раскрываем по именам сайта: nginx заводит по файлу на имя.
+ */
+function access_log_targets(array $args, array $vars, array $names): array
+{
+    $p = (string) ($args[0] ?? '');
+    for ($pass = 0; $pass < 3 && strpos($p, '$') !== false && $vars; $pass++) {
+        $p = strtr($p, $vars);
+    }
+    $fmt = '';
+    $gz = false;
+    foreach (array_slice($args, 1) as $i => $a) {
+        if (preg_match('/^gzip(=\d+)?$/', (string) $a)) {
+            $gz = true;
+        } elseif ($i === 0 && !preg_match('/^(buffer|flush|if)=/', (string) $a)) {
+            $fmt = (string) $a;
+        }
+    }
+    if ($p === 'off') {
+        return [['to' => 'off', 'fmt' => '', 'gz' => false]];
+    }
+    if ($p === '' || $p[0] !== '/') {
+        return [['to' => 'other', 'fmt' => $fmt, 'gz' => $gz]]; // syslog:, memory:, относительный путь
+    }
+    if (strpos($p, '$') === false) {
+        return [['to' => $p, 'fmt' => $fmt, 'gz' => $gz]];
+    }
+    $out = [];
+    foreach ($names as $nm) {
+        if ($nm[0] === '*') {
+            continue;
+        }
+        $q = strtr($p, ['${host}' => $nm, '${server_name}' => $nm, '${http_host}' => $nm, '$http_host' => $nm, '$server_name' => $nm, '$host' => $nm]);
+        if (strpos($q, '$') === false) {
+            $out[] = ['to' => $q, 'fmt' => $fmt, 'gz' => $gz];
+        }
+    }
+    return $out ?: [['to' => 'other', 'fmt' => $fmt, 'gz' => $gz]];
+}
+
+/**
+ * Общие настройки журналов nginx (уровень http): куда пишут сайты без своего журнала и какие форматы объявлены.
+ * Вызывать после load_sites(): разбирает уже прочитанную конфигурацию.
+ */
+function nginx_http_logs(): array
+{
+    $targets = [];
+    $formats = [];
+    $seen = false;
+    $walk = function (array $nodes, bool $http) use (&$walk, &$targets, &$formats, &$seen) {
+        foreach ($nodes as $node) {
+            if ($node['c'] !== null) {
+                if ($node['n'] === 'http') {
+                    $walk($node['c'], true);
+                }
+                continue;
+            }
+            if ($node['n'] === 'log_format' && isset($node['a'][1])) {
+                $parts = array_values(array_filter(array_slice($node['a'], 1), function ($x) {
+                    return strncmp((string) $x, 'escape=', 7) !== 0;
+                }));
+                $formats[(string) $node['a'][0]] = implode('', $parts);
+            } elseif ($http && $node['n'] === 'access_log') {
+                $seen = true;
+                $targets = array_merge($targets, access_log_targets($node['a'], [], []));
+            }
+        }
+    };
+    foreach ((array) ($GLOBALS['NGX'] ?? []) as $nodes) {
+        $walk($nodes, false);
+    }
+    if (!$seen) {
+        $targets[] = ['to' => '/var/log/nginx/access.log', 'fmt' => '', 'gz' => false]; // так собран nginx в Debian и Ubuntu
+    }
+    return ['targets' => $targets, 'formats' => $formats];
+}
+
 /** Имена, на которые выдан сертификат (из поля subjectAltName). */
 function cert_san(?array $ci): array
 {
@@ -276,9 +368,13 @@ function load_sites(bool $withCerts = true): array
         $vars = [];
         $alog = null;
         $elog = null;
+        $alogArgs = []; // все access_log уровня server: для «Экрана»
         foreach ($srv[1] as $d) {
             if ($d['c'] !== null) {
                 continue;
+            }
+            if ($d['n'] === 'access_log') {
+                $alogArgs[] = $d['a'];
             }
             if ($d['n'] === 'server_name') {
                 foreach ($d['a'] as $nm) {
@@ -329,6 +425,22 @@ function load_sites(bool $withCerts = true): array
         if ($elog !== null && strpos($elog, '$') !== false) {
             $elog = null;
         }
+        // Куда на самом деле пишутся посещения этого блока. Директив уровня server нет — журнал общий, с уровня http.
+        // Вложенные блоки (location) учитываем только когда у них свой файл: «off» для картинок — не про сайт целиком.
+        $alogs = [];
+        foreach ($alogArgs as $a) {
+            $alogs = array_merge($alogs, access_log_targets($a, $vars, $names));
+        }
+        if (!$alogArgs) {
+            $alogs[] = ['to' => 'inherit', 'fmt' => '', 'gz' => false];
+        }
+        foreach (nested_all($srv[1], 'access_log') as $a) {
+            foreach (access_log_targets($a, $vars, $names) as $t) {
+                if ($t['to'][0] === '/') {
+                    $alogs[] = $t + ['nested' => true];
+                }
+            }
+        }
         $backend = first_deep($srv[1], 'fastcgi_pass') ?? first_deep($srv[1], 'proxy_pass');
         $primary = $names[0];
         foreach ($names as $nm) { // основное имя — без www и без маски
@@ -339,7 +451,7 @@ function load_sites(bool $withCerts = true): array
         }
         if (!isset($sites[$primary])) {
             $sites[$primary] = ['domain' => $primary, 'names' => [], 'ssl' => false, 'root' => null,
-                'cert' => null, 'key' => null, 'backend' => null, 'files' => [], 'listens' => [], 'access_log' => null, 'error_log' => null];
+                'cert' => null, 'key' => null, 'backend' => null, 'files' => [], 'listens' => [], 'access_log' => null, 'error_log' => null, 'access_logs' => []];
         }
         $s = &$sites[$primary];
         $s['names'] = array_values(array_unique(array_merge($s['names'], $names)));
@@ -350,6 +462,7 @@ function load_sites(bool $withCerts = true): array
         $s['backend'] = $s['backend'] ?? $backend;
         $s['access_log'] = $s['access_log'] ?? $alog;
         $s['error_log'] = $s['error_log'] ?? $elog;
+        $s['access_logs'][] = $alogs; // по списку на каждый блок server
         $s['listens'] = array_merge($s['listens'], $listens);
         if (!in_array($file, $s['files'], true)) {
             $s['files'][] = $file;
@@ -381,7 +494,7 @@ function load_sites(bool $withCerts = true): array
             $s['php_ver'] = $meta['php_ver'] ?? null;
             $st = @json_decode((string) @file_get_contents(dns_state_file($s)), true);
             $s['dns_pending'] = is_array($st) ? $st['records'] : null;
-            unset($s['listens'], $s['access_log'], $s['error_log']);
+            unset($s['listens'], $s['access_log'], $s['error_log'], $s['access_logs']);
         }
         unset($s);
     }

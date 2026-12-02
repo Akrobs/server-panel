@@ -906,6 +906,11 @@ dl.kv dt { color: var(--muted); } dl.kv dd { margin: 0; min-width: 0; }
 
 .scr-note { color: var(--scr-dim); font-size: .8rem; line-height: 1.5; margin: 12px 2px 0; max-width: 980px; }
 .scr-note.scr-warn { color: var(--scr-warn); }
+.scr-blind { margin: 14px 2px 0; max-width: 980px; padding: 10px 14px; border-left: 2px solid var(--scr-warn); border-radius: 0 8px 8px 0; background: color-mix(in srgb, var(--scr-warn) 7%, transparent); color: var(--scr-dim); font-size: .8rem; line-height: 1.5; }
+.scr-blind b { color: var(--scr-text); font-weight: 650; margin-right: 6px; }
+.scr-blind ul { margin: 6px 0 0; padding: 0; list-style: none; }
+.scr-blind li { padding: 2px 0; overflow-wrap: anywhere; }
+.scr-blind li i { font-style: normal; font-weight: 600; color: var(--scr-soft); }
 .scr-export { margin: 12px 2px 0; font-size: .84rem; color: var(--scr-dim); max-width: 980px; }
 .scr-export summary { cursor: pointer; color: var(--scr-soft); font-weight: 600; width: max-content; max-width: 100%; }
 .scr-export summary:hover { color: var(--scr-teal); }
