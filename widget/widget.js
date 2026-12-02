@@ -31,6 +31,14 @@ var css = ''
   + 'textarea{flex:1;resize:none;border:1px solid #d5dbe5;border-radius:12px;padding:9px 12px;font-size:15px;line-height:1.35;height:42px;max-height:110px;color:#1f2a3a;background:#fff}'
   + '.send{border:0;border-radius:12px;background:' + CFG.color + ';color:#fff;padding:0 14px;cursor:pointer;font-weight:600;font-size:15px}.send:disabled{opacity:.5;cursor:default}'
   + '.note{font-size:11.5px;color:#7a8597;text-align:center;padding:0 10px 8px;background:#fff}'
+  + '.btn.av{width:64px;height:64px}.btn canvas{width:46px;height:46px;display:block}'
+  + '.head.av{padding:14px 14px 14px 16px;gap:14px;align-items:center;background:' + CFG.color + ';background:linear-gradient(135deg,' + CFG.color + ',color-mix(in srgb,' + CFG.color + ' 72%,#000))}'
+  + '.face{flex:none;width:88px;height:88px;border-radius:50%;background:rgba(255,255,255,.12);box-shadow:inset 0 0 0 1px rgba(255,255,255,.28),0 6px 18px rgba(0,0,0,.18);display:grid;place-items:center;transition:box-shadow .4s}'
+  + '.head.busy .face{box-shadow:inset 0 0 0 1px rgba(255,255,255,.55),0 0 0 6px rgba(255,255,255,.1),0 6px 18px rgba(0,0,0,.18)}'
+  + '.who small{display:flex;align-items:center;gap:7px}.who small:before{content:"";width:7px;height:7px;border-radius:50%;background:#7dffb0;box-shadow:0 0 0 3px rgba(125,255,176,.22)}'
+  + '.head.busy .who small:before{background:#fff;animation:b 1s infinite}'
+  + '.face canvas{width:80px;height:80px;display:block}.head.av .x{align-self:flex-start}.who{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}'
+  + '.who b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600;font-size:16px}.who small{font-weight:400;font-size:13px;opacity:.9}'
   + '@media (max-width:480px){.box{' + CFG.side + ':8px;bottom:84px;width:calc(100vw - 16px);height:calc(100vh - 100px)}.btn{bottom:16px;' + CFG.side + ':16px}}'
   + '@media (prefers-reduced-motion:reduce){.btn{transition:none}.dots i{animation:none}}';
 var style = document.createElement('style');
@@ -47,13 +55,46 @@ function el(tag, cls, text) {
 var btn = el('button', 'btn');
 btn.type = 'button';
 btn.setAttribute('aria-label', CFG.title);
-btn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.3 8.7 8.7 0 0 1-3.6-.8L3 20l1.3-4.6A8.1 8.1 0 0 1 4 11.5 8.4 8.4 0 0 1 12.5 3 8.4 8.4 0 0 1 21 11.5z"/></svg>';
+var AV = CFG.avatar && typeof DewiarAvatar === 'function' ? CFG.avatar : ''; // образ помощника из точек: есть не у всех сайтов
+var face = null; // образ в шапке окна: он и показывает, чем помощник занят
+if (!AV) btn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.3 8.7 8.7 0 0 1-3.6-.8L3 20l1.3-4.6A8.1 8.1 0 0 1 4 11.5 8.4 8.4 0 0 1 12.5 3 8.4 8.4 0 0 1 21 11.5z"/></svg>';
 var box = el('div', 'box');
 box.hidden = true;
 box.setAttribute('role', 'dialog');
 box.setAttribute('aria-label', CFG.title);
 var head = el('div', 'head');
-head.appendChild(el('span', '', CFG.title));
+var status = null;
+var STATUS = { idle: 'На связи', listen: 'Слушаю…', think: 'Ищу ответ…', speak: 'Отвечаю' };
+if (AV) {
+  var bc = el('canvas');
+  btn.className = 'btn av';
+  btn.appendChild(bc);
+  DewiarAvatar(bc, AV, '#fff', 46); // на кнопке образ неподвижен: страницу посетителя лишней анимацией не грузим
+  var fc = el('canvas');
+  var fw = el('div', 'face');
+  fw.appendChild(fc);
+  face = DewiarAvatar(fc, AV, '#fff', 80);
+  var who = el('div', 'who');
+  who.appendChild(el('b', '', CFG.title));
+  status = el('small', '', STATUS.idle);
+  who.appendChild(status);
+  head.className = 'head av';
+  head.appendChild(fw);
+  head.appendChild(who);
+} else {
+  head.appendChild(el('span', '', CFG.title));
+}
+// Состояние образа: покой, слушает (посетитель печатает), думает (ждём ответ), отвечает.
+var calmTimer = 0;
+function mood(s) {
+  if (!face) return;
+  clearTimeout(calmTimer);
+  face.set(s);
+  status.textContent = STATUS[s];
+  head.className = 'head av' + (s === 'think' ? ' busy' : '');
+  if (s === 'speak') calmTimer = setTimeout(function () { status.textContent = STATUS.idle; }, 1300);
+  if (s === 'listen') calmTimer = setTimeout(function () { if (!busy) mood('idle'); }, 1800);
+}
 var close = el('button', 'x', '×');
 close.type = 'button';
 close.setAttribute('aria-label', 'Закрыть');
@@ -99,6 +140,7 @@ function add(kind, text, src) {
 
 function toggle(open) {
   box.hidden = !open;
+  if (face) { if (open) face.start(); else face.stop(); }
   if (open) {
     if (!log.childNodes.length) add('a', CFG.greeting);
     input.focus();
@@ -111,6 +153,7 @@ input.addEventListener('keydown', function (ev) {
   if (ev.key === 'Enter' && !ev.shiftKey) { ev.preventDefault(); form.requestSubmit ? form.requestSubmit() : send.click(); }
 });
 input.addEventListener('input', function () {
+  if (!busy) mood(input.value.trim() ? 'listen' : 'idle');
   input.style.height = '42px';
   input.style.height = Math.min(110, input.scrollHeight + 2) + 'px';
 });
@@ -124,11 +167,13 @@ form.addEventListener('submit', function (ev) {
   input.value = '';
   input.style.height = '42px';
   add('u', q);
+  mood('think');
   var wait = add('a', '');
   wait.innerHTML = '<span class="dots"><i></i><i></i><i></i></span>';
   var done = function (kind, text, src) {
     wait.remove();
     add(kind, text, src);
+    mood(kind === 'a' ? 'speak' : 'idle');
     busy = false;
     send.disabled = false;
     input.focus();
@@ -146,4 +191,7 @@ form.addEventListener('submit', function (ev) {
     .catch(function () { done('e', 'Нет связи с сайтом. Проверьте интернет и попробуйте ещё раз.'); });
 });
 
+document.addEventListener('visibilitychange', function () { // вкладка в фоне — анимацию не крутим
+  if (face && !box.hidden) { if (document.hidden) face.stop(); else face.start(); }
+});
 (document.body || document.documentElement).appendChild(host);

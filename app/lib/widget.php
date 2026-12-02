@@ -25,6 +25,44 @@ function widget_howto(): string
         . '<a href="?p=help#widget">Подробнее в справке</a></p></section>';
 }
 
+/**
+ * Блок «Образ помощника» в настройках виджета. Картинку в точки превращает браузер (widget-avatar.js), в форму
+ * попадает только строка с расположением точек. Предпросмотр рисует тот же движок, что работает на сайте.
+ */
+function widget_avatar_block(string $code): string
+{
+    return '<div class="wa" id="wa"><div class="wa-stage" id="wa-stage"><canvas id="wa-canvas" aria-label="Предпросмотр образа"></canvas>'
+        . '<span class="wa-none" id="wa-none">образа<br>нет</span></div>'
+        . '<div class="wa-side"><b>Образ помощника</b> <span class="muted">необязательно</span>'
+        . '<p class="muted">Загрузите логотип или рисованного персонажа — из картинки соберётся образ из точек. В окне виджета он «слушает», пока посетитель печатает, '
+        . 'и показывает работу, пока ИИ ищет ответ. Лучше всего подходит картинка на однотонном или прозрачном фоне. Сама картинка на сервер не отправляется: '
+        . 'сохраняется только расположение точек.</p>'
+        . '<div class="fb-actions"><input type="file" id="wa-file" accept="image/png,image/jpeg,image/webp,image/svg+xml,image/gif" hidden>'
+        . '<button type="button" class="btn" id="wa-pick">Выбрать картинку</button>'
+        . '<button type="button" class="btn" id="wa-clear" hidden>Убрать образ</button></div>'
+        . '<div class="wa-states" id="wa-states" hidden><span class="muted">Посмотреть:</span>'
+        . '<button type="button" data-wa="idle" class="on">покой</button><button type="button" data-wa="listen">слушает</button>'
+        . '<button type="button" data-wa="think">думает</button><button type="button" data-wa="speak">отвечает</button></div>'
+        . '<p class="muted" id="wa-info" aria-live="polite"></p>'
+        . '<p class="muted">Не ставьте фотографию человека: посетитель может решить, что с ним говорит этот человек, а не ИИ.</p></div>'
+        . '<input type="hidden" name="avatar" id="wa-code" value="' . e($code) . '"></div>'
+        . '<script src="?p=wavatar"></script><script src="' . e(asset('widget-avatar.js')) . '"></script>';
+}
+
+/** Движок образа для предпросмотра в панели: тот же файл, который служба виджета отдаёт сайтам. */
+function route_wavatar(): void
+{
+    header('Content-Type: application/javascript; charset=utf-8');
+    header('Cache-Control: private, max-age=300');
+    foreach ([dirname(__DIR__) . '/widget/avatar.js', dirname(__DIR__, 2) . '/widget/avatar.js'] as $f) { // на сервере и в исходниках папка widget лежит на разной глубине
+        if (is_file($f)) {
+            echo 'window.DewiarAvatar=(function(){', file_get_contents($f), ';return DewiarAvatar;})();';
+            return;
+        }
+    }
+    echo '/* движок образа не найден */';
+}
+
 function page_widget(): void
 {
     if (!feature_allowed('ai')) {
@@ -45,7 +83,7 @@ function page_widget(): void
         $result = [1, 'Сессия устарела, обновите страницу'];
     } elseif ($op !== null && $domain !== '') {
         if ($op === 'save') {
-            $result = widget_helper('widget-save', $domain, ['title' => $_POST['title'] ?? '', 'greeting' => $_POST['greeting'] ?? '', 'color' => $_POST['color'] ?? '', 'side' => $_POST['side'] ?? '',
+            $result = widget_helper('widget-save', $domain, ['title' => $_POST['title'] ?? '', 'greeting' => $_POST['greeting'] ?? '', 'color' => $_POST['color'] ?? '', 'side' => $_POST['side'] ?? '', 'avatar' => $_POST['avatar'] ?? '',
                 'limit_day' => $_POST['limit_day'] ?? 300, 'max_pages' => $_POST['max_pages'] ?? 150, 'contact' => $_POST['contact'] ?? '', 'skip' => $_POST['skip'] ?? '', 'extra' => $_POST['extra'] ?? '']);
         } elseif (in_array($op, ['on', 'off', 'scan'], true)) {
             @set_time_limit(180);
@@ -157,6 +195,7 @@ function page_widget(): void
         . '<label>Цвет<input type="color" name="color" value="' . e((string) $c['color']) . '" style="height:44px;padding:4px"></label>'
         . '<label>Угол экрана<select name="side"><option value="right"' . ($c['side'] === 'right' ? ' selected' : '') . '>правый нижний</option><option value="left"' . ($c['side'] === 'left' ? ' selected' : '') . '>левый нижний</option></select></label></div>'
         . '<label>Приветствие<input name="greeting" maxlength="300" value="' . e((string) $c['greeting']) . '"></label>'
+        . widget_avatar_block((string) ($c['avatar'] ?? ''))
         . '<label>Куда направлять, если ответа на сайте нет <span class="muted">телефон, почта или страница контактов</span><input name="contact" maxlength="200" value="' . e((string) $c['contact']) . '" placeholder="+375 29 000-00-00, info@example.com"></label>'
         . '<div class="inline-form" style="margin:0"><label>Вопросов в сутки, не больше <span class="muted">защита от перерасхода</span><input type="number" name="limit_day" min="10" max="100000" value="' . (int) $c['limit_day'] . '"></label>'
         . '<label>Страниц сканировать, не больше<input type="number" name="max_pages" min="5" max="500" value="' . (int) $c['max_pages'] . '"></label></div>'

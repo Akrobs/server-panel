@@ -142,6 +142,18 @@ foreach (array_unique($m[1]) as $action) {
 /* ---------- 4. Оформление: все цвета через переменные ---------- */
 
 $css = (string) file_get_contents("$root/app/public/assets/style.css");
+// Фигурные скобки должны сходиться: лишняя закрывающая молча выключает следующее за ней правило
+$depth = 0;
+$cssNoComments = (string) preg_replace('~/\*.*?\*/~s', '', (string) $css);
+foreach (str_split((string) preg_replace('/[^{}]/', '', $cssNoComments)) as $brace) {
+    $depth += $brace === '{' ? 1 : -1;
+    if ($depth < 0) {
+        break;
+    }
+}
+if ($depth !== 0) {
+    $fail('style.css: фигурные скобки не сходятся (' . ($depth < 0 ? 'лишняя закрывающая' : 'не закрыто блоков: ' . $depth) . ')');
+}
 $body = preg_replace('/:root(\[[^\]]*\])?\s*\{.*?\n\}/s', '', $css);
 if (preg_match_all('/#[0-9a-fA-F]{3,8}\b|rgba?\([^)]*\)/', (string) $body, $m)) {
     $fail('style.css: цвета прописаны напрямую, а не через переменные: ' . implode(', ', array_slice(array_unique($m[0]), 0, 8)));

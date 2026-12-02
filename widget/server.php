@@ -34,7 +34,11 @@ if ($path === '/widget.js') {
     header('Content-Type: application/javascript; charset=utf-8');
     header('Cache-Control: public, max-age=300');
     $color = preg_match('/^#[0-9a-f]{6}$/i', (string) $cfg['color']) ? $cfg['color'] : '#0c7c72';
-    echo '(function(){var CFG=' . json_encode(['title' => (string) $cfg['title'], 'greeting' => (string) $cfg['greeting'], 'color' => $color, 'side' => $cfg['side'] === 'left' ? 'left' : 'right'], $json) . ';';
+    $avatar = preg_match('/^[A-Za-z0-9_-](?:[A-Za-z0-9_-]{3}){12,1200}$/', (string) ($cfg['avatar'] ?? '')) ? (string) $cfg['avatar'] : ''; // образ помощника из точек, если задан
+    echo '(function(){var CFG=' . json_encode(['title' => (string) $cfg['title'], 'greeting' => (string) $cfg['greeting'], 'color' => $color, 'side' => $cfg['side'] === 'left' ? 'left' : 'right', 'avatar' => $avatar], $json) . ';';
+    if ($avatar !== '') {
+        readfile(__DIR__ . '/avatar.js'); // движок образа подключается только тем сайтам, где образ включён
+    }
     readfile(__DIR__ . '/widget.js');
     echo '})();';
     return;

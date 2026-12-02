@@ -41,7 +41,7 @@ function w_cfg(string $domain): ?array
         return null;
     }
     return $c + ['on' => false, 'title' => 'Помощник сайта', 'greeting' => 'Здравствуйте! Задайте вопрос о сайте, я отвечу по его материалам.', 'color' => '#0c7c72', 'side' => 'right',
-        'limit_day' => 300, 'contact' => '', 'extra' => '', 'max_pages' => 150, 'skip' => '', 'names' => [$domain], 'scheme' => 'https', 'ip' => '127.0.0.1', 'port' => 443];
+        'limit_day' => 300, 'contact' => '', 'extra' => '', 'max_pages' => 150, 'skip' => '', 'avatar' => '', 'names' => [$domain], 'scheme' => 'https', 'ip' => '127.0.0.1', 'port' => 443];
 }
 
 /* ---------- Слова и поиск ---------- */

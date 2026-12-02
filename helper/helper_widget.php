@@ -35,7 +35,7 @@ function widget_cfg(string $domain): array
 {
     $c = json_decode((string) @file_get_contents(widget_dir($domain) . '/config.json'), true);
     return (is_array($c) ? $c : []) + ['on' => false, 'title' => 'Помощник сайта', 'greeting' => 'Здравствуйте! Задайте вопрос о сайте, я отвечу по его материалам.', 'color' => '#0c7c72', 'side' => 'right',
-        'limit_day' => 300, 'contact' => '', 'extra' => '', 'max_pages' => 150, 'skip' => ''];
+        'limit_day' => 300, 'contact' => '', 'extra' => '', 'max_pages' => 150, 'skip' => '', 'avatar' => ''];
 }
 
 /** Права на папку данных: писать в неё может только служба виджета. */
@@ -258,6 +258,8 @@ function widget_save(string $domain): void
     $c['greeting'] = $text($in['greeting'] ?? '', 300) ?: 'Здравствуйте! Задайте вопрос о сайте.';
     $c['color'] = preg_match('/^#[0-9a-f]{6}$/i', (string) ($in['color'] ?? '')) ? strtolower((string) $in['color']) : '#0c7c72';
     $c['side'] = ($in['side'] ?? '') === 'left' ? 'left' : 'right';
+    // Образ помощника: строка точек, которую собрал браузер администратора из картинки. Сама картинка на сервер не попадает.
+    $c['avatar'] = preg_match('/^[A-Za-z0-9_-](?:[A-Za-z0-9_-]{3}){12,1200}$/', (string) ($in['avatar'] ?? '')) ? (string) $in['avatar'] : '';
     $c['limit_day'] = max(10, min(100000, (int) ($in['limit_day'] ?? 300)));
     $c['max_pages'] = max(5, min(500, (int) ($in['max_pages'] ?? 150)));
     $c['contact'] = $text($in['contact'] ?? '', 200);
