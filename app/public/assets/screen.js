@@ -67,7 +67,7 @@
     fetch('?p=screen', { cache: 'no-store' })
       .then(function (r) { return r.json(); })
       .then(function (d) {
-        if (d && d.error) { fail(d.error); return; }
+        if (d && d.error) { fail(d.error, d.detail); return; }
         elLoading.hidden = true;
         last = d;
         lastOk = Date.now();
@@ -75,8 +75,16 @@
       })
       .catch(function () { fail('Нет связи с сервером. Повторю через несколько секунд.'); });
   }
-  function fail(msg) {
-    if (!last) { elLoading.hidden = false; elLoading.textContent = msg; }
+  // Сервер не отдал данные: говорим об этом в шапке и в таблице, а не висим на «Собираю данные».
+  function fail(msg, detail) {
+    if (last) { return; } // данные уже были: остаёмся на них, признак «Нет связи» зажжётся сам
+    var lv = $('scr-level');
+    lv.dataset.l = 'wait';
+    lv.textContent = 'Нет данных';
+    $('scr-live').classList.add('off');
+    $('scr-live').lastChild.textContent = 'Нет связи';
+    elLoading.hidden = false;
+    elLoading.innerHTML = '<strong>' + esc(msg) + '</strong>' + (detail ? '<small>' + esc(detail) + '</small>' : '');
   }
 
   function render() {
@@ -188,7 +196,10 @@
     // подписи у самых активных источников атак; соседние подписи не накладываем друг на друга
     var placed = [], html = '';
     list.filter(function (c) { return c.tone !== 'ok'; }).sort(function (a, b) { return b.bad - a.bad; }).slice(0, 6).forEach(function (c) {
-      var g = GEO[c.cc], left = g[0] > 860, x = left ? g[0] - c.r - 5 : g[0] + c.r + 5, y = g[1] + 3;
+      var g = GEO[c.cc];
+      // подпись ставим справа от точки; если там стоит точка соседней страны или край карты — слева
+      var crowded = list.some(function (o) { var p = GEO[o.cc]; return o !== c && Math.abs(p[1] - g[1]) < 12 && p[0] - g[0] > 0 && p[0] - g[0] < 95; });
+      var left = g[0] > 860 || crowded, x = left ? g[0] - c.r - 5 : g[0] + c.r + 5, y = g[1] + 3;
       if (placed.some(function (p) { return Math.abs(p[1] - y) < 14 && Math.abs(p[0] - x) < 120; })) { return; }
       placed.push([x, y]);
       html += '<text class="lb t-' + c.tone + '" x="' + x.toFixed(1) + '" y="' + y.toFixed(1) + '"' + (left ? ' text-anchor="end"' : '') + '>' + esc(g[2]) + ' <tspan>' + fmt(c.bad) + '</tspan></text>';
@@ -404,7 +415,7 @@
   // Часы и признак связи: если сервер молчит дольше трёх опросов, «В эфире» гаснет.
   setInterval(function () {
     $('scr-clock').textContent = clock(Date.now() / 1000);
-    var live = $('scr-live'), stale = lastOk && Date.now() - lastOk > (CFG.poll || 5000) * 3 + 2000;
+    var live = $('scr-live'), stale = lastOk ? Date.now() - lastOk > (CFG.poll || 5000) * 3 + 2000 : live.classList.contains('off');
     live.classList.toggle('off', !!stale);
     live.lastChild.textContent = stale ? 'Нет связи' : 'В эфире';
   }, 1000);

@@ -150,7 +150,7 @@ function screen_shell(): string
 /** Одна плитка показателя. */
 function screen_kpi(string $id, string $label, string $sub, string $tone = ''): string
 {
-    return '<div class="scr-kpi' . ($tone ? ' t-' . $tone : '') . '">'
+    return '<div class="scr-kpi zero' . ($tone ? ' t-' . $tone : '') . '">' // до первых данных плитка спокойная, без цветного акцента
         . '<b id="' . e($id) . '">—</b>'
         . '<span class="scr-kpi-l">' . e($label) . '</span>'
         . '<span class="scr-kpi-s">' . e($sub) . '</span></div>';
@@ -168,7 +168,9 @@ function route_screen(): void
     [$rc, $out] = helper(['screen']);
     $d = $rc === 0 ? json_decode($out, true) : null;
     if (!is_array($d)) {
-        echo json_encode(['error' => $out !== '' ? mb_substr($out, 0, 300) : 'Помощник не ответил.'], JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
+        // Сырой текст ошибки человеку ничего не скажет: объясняем, что случилось и что нажать; подробность — отдельной строкой
+        echo json_encode(['error' => 'Помощник панели не ответил, поэтому данных пока нет. Если панель только что обновлялась, установите обновление ещё раз: «Настройки» → «Обновление панели». Если кнопка не срабатывает, выполните на сервере команду: sudo dewiar-panel update',
+            'detail' => mb_substr(trim((string) strtok(strip_tags($out), "\n")), 0, 200)], JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
         return;
     }
     $me = client_ip(); // свой адрес в таблице помечаем: заблокировать его нельзя, и это должно быть видно сразу

@@ -768,7 +768,7 @@ dl.kv dt { color: var(--muted); } dl.kv dd { margin: 0; min-width: 0; }
 .scr-tabs a { display: inline-flex; align-items: center; gap: 7px; }
 .scr-tabs svg { margin: -2px 0; }
 
-.screen { position: relative; isolation: isolate; overflow: hidden; color: var(--scr-text); border-radius: var(--radius); padding: 20px 24px 24px; box-shadow: var(--up);
+.screen { position: relative; isolation: isolate; overflow: hidden; color: var(--scr-text); border-radius: var(--radius); padding: 20px 24px 24px; box-shadow: var(--up); border: 1px solid var(--scr-line);
   background: radial-gradient(ellipse 70% 55% at 24% 0%, color-mix(in srgb, var(--scr-teal) 10%, transparent), transparent 70%), var(--scr-bg); }
 .screen::before { content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
   background-image: linear-gradient(color-mix(in srgb, var(--scr-teal) 6%, transparent) 1px, transparent 1px), linear-gradient(90deg, color-mix(in srgb, var(--scr-teal) 6%, transparent) 1px, transparent 1px);
@@ -805,7 +805,8 @@ dl.kv dt { color: var(--muted); } dl.kv dd { margin: 0; min-width: 0; }
 .scr-kpi.t-ok { --scr-kc: var(--scr-ok); }
 .scr-kpi.t-bad b { color: var(--scr-bad); }
 .scr-kpi.t-warn b { color: var(--scr-warn); }
-.scr-kpi.zero b { color: var(--scr-dim); }
+.scr-kpi.zero b { color: var(--scr-dim); font-weight: 500; }
+.scr-kpi.zero::before { box-shadow: none; }
 .scr-kpi.zero { --scr-kc: var(--scr-line); }
 
 /* Карта и боковая колонка */
@@ -834,8 +835,10 @@ dl.kv dt { color: var(--muted); } dl.kv dd { margin: 0; min-width: 0; }
 .scr-map .home .r2 { animation-delay: 1.6s; }
 .scr-map .lb { font-size: 13px; font-weight: 600; fill: var(--scr-soft); paint-order: stroke; stroke: var(--scr-bg); stroke-width: 3px; stroke-linejoin: round; pointer-events: none; }
 .scr-map .lb tspan { fill: var(--scr-tc); font-variant-numeric: tabular-nums; }
-.scr-sweep { position: absolute; top: 0; bottom: 0; left: 0; width: 16%; pointer-events: none; background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--scr-teal) 7%, transparent)); border-right: 1px solid color-mix(in srgb, var(--scr-teal) 16%, transparent); animation: scrSweep 11s linear infinite; }
-@keyframes scrSweep { from { transform: translateX(-100%); } to { transform: translateX(640%); } }
+/* Луч развёртки: мягкая полоса света без резких краёв и тонкая линия по центру, тающая к краям карты */
+.scr-sweep { position: absolute; top: 0; bottom: 0; left: -140px; width: 140px; pointer-events: none; background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--scr-teal) 5%, transparent) 50%, transparent); animation: scrSweep 12s linear infinite; }
+.scr-sweep::after { content: ""; position: absolute; top: 0; bottom: 0; left: 50%; width: 1px; background: linear-gradient(transparent, color-mix(in srgb, var(--scr-teal) 34%, transparent) 30%, color-mix(in srgb, var(--scr-teal) 34%, transparent) 70%, transparent); }
+@keyframes scrSweep { from { left: -140px; } to { left: 100%; } }
 .scr-corner { position: absolute; width: 14px; height: 14px; border: 0 solid color-mix(in srgb, var(--scr-teal) 70%, transparent); pointer-events: none; }
 .scr-corner.c1 { left: 8px; top: 8px; border-left-width: 2px; border-top-width: 2px; border-top-left-radius: 5px; }
 .scr-corner.c2 { right: 8px; top: 8px; border-right-width: 2px; border-top-width: 2px; border-top-right-radius: 5px; }
@@ -955,6 +958,8 @@ dl.kv dt { color: var(--muted); } dl.kv dd { margin: 0; min-width: 0; }
 .scr-me { color: var(--scr-teal); font-weight: 650; font-size: .8rem; padding: 3px 10px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--scr-teal) 40%, transparent); }
 .scr-empty { padding: 34px 16px; text-align: center; color: var(--scr-dim); }
 .scr-empty b { display: block; color: var(--scr-ok); font-size: 1rem; margin-bottom: 4px; }
+.scr-empty strong { display: block; max-width: 620px; margin: 0 auto; color: var(--scr-soft); font-weight: 600; line-height: 1.5; }
+.scr-empty small { display: block; max-width: 620px; margin: 8px auto 0; font: .74rem ui-monospace, "SF Mono", Menlo, Consolas, monospace; color: var(--scr-dim); overflow-wrap: anywhere; }
 .scr-empty[hidden] { display: none; }
 
 .scr-toast { position: fixed; left: 50%; bottom: 28px; z-index: 60; max-width: min(560px, 92vw); transform: translate(-50%, 16px); opacity: 0; transition: opacity .25s, transform .25s; padding: 12px 20px; border-radius: 12px; font-size: .92rem; line-height: 1.45; color: var(--scr-text); background: var(--scr-bg); border: 1px solid color-mix(in srgb, var(--scr-ok) 55%, transparent); box-shadow: 0 10px 34px var(--term-shadow); }
