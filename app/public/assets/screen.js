@@ -68,19 +68,32 @@
 
   /* ---------- Опрос ---------- */
 
+  // Один опрос за раз: новый не начинается, пока не ответил предыдущий, а зависший обрывается через 20 секунд.
+  // Иначе при медленном сервере запросы копятся и занимают все рабочие процессы панели.
+  var inFlight = false;
   function poll() {
+    if (inFlight) { return; }
+    inFlight = true;
     var asked = site;
-    fetch('?p=screen' + (site ? '&site=' + encodeURIComponent(site) : ''), { cache: 'no-store' })
+    var ctl = window.AbortController ? new AbortController() : null;
+    var timer = setTimeout(function () { if (ctl) { ctl.abort(); } }, 20000);
+    fetch('?p=screen' + (site ? '&site=' + encodeURIComponent(site) : ''), { cache: 'no-store', signal: ctl ? ctl.signal : undefined })
       .then(function (r) { return r.json(); })
       .then(function (d) {
-        if (d && d.error) { fail(d.error, d.detail); return; }
         if (asked !== site) { return; } // пока шёл ответ, выбрали другой сайт: этот ответ уже не нужен
+        if (d && d.busy) { return; }    // сервер ещё занят прошлым разбором: остаёмся на том, что есть
+        if (d && d.error) { fail(d.error, d.detail); return; }
         elLoading.hidden = true;
         last = d;
         lastOk = Date.now();
         render();
       })
-      .catch(function () { fail('Нет связи с сервером. Повторю через несколько секунд.'); });
+      .catch(function () { fail('Нет связи с сервером. Повторю через несколько секунд.'); })
+      .then(function () {
+        clearTimeout(timer);
+        inFlight = false;
+        if (asked !== site) { poll(); } // сайт сменили во время запроса — сразу спрашиваем заново
+      });
   }
   // Сервер не отдал данные: говорим об этом в шапке и в таблице, а не висим на «Собираю данные».
   function fail(msg, detail) {

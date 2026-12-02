@@ -276,14 +276,37 @@ function screen_state_save(array $s): void
     @rename($f . '.tmp', $f);
 }
 
-/** Замок на время опроса: два открытых «Экрана» не должны дочитывать журнал одновременно и считать строки дважды. */
-function screen_lock()
+/**
+ * Замок на время разбора журналов: два опроса не должны дочитывать журнал одновременно и считать строки дважды.
+ * Ждём его не дольше $wait секунд. Раньше ждали сколько угодно: один затянувшийся разбор выстраивал за собой очередь
+ * опросов, они занимали все рабочие процессы панели, и панель переставала отвечать (0.41.0).
+ */
+function screen_lock(float $wait = 2.0)
 {
     $h = @fopen(screen_dir() . '/screen.lock', 'c');
-    if ($h) {
-        flock($h, LOCK_EX);
+    if (!$h) {
+        return null;
+    }
+    $until = microtime(true) + $wait;
+    while (!flock($h, LOCK_EX | LOCK_NB)) {
+        if (microtime(true) >= $until) {
+            fclose($h);
+            return null;
+        }
+        usleep(100000);
     }
     return $h;
+}
+
+/** Последний готовый разбор: его получают те, кто пришёл, пока идёт чужой разбор, и те, кто пришёл сразу следом. */
+function screen_last(string $site, int $maxAge): ?array
+{
+    $f = screen_dir() . '/screen-last.json';
+    if (!is_file($f) || time() - (int) filemtime($f) > $maxAge) {
+        return null;
+    }
+    $d = json_decode((string) @file_get_contents($f), true);
+    return is_array($d) && (string) ($d['site'] ?? '') === $site ? $d : null;
 }
 
 /** Адрес попадает под цель блокировки (адрес или подсеть IPv4). */
@@ -342,7 +365,16 @@ function screen_logs(array $sites): array
  */
 function screen_scan(string $site = ''): array
 {
+    // Только что готовый разбор отдаём как есть: несколько открытых экранов не должны разбирать журналы наперегонки
+    $fresh = screen_last($site, 2);
+    if ($fresh !== null) {
+        return $fresh;
+    }
     $lock = screen_lock();
+    if (!$lock) { // разбор уже идёт в другом опросе: не встаём в очередь, отдаём последнее готовое
+        return screen_last($site, 120) ?? ['busy' => true];
+    }
+    $t0 = microtime(true);
     $now = time();
     $since = $now - SCREEN_WINDOW;
     $st = screen_state_load();
@@ -495,9 +527,9 @@ function screen_scan(string $site = ''): array
     }
     $blocks = screen_blocks_expire(); // блокировки, поставленные с экрана: истёкшие снимаются сами
     // «Дом» на карте — страна самого сервера. Сначала по его внешнему адресу; если сервер стоит за роутером и знает
-    // только локальный адрес — по адресу, на который указывает самый посещаемый сайт. Раз в час; пока не нашли — раз в 5 минут.
+    // только локальный адрес — по адресу, на который указывает самый посещаемый сайт. Не чаще раза в час.
     $homeAge = $now - (int) ($st['home']['t'] ?? 0);
-    if (geo_ready() && $homeAge > (($st['home']['cc'] ?? '') === '' ? 300 : 3600)) {
+    if (geo_ready() && $homeAge > 3600) {
         $cc = '';
         foreach (screen_own_ips() as $ip) {
             if (strpos($ip, ':') === false && screen_public($ip)) {
@@ -514,8 +546,10 @@ function screen_scan(string $site = ''): array
             }
             arsort($bySite);
             foreach (array_slice(array_keys($bySite), 0, 3) as $d) {
-                $ip = (string) gethostbyname((string) $d);
-                if ($ip !== (string) $d && screen_public($ip)) {
+                // с пределом времени: обычный запрос имени при неисправном DNS может висеть десятки секунд
+                run(['timeout', '2', 'getent', 'ahostsv4', (string) $d], $dns);
+                $ip = (string) strtok(trim((string) $dns), " \t\n");
+                if (filter_var($ip, FILTER_VALIDATE_IP) !== false && screen_public($ip)) {
                     $cc = geo_cc($ip);
                     break;
                 }
@@ -622,8 +656,9 @@ function screen_scan(string $site = ''): array
             'm' => (string) $f[3], 'url' => (string) $f[4], 'st' => (int) $f[5], 'k' => (string) $f[6]];
     }
 
-    return [
+    $result = [
         'now' => $now,
+        'took_ms' => (int) round((microtime(true) - $t0) * 1000), // сколько занял разбор: видно в выгрузке, если экран начнёт тормозить
         'window' => SCREEN_WINDOW,
         'geo_ready' => geo_ready(),
         'home' => (string) ($st['home']['cc'] ?? ''),
@@ -642,6 +677,11 @@ function screen_scan(string $site = ''): array
         // адрес CDN или прокси, а не клиента. При шквале с одного адреса подсказка не нужна: это атака.
         'cdn_hint' => ($tot['hits'] > 50 && $topIp[1] > $tot['hits'] * 0.6 && $topIp[2] === 'ok'),
     ];
+    $f = screen_dir() . '/screen-last.json'; // готовый разбор — тем, кто придёт в ближайшие секунды или пока идёт следующий разбор
+    @file_put_contents($f . '.tmp', json_encode($result, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE), LOCK_EX);
+    @chmod($f . '.tmp', 0600);
+    @rename($f . '.tmp', $f);
+    return $result;
 }
 
 /* ---------- Выгрузка для разбора ---------- */
@@ -752,6 +792,7 @@ function screen_export(): array
         'panel' => trim((string) @file_get_contents('/opt/dewiar-panel/VERSION')), 'made' => date('c', $now), 'window_seconds' => SCREEN_WINDOW,
         'rules' => ['flood' => 'от 600 запросов в минуту, либо от 120 при доле отказов от 30%', 'heavy' => 'от 120 запросов в минуту', 'brute' => 'от 8 отправок формы входа, либо от 5 обращений ко входу при доле отказов 4xx от 30%',
             'scan' => 'от 5 проб, либо от 20 разных путей при доле 4xx от 40%', 'bot' => 'от 70% запросов с признаком программы в User-Agent и от 10 запросов', 'bot_re' => BOT_RE],
+        'last_scan_ms' => (int) (screen_last('', 3600)['took_ms'] ?? -1),
         'totals' => ['requests' => $lines, 'sources' => count($ips), 'by_label' => $labels, 'trusted_entries' => count($trust), 'geo_ready' => geo_ready()],
         'sources' => array_slice($src, 0, 250), 'user_agents' => $uaTop, 'requests' => array_slice($pathAll, 0, 80, true)];
 }
