@@ -664,7 +664,8 @@ function screen_scan(string $site = ''): array
         'home' => (string) ($st['home']['cc'] ?? ''),
         'site' => $site,
         'sites' => $sitesOut,
-        'totals' => ['hits' => $site !== '' ? $siteHits($site) : $tot['hits'], 'ips' => $shown, 'bad' => $tot['bad'], 'attack' => $tot['attack'], 'probe' => $tot['probe'],
+        // запросы считаем по поминутным счётчикам: у адресов счёт копится дольше окна и завышал бы итог
+        'totals' => ['hits' => $site !== '' ? $siteHits($site) : (int) array_sum(array_column($st['min'], 0)), 'ips' => $shown, 'bad' => $tot['bad'], 'attack' => $tot['attack'], 'probe' => $tot['probe'],
             'blocked' => count($banned) + count($own)],
         'blocks' => array_map(function ($t, $v) {
             return ['target' => (string) $t, 'until' => (int) $v['until'], 'at' => (int) $v['at'], 'via' => (string) $v['via']];
@@ -800,7 +801,7 @@ function screen_export(): array
 /* ---------- Подробности об одном источнике ---------- */
 
 /**
- * Что делал один адрес за окно наблюдения: какие страницы запрашивал, какой программой, какие получал ответы.
+ * Что делал один адрес за последний час: какие страницы запрашивал, какой программой, какие получал ответы.
  * Нужно, чтобы решение о блокировке принималось по фактам, а не по одному ярлыку.
  */
 function screen_detail(string $ip): array
@@ -809,7 +810,7 @@ function screen_detail(string $ip): array
         fail('Неверный адрес.');
     }
     $now = time();
-    $since = $now - SCREEN_WINDOW;
+    $since = $now - 3600; // смотрим за час, а не за окно экрана: всплеск мог закончиться, а строка ещё на экране
     $req = [];
     $ua = [];
     $codes = [];
@@ -866,7 +867,7 @@ function screen_detail(string $ip): array
     foreach (array_slice($ua, 0, 3, true) as $u => $n) {
         $uaOut[] = ['ua' => (string) $u, 'n' => $n];
     }
-    return ['ip' => $ip, 'hits' => $hits, 'first' => $first, 'last' => $last, 'kinds' => count($req), 'peak' => $perMin ? max($perMin) : 0, 'minutes' => count($perMin),
+    return ['ip' => $ip, 'hits' => $hits, 'first' => $first, 'last' => $last, 'kinds' => count($req), 'peak' => $perMin ? max($perMin) : 0, 'peak_at' => $perMin ? (int) array_search(max($perMin), $perMin) * 60 : 0, 'minutes' => count($perMin),
         'codes' => $codes, 'requests' => $reqOut, 'ua' => $uaOut];
 }
 

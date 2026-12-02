@@ -481,7 +481,7 @@
     } else if (x.error) {
       body = '<span class="dim">' + esc(x.error) + '</span>';
     } else if (!x.hits) {
-      body = '<span class="dim">За последние 15 минут запросов от этого адреса в журналах уже нет.</span>';
+      body = '<span class="dim">За последний час запросов от этого адреса в журналах нет.</span>';
     } else {
       var c = x.codes || {}, parts = [];
       if (c['2']) { parts.push(fmt(c['2']) + ' успешных'); }
@@ -489,7 +489,8 @@
       if (c['4']) { parts.push('<b class="t-warn">' + fmt(c['4']) + ' отказов</b>'); }
       if (c['5']) { parts.push('<b class="t-bad">' + fmt(c['5']) + ' сбоев сервера</b>'); }
       var top = x.requests[0];
-      body = '<p><b>' + fmt(x.hits) + ' ' + plural(x.hits, 'запрос', 'запроса', 'запросов') + '</b> за ' + Math.max(1, x.minutes) + ' мин, в пике ' + fmt(x.peak) + ' в минуту. '
+      body = '<p><b>' + fmt(x.hits) + ' ' + plural(x.hits, 'запрос', 'запроса', 'запросов') + ' за последний час</b>: с ' + clock(x.first).slice(0, 5) + ' по ' + clock(x.last).slice(0, 5)
+        + ', активен ' + Math.max(1, x.minutes) + ' мин, в пике ' + fmt(x.peak) + ' в минуту (в ' + clock(x.peak_at).slice(0, 5) + '). '
         + 'Разных запросов: ' + fmt(x.kinds) + '. Ответы сервера: ' + parts.join(', ') + '.'
         + (top && top.n >= x.hits * 0.8 && x.hits >= 20 ? ' Почти все обращения — к одной странице.' : '') + '</p>'
         + '<div class="scr-dcols"><div><h4>Что запрашивал</h4><ul>' + x.requests.map(function (q) {
