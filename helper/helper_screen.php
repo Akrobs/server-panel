@@ -29,7 +29,10 @@ function screen_dir(): string
 
 function geo_file(): string
 {
-    return screen_dir() . '/geo-ip4.bin';
+    // База встроена в панель и приходит с каждым обновлением: скачивать её серверу не нужно.
+    // Файл в каталоге данных (если его собрали вручную командой geo-build) имеет приоритет.
+    $own = screen_dir() . '/geo-ip4.bin';
+    return is_file($own) && filesize($own) >= 10 ? $own : __DIR__ . '/geo-ip4.bin';
 }
 
 /** База есть и это набор записей по 10 байт (start4, end4, cc2). */
@@ -86,21 +89,20 @@ function geo_cc(string $ip): string
     return '';
 }
 
-/** Собирает упакованную гео-базу из CSV «начало,конец,код» (формат ip-location-db). Возвращает число диапазонов. */
+/**
+ * Собирает упакованную гео-базу из CSV «начало,конец,код» (формат ip-location-db). Возвращает число диапазонов.
+ * В настоящих данных мелкие диапазоны лежат внутри крупных (сеть провайдера внутри блока страны). Двоичному поиску
+ * нужны непересекающиеся отрезки, поэтому диапазоны раскладываются: побеждает самый узкий, остаток крупного
+ * остаётся за его страной. Соседние отрезки одной страны склеиваются.
+ */
 function geo_build_from_csv(string $csv, string $out): int
 {
     $in = @fopen($csv, 'r');
     if (!$in) {
         fail('Не удалось прочитать файл гео-базы.');
     }
-    $o = @fopen($out . '.tmp', 'wb');
-    if (!$o) {
-        fclose($in);
-        fail('Не удалось записать гео-базу в каталог данных.');
-    }
-    $n = 0;
-    $prevEnd = -1;
-    $sorted = true;
+    @ini_set('memory_limit', '1024M');
+    $rows = [];
     while (($line = fgets($in)) !== false) {
         $p = explode(',', trim($line));
         if (count($p) < 3) {
@@ -109,49 +111,77 @@ function geo_build_from_csv(string $csv, string $out): int
         $a = ip2long($p[0]);
         $b = ip2long($p[1]);
         $cc = strtoupper(substr(trim($p[2]), 0, 2));
-        if ($a === false || $b === false || !preg_match('/^[A-Z]{2}$/', $cc)) {
+        if ($a === false || $b === false || $b < $a || !preg_match('/^[A-Z]{2}$/', $cc)) {
             continue;
         }
-        $a &= 0xFFFFFFFF;
-        $b &= 0xFFFFFFFF;
-        if ($b < $a) {
-            continue;
-        }
-        if ($a <= $prevEnd) {
-            $sorted = false; // диапазоны идут не по порядку: двоичный поиск так работать не будет
-        }
-        $prevEnd = $b;
-        fwrite($o, pack('NN', $a, $b) . $cc);
-        $n++;
+        $rows[] = pack('NN', $a, 0xFFFFFFFF - $b) . $cc; // сортировка строк: начало по возрастанию, при равном начале — широкий раньше узкого
     }
     fclose($in);
-    fclose($o);
-    if (!$sorted || $n === 0) {
-        @unlink($out . '.tmp');
-        fail($n === 0 ? 'В файле гео-базы не нашлось ни одного диапазона.' : 'Диапазоны в файле гео-базы идут не по порядку: такой источник не подходит.');
+    if (!$rows) {
+        fail('В файле гео-базы не нашлось ни одного диапазона.');
     }
+    sort($rows, SORT_STRING);
+
+    $o = @fopen($out . '.tmp', 'wb');
+    if (!$o) {
+        fail('Не удалось записать гео-базу в каталог данных.');
+    }
+    $n = 0;
+    $last = null; // [начало, конец, страна] — последний отрезок, ещё не записанный: ждёт склейки с соседом
+    $emit = function (int $s, int $e, string $cc) use (&$last, &$n, $o): void {
+        if ($e < $s) {
+            return;
+        }
+        if ($last !== null && $last[2] === $cc && $last[1] + 1 === $s) {
+            $last[1] = $e;
+            return;
+        }
+        if ($last !== null) {
+            fwrite($o, pack('NN', $last[0], $last[1]) . $last[2]);
+            $n++;
+        }
+        $last = [$s, $e, $cc];
+    };
+    $stack = []; // открытые диапазоны: каждый следующий лежит внутри предыдущего
+    $pos = 0;    // до этого адреса всё уже записано
+    foreach ($rows as $r) {
+        $u = unpack('Na/Nb', $r);
+        $a = $u['a'];
+        $b = 0xFFFFFFFF - $u['b'];
+        $cc = substr($r, 8, 2);
+        while ($stack && end($stack)[1] < $a) { // диапазон закончился раньше нового: дописываем его хвост
+            $top = array_pop($stack);
+            $emit($pos, $top[1], $top[2]);
+            $pos = max($pos, $top[1] + 1);
+        }
+        if ($stack) {
+            $emit($pos, $a - 1, end($stack)[2]); // кусок внешнего диапазона перед вложенным
+        }
+        $pos = max($pos, $a);
+        $stack[] = [$a, $b, $cc];
+    }
+    while ($stack) {
+        $top = array_pop($stack);
+        $emit($pos, $top[1], $top[2]);
+        $pos = max($pos, $top[1] + 1);
+    }
+    if ($last !== null) {
+        fwrite($o, pack('NN', $last[0], $last[1]) . $last[2]);
+        $n++;
+    }
+    fclose($o);
     rename($out . '.tmp', $out);
     @chmod($out, 0644);
     return $n;
 }
 
-/** Устанавливает гео-базу стран: скачивает CSV диапазонов и упаковывает. Источник можно заменить через DEWIAR_GEO_URL. */
+/** Кнопка «Установить» в «Компонентах» осталась от версий, где базу надо было скачивать. Теперь она встроена. */
 function geo_install(): void
 {
-    $url = getenv('DEWIAR_GEO_URL') ?: 'https://raw.githubusercontent.com/sapics/ip-location-db/main/geo-whois-asn-country/geo-whois-asn-country-ipv4.csv';
-    if (!is_dir(screen_dir())) {
-        @mkdir(screen_dir(), 0755, true);
+    if (!geo_ready()) {
+        fail('Гео-база входит в состав панели, но её файл не найден. Обновите панель: «Настройки» → «Обновление панели».');
     }
-    $tmp = (string) tempnam(sys_get_temp_dir(), 'dgeo');
-    echo "Скачиваю гео-базу IP→страна…\n";
-    $err = net_fetch($url, $tmp, [], 600);
-    if ($err !== '') {
-        @unlink($tmp);
-        fail("Не удалось скачать гео-базу: $err\nПроверьте, что сервер выходит в интернет, или укажите прокси в «ИИ-помощник» → «Подключение».");
-    }
-    $n = geo_build_from_csv($tmp, geo_file());
-    @unlink($tmp);
-    echo 'Гео-база установлена: диапазонов адресов ', number_format($n, 0, ',', ' '), ". Карта на «Экране» заработает.\n";
+    echo "Гео-база встроена в панель и обновляется вместе с ней: устанавливать ничего не нужно. Карта на «Экране» уже работает.\n";
 }
 
 /* ---------- Разбор журналов: живая картина ---------- */
@@ -588,8 +618,8 @@ function screen_dispatch(string $cmd, array $argv): bool
         case 'geo-install':
             geo_install();
             return true;
-        case 'geo-build': // для стенда: собрать базу из локального CSV
-            $n = geo_build_from_csv((string) ($argv[2] ?? ''), geo_file());
+        case 'geo-build': // для выпуска и стенда: собрать базу из локального CSV (второй параметр — куда записать)
+            $n = geo_build_from_csv((string) ($argv[2] ?? ''), (string) ($argv[3] ?? '') !== '' ? (string) $argv[3] : screen_dir() . '/geo-ip4.bin');
             echo "Собрано диапазонов: $n\n";
             return true;
     }

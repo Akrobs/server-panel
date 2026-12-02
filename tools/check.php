@@ -38,6 +38,26 @@ $installSrc = (string) file_get_contents("$root/install.sh");
 if (strpos($installSrc, 'for f in "$SRC"/helper/*.php') === false) {
     $fail('install.sh: файлы помощника должны копироваться циклом по helper/*.php, а не списком');
 }
+$geoBin = "$root/helper/geo-ip4.bin"; // встроенная гео-база: должна быть в поставке, целой, и установщик обязан её копировать
+if (!is_file($geoBin) || filesize($geoBin) < 1000000 || filesize($geoBin) % 10 !== 0) {
+    $fail('helper/geo-ip4.bin: встроенной гео-базы нет или она повреждена (размер должен быть кратен 10 байтам)');
+}
+if (strpos($installSrc, 'helper/geo-ip4.bin') === false) {
+    $fail('install.sh: встроенная гео-база helper/geo-ip4.bin не копируется');
+}
+// Каждая функция, которую вызывает разбор команд помощника, должна существовать: потерянная функция видна только при вызове
+$helperAll = '';
+foreach (glob("$root/helper/*.php") as $hf) {
+    $helperAll .= file_get_contents($hf);
+}
+preg_match_all('~^\\s+([a-z_0-9]+)\\(~m', $helperAll, $calls);
+preg_match_all('~^function ([a-z_0-9]+)\\(~m', $helperAll, $defs);
+$known = array_flip(array_merge($defs[1], get_defined_functions()['internal']));
+foreach (array_unique($calls[1]) as $fnName) {
+    if (!isset($known[$fnName]) && !in_array($fnName, ['if', 'while', 'for', 'foreach', 'switch', 'match', 'array', 'isset', 'empty', 'unset', 'list', 'exit', 'die', 'echo', 'print', 'return', 'function', 'fn', 'catch', 'elseif', 'require', 'include', 'declare'], true)) {
+        $fail("помощник вызывает функцию $fnName(), которой нет ни в одном его файле");
+    }
+}
 preg_match_all("~require __DIR__ \\. '/([a-z_]+\\.php)'~", (string) file_get_contents("$root/helper/helper.php"), $reqs);
 foreach ($reqs[1] as $rf) {
     if (!is_file("$root/helper/$rf")) {

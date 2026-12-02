@@ -404,7 +404,7 @@ function components(): array
     $add('git', 'Git', 'Выкладка сайта из репозитория', which(['git']) !== null, ['size' => 'около 40 МБ']);
     $node = which(['node']) !== null && run(['node', '-v'], $nv) === 0 ? trim((string) $nv) : '';
     $add('node', 'Node.js LTS', 'Сборка сайтов через npm, программы и боты на Node.js' . ($node !== '' ? '. Сейчас стоит ' . $node : ''), $node !== '', ['size' => 'около 200 МБ']);
-    $add('geo', 'Гео-база IP → страна', 'Карта на «Экране»: откуда к сайтам идут запросы', geo_ready(), ['size' => 'около 5 МБ']);
+    $add('geo', 'Гео-база IP → страна', 'Карта на «Экране»: откуда к сайтам идут запросы. Встроена в панель, обновляется вместе с ней', geo_ready(), ['size' => 'встроена']);
     $add('ftp', 'FTP-сервер ProFTPD', 'FTP-аккаунты для загрузки файлов', which(['proftpd']) !== null || which(['vsftpd']) !== null || which(['pure-ftpd']) !== null, ['size' => 'около 5 МБ']);
     $add('pdf', 'pdftotext', 'Чтение PDF, приложенных к вопросу ИИ-помощнику', which(['pdftotext']) !== null, ['size' => 'около 20 МБ']);
     $add('docker', 'Docker', 'Раздел «Docker»: контейнеры на сервере', which(['docker']) !== null, ['size' => 'около 300 МБ']);

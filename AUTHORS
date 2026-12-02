@@ -3,3 +3,9 @@ Dewiar Server Panel
 Исаев Михаил Петрович (Mikhail Petrovich Isaev) — автор и правообладатель проекта, Dewiar, https://dewiar.pro
 
 Код написан при участии ИИ-ассистента Claude (Anthropic).
+
+Сторонние данные
+
+Гео-база «IP → страна» (helper/geo-ip4.bin) собрана из набора geo-whois-asn-country проекта ip-location-db
+(https://github.com/sapics/ip-location-db), лицензия CC0 1.0. Набор включает статистику NRO (https://www.nro.net),
+лицензия Creative Commons Attribution 4.0 International. Версия данных: 2.3.2026061719.

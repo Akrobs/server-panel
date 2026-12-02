@@ -175,6 +175,8 @@ rm -f "$DATA"/cache-*.json
 for f in "$SRC"/helper/*.php; do
   install -m 700 -o root -g root "$f" "$LIB/$(basename "$f")"
 done
+# Гео-база «IP → страна» для карты на «Экране»: лежит рядом с помощником, скачивать её серверу не нужно
+[ -f "$SRC/helper/geo-ip4.bin" ] && install -m 600 -o root -g root "$SRC/helper/geo-ip4.bin" "$LIB/geo-ip4.bin"
 cat > /usr/local/sbin/dewiar-helper <<EOF
 #!/bin/sh
 exec "$PHP" -d disable_functions= -d open_basedir= "$LIB/helper.php" "\$@"
