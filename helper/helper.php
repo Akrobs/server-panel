@@ -1226,7 +1226,7 @@ function site_delete(string $domain): void
 {
     $m = site_meta(strtolower($domain));
     if (!$m) {
-        fail('Удалять кнопкой можно только сайты, созданные в панели.');
+        site_remove_foreign(strtolower($domain)); // сайт создан не в панели: настройки убираем в сторону, их можно вернуть
     }
     $conf = (string) @file_get_contents($m['conf']);
     @unlink($m['conf']);
@@ -1245,6 +1245,389 @@ function site_delete(string $domain): void
     unlink(META_DIR . "/{$m['domain']}.json");
     echo "Сайт {$m['domain']} отключён и убран из nginx.\n";
     echo "Файлы сайта сохранены в {$m['home']}. Удалите их вручную, если они больше не нужны.\n";
+    exit(0);
+}
+
+/* ---------- Журнал посещений сайта: включить, если он выключен в настройках nginx ---------- */
+
+/**
+ * Разбор текста настроек nginx на директивы с их местом в тексте: [глубина, текст, начало, конец].
+ * Нужен, чтобы заменить одну директиву и не тронуть остальной файл. Комментарии и строки в кавычках пропускаются.
+ */
+function ngx_statements(string $src): array
+{
+    $out = [];
+    $depth = 0;
+    $start = null;
+    $n = strlen($src);
+    for ($i = 0; $i < $n; $i++) {
+        $c = $src[$i];
+        if ($c === '#') {
+            $e = strpos($src, "\n", $i);
+            $i = $e === false ? $n : $e;
+            continue;
+        }
+        if ($c === '"' || $c === "'") {
+            $start = $start ?? $i;
+            for ($i++; $i < $n && $src[$i] !== $c; $i++) {
+                if ($src[$i] === '\\') {
+                    $i++;
+                }
+            }
+            continue;
+        }
+        if ($c === ';' || $c === '{' || $c === '}') {
+            if ($start !== null) {
+                $out[] = [$depth, trim(substr($src, $start, $i - $start)), $start, $i, $c];
+            }
+            $start = null;
+            $depth += $c === '{' ? 1 : ($c === '}' ? -1 : 0);
+            continue;
+        }
+        if ($start === null && !ctype_space($c)) {
+            $start = $i;
+        }
+    }
+    return $out;
+}
+
+/** Есть ли для файла журнала ротация (иначе он будет расти без конца). */
+function log_rotated(string $path): bool
+{
+    foreach (array_merge(['/etc/logrotate.conf'], (array) glob('/etc/logrotate.d/*')) as $f) {
+        foreach ((array) @file((string) $f, FILE_IGNORE_NEW_LINES) as $line) {
+            foreach (preg_split('/\s+/', trim(rtrim(trim((string) $line), '{'))) ?: [] as $pat) {
+                if ($pat !== '' && $pat[0] === '/' && fnmatch($pat, $path)) {
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
+/**
+ * Включить журнал посещений сайта, у которого в настройках стоит «access_log off».
+ * Меняется только эта директива на уровне блока server (и у того же сайта с www); «off» внутри location не трогаем:
+ * там журнал обычно выключают нарочно, для картинок и стилей. Перед применением nginx проверяет настройки,
+ * при ошибке прежний файл возвращается.
+ */
+function site_log_on(string $domain): void
+{
+    $domain = strtolower($domain);
+    $sites = preg_match(DOMAIN_RE, $domain) ? load_sites(false) : [];
+    if (!isset($sites[$domain])) {
+        fail('Такого сайта нет в настройках nginx.');
+    }
+    $twin = strncmp($domain, 'www.', 4) === 0 ? substr($domain, 4) : 'www.' . $domain;
+    $want = [$domain => 1, $twin => 1];
+    $plan = []; // файл => [новый текст, сколько замен]
+    $elog = null;
+    foreach (array_values(array_unique((array) $sites[$domain]['files'])) as $f) {
+        $src = (string) @file_get_contents($f);
+        $st = ngx_statements($src);
+        $edits = [];
+        foreach ($st as $i => $x) {
+            if ($x[4] !== '{' || !preg_match('/^server$/', $x[1])) {
+                continue;
+            }
+            $d = $x[0] + 1; // глубина директив этого блока server
+            $mine = false;
+            $offs = [];
+            $own = null; // журнал ошибок этого блока: рядом с ним и будет журнал посещений
+            for ($j = $i + 1; $j < count($st) && $st[$j][0] >= $d; $j++) {
+                $y = $st[$j];
+                if ($y[0] !== $d || $y[4] !== ';') {
+                    continue;
+                }
+                if (preg_match('/^server_name\s+(.+)$/s', $y[1], $m)) {
+                    foreach (preg_split('/\s+/', strtolower(trim($m[1]))) ?: [] as $nm) {
+                        $mine = $mine || isset($want[$nm]);
+                    }
+                } elseif (preg_match('/^access_log\s+off$/', $y[1])) {
+                    $offs[] = $y;
+                } elseif (preg_match('#^error_log\s+(/[A-Za-z0-9._/-]+)#', $y[1], $m) && $m[1] !== '/dev/null') {
+                    $own = $own ?? $m[1];
+                }
+            }
+            if ($mine) {
+                $edits = array_merge($edits, $offs);
+                $elog = $elog ?? $own;
+            }
+        }
+        if ($edits) {
+            $plan[$f] = [$src, $edits];
+        }
+    }
+    if (!$plan) {
+        fail('В настройках этого сайта нет строки «access_log off» на уровне сайта: включать нечего.');
+    }
+    // Куда писать: рядом с журналом ошибок сайта, как это делает FastPanel; иначе в общий каталог журналов nginx.
+    $base = strncmp($domain, 'www.', 4) === 0 ? substr($domain, 4) : $domain;
+    $std = "/var/log/nginx/$base.access.log";
+    $log = $std;
+    if ($elog !== null && strpos(basename($elog), 'error') !== false && is_dir(dirname($elog))) {
+        $near = dirname($elog) . '/' . preg_replace('/error(?!.*error)/', 'access', basename($elog));
+        if (log_rotated($near) || !log_rotated($std)) {
+            $log = $near;
+        }
+    }
+    if (!is_dir(dirname($log))) {
+        fail('Не найден каталог для журнала: ' . dirname($log));
+    }
+    if (!is_dir(CONF_BAK)) {
+        mkdir(CONF_BAK, 0700, true);
+    }
+    $old = [];
+    foreach ($plan as $f => [$src, $edits]) {
+        $new = $src;
+        usort($edits, function ($a, $b) {
+            return $b[2] <=> $a[2];
+        });
+        foreach ($edits as $e) { // с конца, чтобы не сдвигать места остальных замен
+            $new = substr($new, 0, $e[2]) . "access_log $log" . substr($new, $e[3]);
+        }
+        $old[$f] = $src;
+        @file_put_contents(CONF_BAK . '/' . trim(str_replace('/', '_', $f), '_') . '.' . date('Ymd-His'), $src);
+        if (file_put_contents($f, $new) === false) {
+            foreach ($old as $ff => $c) {
+                file_put_contents($ff, $c);
+            }
+            fail("Не удалось записать файл настроек: $f. Ничего не изменено.");
+        }
+    }
+    $err = nginx_test_reload();
+    if ($err !== null) {
+        foreach ($old as $ff => $c) {
+            file_put_contents($ff, $c);
+        }
+        nginx_test_reload();
+        fail("nginx не принял настройки с включённым журналом, прежние файлы возвращены, сайт работает как раньше:\n$err");
+    }
+    echo "Журнал посещений сайта $base включён: $log\n";
+    echo "«Экран» и аналитика начнут показывать запросы к сайту в течение минуты.\n";
+    echo log_rotated($log) ? "Старые записи будут убираться сами: для этого файла на сервере настроена ротация.\n"
+        : "Внимание: ротация для этого файла на сервере не настроена, журнал будет расти. Следите за местом на диске.\n";
+    echo 'Прежние файлы настроек сохранены в ' . CONF_BAK . ".\n";
+    exit(0);
+}
+
+/* ---------- Удаление сайта, созданного не в панели ---------- */
+
+/**
+ * Такой сайт панель не создавала и не знает, из чего он состоит, поэтому ничего не стирает:
+ * файлы настроек nginx переносятся в хранилище, и сайт возвращается на место одной кнопкой.
+ * Каталог сайта, базы, почта, сертификат и настройки Apache остаются как были.
+ */
+const SITES_OFF = CONF_BAK . '/removed-sites';
+
+/** Один и тот же сайт под именем с www и без. */
+function site_same(string $a, string $b): bool
+{
+    return $a === 'www.' . $b || $b === 'www.' . $a;
+}
+
+/** Сайты, описанные в тех же файлах nginx: при удалении файла исчезнут вместе с этим. */
+function site_file_mates(array $sites, string $domain): array
+{
+    $files = (array) ($sites[$domain]['files'] ?? []);
+    $out = [];
+    foreach ($sites as $d => $s) {
+        if ((string) $d !== $domain && array_intersect((array) ($s['files'] ?? []), $files)) {
+            $out[] = (string) $d;
+        }
+    }
+    return $out;
+}
+
+/** Что мешает убрать сайт кнопкой: текст причины или null, если можно. */
+function site_remove_blocker(array $sites, string $domain): ?string
+{
+    if (!isset($sites[$domain])) {
+        return 'Такого сайта нет в настройках nginx.';
+    }
+    $files = array_values(array_unique((array) $sites[$domain]['files']));
+    if (!$files) {
+        return 'У сайта не найден файл настроек nginx.';
+    }
+    $main = array_keys((array) ($GLOBALS['NGX'] ?? []))[0] ?? '/etc/nginx/nginx.conf';
+    $panel = trim((string) @file_get_contents(PANEL_DOMAIN));
+    $names = array_merge([$domain], (array) ($sites[$domain]['names'] ?? []));
+    if ($panel !== '' && in_array($panel, $names, true)) {
+        return 'По этому адресу открывается сама панель. Удалить его нельзя.';
+    }
+    foreach ($files as $f) {
+        if ($f === $main || basename($f) === 'nginx.conf') {
+            return "Сайт описан в общем файле настроек nginx ($f), а кнопкой убирается файл целиком. Уберите блок сайта в редакторе: «Настройки и версия PHP».";
+        }
+        if (basename($f) === PANEL_UI) {
+            return 'Через этот сайт открывается сама панель. Удалить его нельзя.';
+        }
+        if (!is_file($f) && !is_link($f)) {
+            return "Файл настроек не найден: $f";
+        }
+    }
+    $others = [];
+    foreach (site_file_mates($sites, $domain) as $mate) {
+        if (!site_same($mate, $domain) || array_diff((array) $sites[$mate]['files'], $files)) {
+            $others[] = $mate;
+        }
+    }
+    if ($others) {
+        return 'В файле настроек этого сайта описаны и другие сайты: ' . implode(', ', $others)
+            . '. Кнопкой убирается файл целиком, поэтому они пропали бы тоже. Уберите блок сайта в редакторе: «Настройки и версия PHP».';
+    }
+    if (is_dir(SITES_OFF . '/' . $domain)) {
+        return 'Сайт с таким именем уже лежит среди удалённых. Сначала верните его или сотрите его настройки: «Сайты» → «Удалённые сайты».';
+    }
+    return null;
+}
+
+/** Вернуть на место то, что успели перенести (откат удаления или отмена восстановления). */
+function site_files_put_back(array $moved): void
+{
+    foreach (array_reverse($moved) as $x) {
+        if ($x['kind'] === 'link') {
+            @symlink($x['target'], $x['from']);
+        } else {
+            @rename($x['saved'], $x['from']);
+        }
+    }
+}
+
+function site_remove_foreign(string $domain): void
+{
+    if (!preg_match(DOMAIN_RE, $domain)) {
+        fail('Некорректное имя сайта');
+    }
+    $sites = load_sites(false);
+    $why = site_remove_blocker($sites, $domain);
+    if ($why !== null) {
+        fail($why);
+    }
+    $files = array_values(array_unique((array) $sites[$domain]['files']));
+    $mates = site_file_mates($sites, $domain);
+    $dir = SITES_OFF . '/' . $domain;
+    if (!@mkdir($dir, 0700, true)) {
+        fail('Не удалось создать хранилище для настроек сайта: ' . $dir);
+    }
+    $moved = [];
+    foreach ($files as $i => $f) {
+        // Ссылка (sites-enabled → sites-available) — это и есть «включён»: убираем ссылку, сам файл не трогаем
+        $x = is_link($f) ? ['from' => $f, 'kind' => 'link', 'target' => (string) readlink($f)] : ['from' => $f, 'kind' => 'file', 'saved' => "$dir/$i.conf"];
+        $ok = $x['kind'] === 'link' ? @unlink($f) : @rename($f, $x['saved']);
+        if (!$ok) {
+            site_files_put_back($moved);
+            @rmdir($dir);
+            fail("Не удалось убрать файл настроек: $f. Ничего не изменено.");
+        }
+        $moved[] = $x;
+    }
+    $err = nginx_test_reload();
+    if ($err !== null) {
+        site_files_put_back($moved);
+        @rmdir($dir);
+        nginx_test_reload();
+        fail("nginx не принял настройки без этого сайта, удаление отменено, сайт работает как раньше:\n$err");
+    }
+    file_put_contents("$dir/site.json", json_encode(['domain' => $domain, 'with' => $mates, 'at' => time(), 'root' => $sites[$domain]['root'] ?? null,
+        'files' => $moved], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT));
+    echo "Сайт $domain убран из nginx и больше не открывается.\n";
+    if ($mates) {
+        echo 'Вместе с ним убраны имена из того же файла: ' . implode(', ', $mates) . ".\n";
+    }
+    echo "Файлы сайта, базы данных, почта и сертификат не тронуты.\n";
+    echo "Настройки сохранены. Вернуть сайт: «Сайты» → «Удалённые сайты» → «Вернуть».\n";
+    exit(0);
+}
+
+/** Запись об удалённом сайте или null. Имя проверено: в путь попадает только доменное имя. */
+function site_removed(string $domain): ?array
+{
+    if (!preg_match(DOMAIN_RE, $domain)) {
+        return null;
+    }
+    $m = @json_decode((string) @file_get_contents(SITES_OFF . "/$domain/site.json"), true);
+    return is_array($m) && ($m['domain'] ?? '') === $domain && is_array($m['files'] ?? null) ? $m : null;
+}
+
+function sites_removed(): array
+{
+    $out = [];
+    foreach ((array) @scandir(SITES_OFF) as $d) {
+        $m = $d === '.' || $d === '..' ? null : site_removed((string) $d);
+        if ($m) {
+            $out[] = ['domain' => $m['domain'], 'with' => (array) ($m['with'] ?? []), 'at' => (int) ($m['at'] ?? 0), 'root' => $m['root'] ?? null,
+                'files' => array_column($m['files'], 'from')];
+        }
+    }
+    usort($out, function ($a, $b) {
+        return $b['at'] <=> $a['at'];
+    });
+    return $out;
+}
+
+function site_restore(string $domain): void
+{
+    $domain = strtolower($domain);
+    $m = site_removed($domain);
+    if (!$m) {
+        fail('Среди удалённых такого сайта нет.');
+    }
+    $sites = load_sites(false);
+    foreach (array_merge([$domain], (array) ($m['with'] ?? [])) as $n) {
+        if (isset($sites[$n])) {
+            fail("Сайт с именем $n уже есть на сервере. Вернуть прежние настройки поверх него нельзя.");
+        }
+    }
+    foreach ($m['files'] as $x) {
+        if (file_exists($x['from']) || is_link($x['from'])) {
+            fail("На месте файла настроек уже лежит другой файл: {$x['from']}. Ничего не изменено.");
+        }
+        if ($x['kind'] === 'file' && !is_file($x['saved'])) {
+            fail("Сохранённый файл настроек не найден: {$x['saved']}. Ничего не изменено.");
+        }
+    }
+    $back = [];
+    foreach ($m['files'] as $x) {
+        if (!is_dir(dirname($x['from']))) {
+            @mkdir(dirname($x['from']), 0755, true);
+        }
+        $ok = $x['kind'] === 'link' ? @symlink($x['target'], $x['from']) : @rename($x['saved'], $x['from']);
+        if ($ok) {
+            $back[] = $x;
+        }
+    }
+    $err = count($back) === count($m['files']) ? nginx_test_reload() : 'Не все файлы настроек удалось вернуть на место.';
+    if ($err !== null) {
+        foreach (array_reverse($back) as $x) { // снова убираем: сервер должен остаться в рабочем состоянии
+            $x['kind'] === 'link' ? @unlink($x['from']) : @rename($x['from'], $x['saved']);
+        }
+        nginx_test_reload();
+        fail("nginx не принял настройки сайта, возврат отменён, сервер работает как до него:\n$err");
+    }
+    @unlink(SITES_OFF . "/$domain/site.json");
+    @rmdir(SITES_OFF . "/$domain");
+    echo "Сайт $domain возвращён: настройки на прежнем месте, nginx их принял.\n";
+    exit(0);
+}
+
+function site_purge(string $domain): void
+{
+    $domain = strtolower($domain);
+    $m = site_removed($domain);
+    if (!$m) {
+        fail('Среди удалённых такого сайта нет.');
+    }
+    foreach ($m['files'] as $x) {
+        if ($x['kind'] === 'file' && strpos((string) $x['saved'], SITES_OFF . "/$domain/") === 0) {
+            @unlink($x['saved']);
+        }
+    }
+    @unlink(SITES_OFF . "/$domain/site.json");
+    @rmdir(SITES_OFF . "/$domain");
+    echo "Сохранённые настройки сайта $domain стёрты. Вернуть сайт кнопкой больше нельзя.\n";
+    echo "Каталог сайта, базы данных и почта по-прежнему на сервере.\n";
     exit(0);
 }
 
@@ -3502,6 +3885,23 @@ switch ($cmd) {
         break;
     case 'site-delete':
         site_delete((string) ($argv[2] ?? ''));
+        break;
+    case 'site-log-on':
+        site_log_on((string) ($argv[2] ?? ''));
+        break;
+    case 'site-restore':
+        site_restore((string) ($argv[2] ?? ''));
+        break;
+    case 'site-purge':
+        site_purge((string) ($argv[2] ?? ''));
+        break;
+    case 'sites-removed':
+        echo json_encode(sites_removed(), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        break;
+    case 'site-remove-check': // можно ли убрать сайт кнопкой и что уйдёт вместе с ним: для текста подтверждения
+        $sites = load_sites(false);
+        $d = strtolower((string) ($argv[2] ?? ''));
+        echo json_encode(['blocker' => site_remove_blocker($sites, $d), 'with' => isset($sites[$d]) ? site_file_mates($sites, $d) : []], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
         break;
     case 'config-save':
         config_save((string) ($argv[2] ?? ''), (string) ($argv[3] ?? ''));

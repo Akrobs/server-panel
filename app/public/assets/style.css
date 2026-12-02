@@ -488,6 +488,14 @@ table.ref tr.ref-group th { padding-top: 20px; border-top: 0; color: var(--accen
 .site-title { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-size: 1.15rem; font-weight: 650; margin-bottom: 12px; }
 .site-facts dl { display: grid; grid-template-columns: auto 1fr; gap: 7px 16px; margin: 12px 0 16px; } .site-facts dt { color: var(--muted); } .site-facts dd { margin: 0; overflow-wrap: anywhere; }
 .site-actions { display: flex; gap: 10px; flex-wrap: wrap; }
+.rm-item { display: flex; align-items: center; flex-wrap: wrap; gap: 12px 24px; padding: 14px 0; border-top: 1px solid var(--line); }
+.rm-who { flex: 1 1 220px; min-width: 0; overflow-wrap: anywhere; }
+.rm-who b, .rm-who span { display: block; }
+.rm-meta { flex: 1 1 260px; min-width: 0; display: grid; gap: 2px; color: var(--muted); font-size: .9rem; overflow-wrap: anywhere; }
+.rm-acts { display: flex; flex-wrap: wrap; gap: 10px; }
+.site-nodel { flex-basis: 100%; color: var(--muted); font-size: .85rem; }
+.site-nodel summary { cursor: pointer; }
+.site-nodel p { margin: 6px 0 0; max-width: 70ch; line-height: 1.5; }
 .site-nums { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 14px; margin-bottom: 16px; }
 .site-nums div { display: flex; flex-direction: column; } .site-nums b { font-size: 1.5rem; letter-spacing: -.02em; } .site-nums span { color: var(--muted); font-size: .86rem; }
 @media (max-width: 900px) { .site-head { grid-template-columns: 1fr; } }
@@ -911,6 +919,8 @@ dl.kv dt { color: var(--muted); } dl.kv dd { margin: 0; min-width: 0; }
 .scr-blind ul { margin: 6px 0 0; padding: 0; list-style: none; }
 .scr-blind li { padding: 2px 0; overflow-wrap: anywhere; }
 .scr-blind li i { font-style: normal; font-weight: 600; color: var(--scr-soft); }
+.scr-blind-fix { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 4px; }
+.scr-blind-fix .scr-btn-link { font-family: inherit; font-size: .8rem; padding: 5px 12px; cursor: pointer; }
 .scr-export { margin: 12px 2px 0; font-size: .84rem; color: var(--scr-dim); max-width: 980px; }
 .scr-export summary { cursor: pointer; color: var(--scr-soft); font-weight: 600; width: max-content; max-width: 100%; }
 .scr-export summary:hover { color: var(--scr-teal); }

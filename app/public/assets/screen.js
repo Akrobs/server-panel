@@ -455,18 +455,25 @@
   }
   // Сайты, по которым данных нет. Ноль у такого сайта — не «посетителей нет»: говорим прямо, каких сайтов не видно и почему.
   function drawBlind() {
-    var el = $('scr-blind'), l = last.blind || [], by = {}, order = [];
+    var el = $('scr-blind'), l = last.blind || [], by = {}, order = [], all = {};
     if (!l.length) { el.hidden = true; return; }
     l.forEach(function (x) {
-      if (!by[x.why]) { by[x.why] = []; order.push(x.why); }
-      by[x.why].push(x.d);
+      all[x.d] = 1;
+      if (!by[x.why]) { by[x.why] = { names: [], code: x.code }; order.push(x.why); }
+      by[x.why].names.push(x.d);
     });
     var html = '<b>Нет данных по ' + (l.length === 1 ? 'сайту ' + esc(l[0].d) : l.length + ' ' + plural(l.length, 'сайту', 'сайтам', 'сайтам')) + '</b>'
       + 'Ноль у ' + (l.length === 1 ? 'него' : 'них') + ' — не «посетителей нет». Остальные сайты считаются как обычно.<ul>'
       + order.map(function (why) {
-        var n = by[why];
+        var n = by[why].names, fix = '';
+        if (by[why].code === 'off') { // выключенный журнал включается кнопкой; имя с www включается вместе с основным
+          fix = '<span class="scr-blind-fix">' + n.filter(function (d) { return !(d.indexOf('www.') === 0 && all[d.slice(4)]); }).slice(0, 8).map(function (d) {
+            return '<button type="button" class="scr-btn-link" data-action="site_log_on" data-arg="' + esc(d) + '" data-title="Включить журнал посещений ' + esc(d) + '"'
+              + ' data-text="В настройках nginx этого сайта строка «access_log off» будет заменена на запись в файл журнала. nginx проверит настройки; если проверка не пройдёт, прежний файл вернётся. После этого экран и аналитика начнут показывать запросы к сайту. Журнал занимает место на диске: у посещаемого сайта он растёт быстро.">Включить журнал' + (n.length > 1 ? ': ' + esc(d) : '') + '</button>';
+          }).join('') + '</span>';
+        }
         return '<li>' + (l.length === 1 ? '' : '<i>' + esc(n.slice(0, 5).join(', ')) + (n.length > 5 ? ' и ещё ' + (n.length - 5) : '') + '</i> — ')
-          + esc(l.length === 1 ? why.charAt(0).toUpperCase() + why.slice(1) : why) + '.</li>';
+          + esc(l.length === 1 ? why.charAt(0).toUpperCase() + why.slice(1) : why) + '.' + fix + '</li>';
       }).join('') + '</ul>';
     if (el.dataset.h !== html) { el.innerHTML = html; el.dataset.h = html; } // без нужды не перерисовываем: текст можно выделить и скопировать
     el.hidden = false;

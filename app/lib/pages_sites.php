@@ -73,6 +73,9 @@ function page_domains(): void
             . '<span class="st-meta"><span>' . e($handler) . '</span>' . ($st[0] !== 'ok' ? '<span class="badge ' . $st[0] . '">' . e($st[1]) . '</span>' : '') . '</span></a>';
     }
     echo '</div>';
+    if (can('manager')) {
+        echo sites_removed_block();
+    }
     layout('Сайты', 'domains', (string) ob_get_clean(), 'Все сайты из настроек nginx. Нажмите на сайт, чтобы открыть его страницу: адрес, настройки, доступность, посещения.');
 }
 
@@ -404,6 +407,49 @@ function site_ftp_accounts(array $site, ?array &$info = null): array
     }));
 }
 
+/**
+ * Кнопка «Удалить сайт» в карточке сайта. Сайт, созданный в панели, удаляется как раньше.
+ * Сайт, созданный не в панели, убирается из nginx с сохранением настроек: его можно вернуть.
+ * Если убрать кнопкой нельзя (сайт описан в общем файле, вместе с чужими сайтами), вместо кнопки — объяснение.
+ */
+function site_delete_btn(array $site): string
+{
+    $domain = (string) $site['domain'];
+    if (!empty($site['managed'])) {
+        return action_btn('danger', 'site_delete', $domain, 'Удалить сайт', 'Удалить сайт ' . $domain,
+            'Сайт будет отключён и убран из nginx. Файлы сайта останутся на сервере, их можно удалить вручную.', '?p=domains');
+    }
+    $chk = helper_json(['site-remove-check', $domain])['data'] ?? [];
+    if (!empty($chk['blocker'])) {
+        return '<details class="site-nodel"><summary>Почему нет кнопки «Удалить сайт»</summary><p>' . e((string) $chk['blocker']) . '</p></details>';
+    }
+    $with = (array) ($chk['with'] ?? []);
+    return action_btn('danger', 'site_delete', $domain, 'Удалить сайт', 'Удалить сайт ' . $domain,
+        'Сайт перестанет открываться: его настройки будут убраны из nginx.'
+        . ($with ? ' Вместе с ним перестанет открываться ' . implode(', ', $with) . ': это тот же файл настроек.' : '')
+        . ' Файлы сайта, базы данных, почта и сертификат останутся на месте. Настройки сохранятся, сайт можно вернуть: «Сайты» → «Удалённые сайты».', '?p=domains');
+}
+
+/** Сайты, убранные кнопкой «Удалить сайт»: вернуть на место или стереть сохранённые настройки. */
+function sites_removed_block(): string
+{
+    $list = helper_json(['sites-removed'])['data'] ?? [];
+    if (!$list) {
+        return '';
+    }
+    $h = '<section class="panel" id="removed"><h2>Удалённые сайты</h2><p class="muted">Эти сайты убраны из nginx и не открываются, но их настройки сохранены. '
+        . '«Вернуть» ставит настройки на прежнее место. Каталоги сайтов, базы данных и почта не тронуты.</p><div class="rm-list">';
+    foreach ($list as $x) {
+        $d = (string) $x['domain'];
+        $h .= '<div class="rm-item"><div class="rm-who"><b>' . e($d) . '</b>' . (!empty($x['with']) ? '<span class="muted">и ' . e(implode(', ', (array) $x['with'])) . '</span>' : '') . '</div>'
+            . '<div class="rm-meta"><span>удалён ' . e(date('d.m.Y H:i', (int) $x['at'])) . '</span><span class="mono">' . e((string) ($x['root'] ?? '')) . '</span></div><div class="rm-acts">'
+            . action_btn('primary', 'site_restore', $d, 'Вернуть', 'Вернуть сайт ' . $d, 'Настройки сайта вернутся на прежнее место, nginx их проверит и перечитает. Если проверка не пройдёт, ничего не изменится.')
+            . action_btn('danger', 'site_purge', $d, 'Стереть настройки', 'Стереть настройки ' . $d, 'Сохранённые настройки сайта будут стёрты, вернуть сайт кнопкой станет нельзя. Каталог сайта, базы данных и почта останутся на сервере.')
+            . '</div></div>';
+    }
+    return $h . '</div></section>';
+}
+
 function page_site_view(): void
 {
     $domain = strtolower((string) ($_GET['d'] ?? ''));
@@ -470,6 +516,7 @@ function page_site_view(): void
             echo '<a class="btn" href="?p=widget&amp;d=' . $q . '">ИИ-виджет</a>';
         }
         echo action_btn('', 'site_shot', $domain, shot_file($domain) ? 'Обновить снимок' : 'Сделать снимок', 'Снимок сайта', 'Панель откроет главную страницу сайта в браузере на сервере и сохранит её изображение. Занимает до минуты.');
+        echo site_delete_btn($site);
     }
     echo '</div></div></section>';
 
