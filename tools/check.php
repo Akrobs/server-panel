@@ -33,6 +33,20 @@ foreach (["$root/install.sh", "$root/get.sh"] as $f) {
     }
     $out = [];
 }
+// Помощник состоит из нескольких файлов. Установщик обязан копировать их все: забытый файл оставляет панель без помощника.
+$installSrc = (string) file_get_contents("$root/install.sh");
+if (strpos($installSrc, 'for f in "$SRC"/helper/*.php') === false) {
+    $fail('install.sh: файлы помощника должны копироваться циклом по helper/*.php, а не списком');
+}
+preg_match_all("~require __DIR__ \\. '/([a-z_]+\\.php)'~", (string) file_get_contents("$root/helper/helper.php"), $reqs);
+foreach ($reqs[1] as $rf) {
+    if (!is_file("$root/helper/$rf")) {
+        $fail("helper.php подключает $rf, но такого файла в helper/ нет");
+    }
+}
+if (count($reqs[1]) < 5) {
+    $fail('helper.php: не удалось найти подключения файлов помощника (изменился способ подключения?)');
+}
 $js = array_merge(glob("$root/app/public/assets/*.js"), glob("$root/widget/*.js"), glob("$root/hub/*.js"));
 if (trim((string) shell_exec('command -v node')) !== '') {
     foreach ($js as $f) {

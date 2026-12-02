@@ -170,11 +170,11 @@ cp "$SRC/VERSION" "$APP/VERSION"
 chown -R root:root "$APP"; chmod -R a+rX,go-w "$APP"
 rm -f "$DATA"/cache-*.json
 
-install -m 700 -o root -g root "$SRC/helper/helper.php" "$LIB/helper.php"
-install -m 700 -o root -g root "$SRC/helper/helper_ext.php" "$LIB/helper_ext.php"
-install -m 700 -o root -g root "$SRC/helper/helper_ai.php" "$LIB/helper_ai.php"
-install -m 700 -o root -g root "$SRC/helper/helper_widget.php" "$LIB/helper_widget.php"
-install -m 700 -o root -g root "$SRC/helper/helper_tools.php" "$LIB/helper_tools.php"
+# Помощник состоит из нескольких файлов, и helper.php подключает их все: копируем каждый, а не по списку.
+# Забытый в списке файл однажды уже оставил панель без помощника (0.39.1), поэтому списка здесь больше нет.
+for f in "$SRC"/helper/*.php; do
+  install -m 700 -o root -g root "$f" "$LIB/$(basename "$f")"
+done
 cat > /usr/local/sbin/dewiar-helper <<EOF
 #!/bin/sh
 exec "$PHP" -d disable_functions= -d open_basedir= "$LIB/helper.php" "\$@"
