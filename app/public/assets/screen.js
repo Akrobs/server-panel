@@ -15,7 +15,7 @@
   var csrfMeta = document.querySelector('meta[name=csrf]');
   var CSRF = csrfMeta ? csrfMeta.content : '';
   // Цвет строки и ярлыка: красный — похоже на атаку, жёлтый — частые запросы (стоит посмотреть), остальное спокойное
-  var LABEL_TONE = { flood: 'bad', brute: 'bad', scan: 'bad', heavy: 'warn', bot: 'ok', trust: 'trust', ok: 'ok' };
+  var LABEL_TONE = { flood: 'bad', brute: 'bad', scan: 'bad', heavy: 'warn', bot: 'ok', trust: 'trust', local: 'ok', ok: 'ok' };
 
   var last = null;            // последний разбор от сервера
   var lastOk = 0;             // когда сервер ответил в последний раз
@@ -246,6 +246,7 @@
     var Y = function (v) { return top + (H - top - bot) * (1 - v / max); };
     var all = s.map(function (p, i) { return [i * step, Y(p[0])]; });
     var bad = s.map(function (p, i) { return [i * step, Y(p[1])]; });
+    var anyBad = s.some(function (p) { return p[1] > 0; });
     var area = function (pts) { return smooth(pts) + 'L' + W + ' ' + H + 'L0 ' + H + 'Z'; };
     var e = all[all.length - 1];
     var html = '<defs><linearGradient id="scr-g1" x1="0" y1="0" x2="0" y2="1"><stop class="g-a0" offset="0"/><stop class="g-a1" offset="1"/></linearGradient>'
@@ -253,7 +254,7 @@
       + '<path class="grid" d="M0 ' + Y(max).toFixed(1) + 'H' + W + 'M0 ' + Y(max / 2).toFixed(1) + 'H' + W + '"/>'
       + '<text x="2" y="' + (Y(max) - 3).toFixed(1) + '">' + fmt(max) + ' в минуту</text>'
       + '<path fill="url(#scr-g1)" d="' + area(all) + '"/><path class="l-all" d="' + smooth(all) + '"/>'
-      + '<path fill="url(#scr-g2)" d="' + area(bad) + '"/><path class="l-bad" d="' + smooth(bad) + '"/>'
+      + (anyBad ? '<path fill="url(#scr-g2)" d="' + area(bad) + '"/><path class="l-bad" d="' + smooth(bad) + '"/>' : '') // проб нет — красную линию по нулю не рисуем
       + '<circle class="now-halo" cx="' + (e[0] - 3).toFixed(1) + '" cy="' + e[1].toFixed(1) + '" r="7"/><circle class="now" cx="' + (e[0] - 3).toFixed(1) + '" cy="' + e[1].toFixed(1) + '" r="3"/>';
     s.forEach(function (p, i) {
       html += '<rect class="hit" data-i="' + i + '" x="' + (i * step - step / 2).toFixed(1) + '" y="0" width="' + step.toFixed(1) + '" height="' + H + '"/>';
@@ -342,6 +343,8 @@
     var act;
     if (r.me) {
       act = '<span class="scr-me">это вы</span>';
+    } else if (r.label === 'local') {
+      act = ''; // свою сеть не блокируют: это сам сервер и его соседи
     } else if (r.label === 'trust') {
       act = '<button type="button" class="scr-btn ghost" data-untrust="' + esc(r.ip) + '">снять отметку</button>';
     } else if (r.blocked) {

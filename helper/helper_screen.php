@@ -43,6 +43,12 @@ function geo_ready(): bool
     return $s >= 10 && $s % 10 === 0;
 }
 
+/** Адрес из интернета, а не из локальной сети и не служебный. */
+function screen_public(string $ip): bool
+{
+    return filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) !== false;
+}
+
 /**
  * Код страны по адресу IPv4. Двоичный поиск по отсортированным непересекающимся диапазонам в файле:
  * ~20 чтений на адрес, база в память не грузится. IPv6 в базе стран нет — для него возвращается ''.
@@ -53,6 +59,9 @@ function geo_cc(string $ip): string
     static $n = 0;
     if (!geo_ready() || strpos($ip, ':') !== false) {
         return '';
+    }
+    if (!screen_public($ip)) {
+        return ''; // у адресов локальной сети страны нет, что бы ни значилось в базе
     }
     $v = ip2long($ip);
     if ($v === false) {
@@ -399,6 +408,11 @@ function screen_scan(): array
             } elseif ($isProbe) {
                 $b['probe']++;
             }
+            // Один вход — обычное дело. Событием считаем отказ во входе либо третью и следующие отправки формы подряд.
+            $notable = $isProbe || ($isAuth && ($stt === 401 || $stt === 403 || $stt === 429 || (int) $b['authp'] >= 3));
+            if ($notable && $isAuth) {
+                $b['authx'] = (int) ($b['authx'] ?? 0) + 1;
+            }
             if (count($b['paths']) < 24) { // для ярлыка хватает двадцати разных путей; храним короткие отпечатки, а не сами адреса
                 $b['paths'][dechex(crc32((string) strtok($url, '?')))] = 1;
             }
@@ -410,7 +424,7 @@ function screen_scan(): array
             $mk = (string) intdiv($ts, 60); // поминутный пульс: [всего запросов, из них к входу и служебным файлам]
             $st['min'][$mk] = $st['min'][$mk] ?? [0, 0];
             $st['min'][$mk][0]++;
-            if ($isAuth || $isProbe) {
+            if ($notable) {
                 $st['min'][$mk][1]++;
                 $feed[] = [$ts, $ip, $domain, $m[3], mb_substr(mb_scrub((string) strtok($url, '?'), 'UTF-8'), 0, 64), $stt, $isAuth ? 'a' : 'p'];
                 if (count($feed) > SCREEN_FEED * 4) {
@@ -465,13 +479,31 @@ function screen_scan(): array
         $st['bans'] = ['t' => $now, 'list' => $list];
     }
     $blocks = screen_blocks_expire(); // блокировки, поставленные с экрана: истёкшие снимаются сами
-    // «Дом» на карте — страна самого сервера: по первому внешнему адресу. Раз в час, либо когда появилась гео-база
-    if (geo_ready() && ($now - (int) ($st['home']['t'] ?? 0) > 3600 || ($st['home']['cc'] ?? '') === '')) {
+    // «Дом» на карте — страна самого сервера. Сначала по его внешнему адресу; если сервер стоит за роутером и знает
+    // только локальный адрес — по адресу, на который указывает самый посещаемый сайт. Раз в час; пока не нашли — раз в 5 минут.
+    $homeAge = $now - (int) ($st['home']['t'] ?? 0);
+    if (geo_ready() && $homeAge > (($st['home']['cc'] ?? '') === '' ? 300 : 3600)) {
         $cc = '';
         foreach (screen_own_ips() as $ip) {
-            if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4 | FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) !== false) {
+            if (strpos($ip, ':') === false && screen_public($ip)) {
                 $cc = geo_cc($ip);
                 break;
+            }
+        }
+        if ($cc === '') {
+            $bySite = [];
+            foreach ($st['ips'] as $b) {
+                foreach ((array) $b['sites'] as $d => $_) {
+                    $bySite[$d] = ($bySite[$d] ?? 0) + 1;
+                }
+            }
+            arsort($bySite);
+            foreach (array_slice(array_keys($bySite), 0, 3) as $d) {
+                $ip = (string) gethostbyname((string) $d);
+                if ($ip !== (string) $d && screen_public($ip)) {
+                    $cc = geo_cc($ip);
+                    break;
+                }
             }
         }
         $st['home'] = ['t' => $now, 'cc' => $cc];
@@ -502,14 +534,15 @@ function screen_scan(): array
     foreach ($st['ips'] as $ip => $b) {
         $ip = (string) $ip;
         [$label, $labelText] = screen_label($b);
-        $trusted = screen_trusted($ip, $trust);
-        if ($trusted) {
+        if (!screen_public($ip)) {
+            [$label, $labelText] = ['local', 'локальная сеть']; // сам сервер, роутер, соседние машины: проверки панели и внутренние службы
+        } elseif (screen_trusted($ip, $trust)) {
             [$label, $labelText] = ['trust', 'свой адрес']; // владелец отметил адрес своим: в тревогу он не попадает
         }
         $rank = SCREEN_ATTACK[$label] ?? 0;
         $hits = (int) $b['hits'];
         $tot['hits'] += $hits;
-        $tot['probe'] += (int) $b['auth'] + (int) ($b['probe'] ?? 0);
+        $tot['probe'] += (int) ($b['authx'] ?? 0) + (int) ($b['probe'] ?? 0);
         $tot['bad'] += $rank > 0 ? 1 : 0;
         $tot['attack'] += $rank > 1 ? 1 : 0;
         if ($hits > $topIp[1]) {
@@ -654,7 +687,7 @@ function screen_export(): array
     $src = [];
     foreach ($ips as $ip => $b) {
         $ip = (string) $ip;
-        [$label] = screen_trusted($ip, $trust) ? ['trust'] : screen_label($b);
+        [$label] = !screen_public($ip) ? ['local'] : (screen_trusted($ip, $trust) ? ['trust'] : screen_label($b));
         $labels[$label] = ($labels[$label] ?? 0) + 1;
         $span = max(60, $b['last'] - $b['first']);
         arsort($b['ua']);
