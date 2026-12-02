@@ -7,10 +7,10 @@ declare(strict_types=1);
  */
 
 /** Действия, доступные только администратору (остальные — с роли «Менеджер»). */
-const API_ADMIN_ONLY = '/^(service_|reboot|panel_|sec_|cron_|docker_|user_|alerts_|scan_|ai_|mail_autoclean|shot_setup|dbtool_)/';
+const API_ADMIN_ONLY = '/^(service_|reboot|panel_|sec_|cron_|docker_|user_|alerts_|scan_|ai_|mail_autoclean|shot_setup|dbtool_|screen_)/';
 
 /** Действия, после которых сбрасываются и тяжёлые кеши (безопасность, обновления, нагрузка). */
-const API_HEAVY_RESET = '/^(sec_|panel_|service_|reboot|docker_|user_)/';
+const API_HEAVY_RESET = '/^(sec_|panel_|service_|reboot|docker_|user_|screen_)/';
 
 /** Действие страницы => команда помощника. $arg — единственный параметр действия (домен, имя службы и т. п.). */
 /** Действия, доступные владельцу сайта. Аргумент каждого — домен, и он должен быть среди сайтов этого человека. */
@@ -37,6 +37,7 @@ function api_actions(string $arg): array
         'ftp_delete' => ['ftp-delete', $arg],
         'mail_flush' => ['mail-flush'],
         'mail_clear_frozen' => ['mail-clear-frozen'],
+        'screen_block' => ['screen-block', $arg, client_ip()], // блокировка атакующего с «Экрана» (адрес или подсеть)
         'git_deploy' => ['git-deploy', $arg],
         'git_deploy_force' => ['git-deploy', $arg, 'force'],
         'git_remove' => ['git-remove', $arg],

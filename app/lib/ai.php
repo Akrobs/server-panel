@@ -59,6 +59,35 @@ function ai_chat_list(): array
     return array_slice($out, 0, 30);
 }
 
+/**
+ * Карта возможностей панели для ИИ-помощника: «раздел меню: что в нём есть», только доступное этому пользователю.
+ * Без неё помощник не знает, что умеет сама панель, и советует сторонние программы там, где есть готовая кнопка.
+ * Источник тот же, что у быстрого поиска, поэтому новая возможность попадает к помощнику сама.
+ */
+function ai_panel_map(): string
+{
+    $by = [];
+    foreach (search_index() as $e) {
+        $t = trim((string) ($e['t'] ?? ''));
+        if ($t !== '' && !preg_match('~^\?p=(logout|login)~', (string) ($e['u'] ?? ''))) {
+            $by[(string) ($e['s'] ?? '')][$t] = 1;
+        }
+    }
+    $lines = [];
+    foreach ($by as $section => $titles) {
+        $lines[] = ($section !== '' ? $section : 'Прочее') . ': ' . implode('; ', array_keys($titles)) . '.';
+    }
+    $lines[] = '';
+    $lines[] = 'Подробнее о разделах:';
+    foreach (help_features() as $f) { // те же описания, что в справке «Все возможности панели»
+        $page = (string) preg_replace('/^\?p=([a-z]+).*$/', '$1', (string) $f[1]);
+        if ($f[1] !== null && ($f[1] === '' || can(PAGE_ROLE[$page] ?? 'viewer'))) {
+            $lines[] = '- ' . $f[0] . ': ' . $f[2];
+        }
+    }
+    return implode("\n", $lines);
+}
+
 /* ---------- Вложения: изображения, PDF, Word, текстовые файлы ---------- */
 
 function ai_file_dir(): string
@@ -311,7 +340,7 @@ function ai_api(string $do): void
             return;
         }
         @set_time_limit(240);
-        [$rc, $out] = helper(['ai-chat'], (string) json_encode(['messages' => ai_for_model($chat), 'session' => (string) $chat['id']], JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE));
+        [$rc, $out] = helper(['ai-chat'], (string) json_encode(['messages' => ai_for_model($chat), 'session' => (string) $chat['id'], 'panel' => ai_panel_map()], JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE));
         $r = json_decode($out, true);
         if (!is_array($r) || empty($r['ok'])) {
             ai_json(['chat' => $chat['id'], 'error' => is_array($r) ? (string) $r['error'] : 'Помощник не ответил: ' . mb_substr($out, 0, 300)]);

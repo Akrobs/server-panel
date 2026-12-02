@@ -74,6 +74,13 @@ function page_components(): void
 
 function page_overview(): void
 {
+    // «Экран» — командный центр в реальном времени. Отдельная вкладка той же главной, только для администратора.
+    // Ветка стоит до тяжёлых запросов к помощнику ниже: в режиме экрана они не нужны, страница открывается мгновенно.
+    if (can('admin') && ($_GET['v'] ?? '') === 'screen') {
+        layout('Экран', 'overview', screen_tabs(true) . screen_shell());
+        return;
+    }
+
     $ranges = ['1h' => [3600, '1 час'], '24h' => [86400, '24 часа'], '7d' => [604800, '7 дней']];
     $rk = isset($ranges[$_GET['r'] ?? '']) ? (string) $_GET['r'] : '24h';
     $range = $ranges[$rk][0];
@@ -132,6 +139,9 @@ function page_overview(): void
     $pu = helper_json_cached(['panel-update-check'], 21600);
     if (!empty($pu['data']['latest']) && version_compare($pu['data']['latest'], DSP_VERSION, '>')) {
         echo '<p class="banner">Доступна новая версия панели: <b>' . e($pu['data']['latest']) . '</b>. <a href="?p=settings#update">Обновить в один клик</a></p>';
+    }
+    if (can('admin')) {
+        echo screen_tabs(false);
     }
     echo stack_block();
     echo '<button type="button" class="home-search" id="home-search">' . icon('search', 'teal', 22) . '<span>Найти раздел, настройку или домен…</span><kbd>Ctrl K</kbd></button>';

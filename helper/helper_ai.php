@@ -495,7 +495,7 @@ function ai_exec_mode(): void
     exit(0);
 }
 
-function ai_system_prompt(bool $exec): string
+function ai_system_prompt(bool $exec, string $panel = ''): string
 {
     $os = preg_match('/^PRETTY_NAME="?([^"\n]+)/m', (string) @file_get_contents('/etc/os-release'), $m) ? $m[1] : PHP_OS;
     $ver = trim((string) @file_get_contents('/opt/dewiar-panel/VERSION'));
@@ -518,6 +518,16 @@ function ai_system_prompt(bool $exec): string
         $p .= "Выполнение команд на сервере сейчас выключено. Ты не видишь сервер и можешь только советовать. Команды, которые пользователь может выполнить сам, показывай в блоках ```bash. "
             . "Если для ответа нужно увидеть сервер, скажи, что это включается в разделе «ИИ-помощник» → «Подключение».\n";
     }
+    // Что умеет сама панель: список приходит от неё и уже учитывает права пользователя.
+    $panel = trim(mb_substr(mb_scrub($panel, 'UTF-8'), 0, 14000));
+    if ($panel !== '') {
+        $p .= "\nЧТО УМЕЕТ САМА ПАНЕЛЬ\n"
+            . "Ниже разделы меню панели и то, что в них есть у этого пользователя. Строки вида «По шагам: …» — готовые инструкции в разделе «Справка».\n"
+            . "- Если задача решается в панели, сначала назови раздел и кнопку (например: «Данные» → «Резервные копии» → «Скачать»), и только потом, если нужно, предлагай команды. Не советуй сторонние программы там, где есть готовая возможность.\n"
+            . "- Никогда не говори, что в панели чего-то нет, не сверившись со списком. Если возможности в списке нет, скажи, что не видишь её в панели, и предложи написать разработчику кнопкой с жучком внизу меню.\n"
+            . "- Не выдумывай разделы и кнопки, которых нет в списке.\n\n"
+            . $panel . "\n";
+    }
     return $p;
 }
 
@@ -526,6 +536,7 @@ function ai_chat(): void
     $in = stdin_json();
     $c = ai_cfg();
     $c['_session'] = preg_match('~^[A-Za-z0-9_\-]{1,64}$~', (string) ($in['session'] ?? '')) ? (string) $in['session'] : ''; // номер диалога в панели
+    $c['_panel'] = is_string($in['panel'] ?? null) ? $in['panel'] : ''; // карта возможностей панели: что доступно этому пользователю
     $json = JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE;
     if ($c['provider'] === '' || $c['model'] === '') {
         echo json_encode(['ok' => false, 'error' => 'ИИ-помощник ещё не подключён.'], $json);
@@ -576,7 +587,7 @@ function ai_chat(): void
                 . '. Помощник перешёл на запасное «' . ai_conn_name($alt) . '», теперь оно основное.'
                 . (!empty($c['exec']) && empty($alt['exec']) ? ' Доступ к серверу у него выключен: включите его во вкладке «Подключение», если он нужен.' : '');
             $c = ai_conn_swap($c, $n);
-            ai_cfg_write($c);
+            ai_cfg_write(array_diff_key($c, ['_session' => 1, '_panel' => 1])); // служебные поля одного запроса в настройки не пишем
             $r = $r2;
             break;
         }
@@ -608,7 +619,7 @@ function ai_ask(array $c, array $msgs, bool $hasImages): array
         $textPart = ['type' => 'text', 'text' => $m['content'] !== '' ? $m['content'] : 'Посмотри изображение.'];
         $msgs[$i] = ['role' => $m['role'], 'content' => $anthropic ? array_merge($parts, [$textPart]) : array_merge([$textPart], $parts)];
     }
-    $system = ai_system_prompt((bool) $c['exec']);
+    $system = ai_system_prompt((bool) $c['exec'], (string) ($c['_panel'] ?? ''));
     [$model, $extra] = ai_model_parse((string) $c['model']);
     if ($anthropic) {
         $url = $c['base'] . '/messages';
