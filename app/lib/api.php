@@ -38,6 +38,9 @@ function api_actions(string $arg): array
         'mail_flush' => ['mail-flush'],
         'mail_clear_frozen' => ['mail-clear-frozen'],
         'screen_block' => ['screen-block', $arg, client_ip()], // блокировка атакующего с «Экрана» (адрес или подсеть)
+        'screen_trust' => ['screen-trust', $arg],     // отметить адрес своим: в тревогу не попадает
+        'screen_untrust' => ['screen-untrust', $arg],
+        'screen_unblock' => ['screen-unblock', $arg], // снять блокировку, поставленную с «Экрана»
         'git_deploy' => ['git-deploy', $arg],
         'git_deploy_force' => ['git-deploy', $arg, 'force'],
         'git_remove' => ['git-remove', $arg],

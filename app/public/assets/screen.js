@@ -14,13 +14,15 @@
   var CFG = read('scr-cfg', { poll: 5000 });
   var csrfMeta = document.querySelector('meta[name=csrf]');
   var CSRF = csrfMeta ? csrfMeta.content : '';
-  var LABEL_TONE = { flood: 'bad', brute: 'bad', scan: 'bad', bot: 'warn', ok: 'ok' };
+  // Цвет строки и ярлыка: красный — похоже на атаку, жёлтый — частые запросы (стоит посмотреть), остальное спокойное
+  var LABEL_TONE = { flood: 'bad', brute: 'bad', scan: 'bad', heavy: 'warn', bot: 'ok', trust: 'trust', ok: 'ok' };
 
   var last = null;            // последний разбор от сервера
   var lastOk = 0;             // когда сервер ответил в последний раз
   var view = 'bad';           // какие источники в таблице: подозрительные или все
   var busy = {};              // адреса, по которым идёт блокировка
-  var confirming = '';        // адрес, для которого спрашиваем про подсеть
+  var confirming = '';        // адрес, для которого ждём подтверждения блокировки
+  var confirmNet = false;     // подтверждаем блокировку всей подсети, а не одного адреса
   var feedSeen = null;        // ключи уже показанных событий ленты
   var kpiNow = {};            // текущие значения показателей (для плавного счёта)
   var dotNodes = {}, arcNodes = {};
@@ -96,7 +98,7 @@
     kpi('scr-probe', t.probe);
     kpi('scr-blocked', t.blocked);
     $('scr-cdn').hidden = !last.cdn_hint;
-    level(t.bad || 0, rows);
+    level(t, rows);
     drawMap();
     drawPulse();
     drawFeed();
@@ -117,9 +119,10 @@
     })(start);
   }
 
-  function level(bad, rows) {
+  // Уровень: «атака» — есть шквал или пять и больше источников с признаками взлома; частые запросы сами по себе — только «внимание»
+  function level(t, rows) {
     var flood = rows.some(function (r) { return r.label === 'flood' && !r.blocked; });
-    var l = bad === 0 ? 'ok' : (flood || bad >= 5 ? 'bad' : 'warn');
+    var l = !t.bad ? 'ok' : (flood || t.attack >= 5 ? 'bad' : 'warn');
     var el = $('scr-level');
     el.dataset.l = l;
     el.textContent = l === 'ok' ? 'Спокойно' : (l === 'warn' ? 'Повышенное внимание' : 'Идёт атака');
@@ -134,7 +137,7 @@
     if (off) { elDots.textContent = elArcs.textContent = elHome.textContent = elLabels.textContent = ''; dotNodes = {}; arcNodes = {}; $('scr-map-empty').hidden = true; return; }
 
     var list = (last.countries || []).filter(function (c) { return GEO[c.cc]; });
-    list.forEach(function (c) { c.tone = c.bad > 0 ? (c.top === 'bot' ? 'warn' : 'bad') : 'ok'; });
+    list.forEach(function (c) { c.tone = c.top === 2 ? 'bad' : (c.top === 1 ? 'warn' : 'ok'); });
     var max = list.reduce(function (m, c) { return Math.max(m, c.hits); }, 1);
     var home = last.home && GEO[last.home] ? GEO[last.home] : null;
     $('scr-map-empty').hidden = list.length > 0;
@@ -214,7 +217,7 @@
     var c = g.__d, box = elWrap.getBoundingClientRect();
     elTip.innerHTML = '<b>' + esc(GEO[c.cc][2]) + '</b>' + fmt(c.hits) + ' ' + plural(c.hits, 'запрос', 'запроса', 'запросов')
       + ' · ' + c.ips + ' ' + plural(c.ips, 'адрес', 'адреса', 'адресов')
-      + (c.bad ? '<i class="t-' + c.tone + '">' + fmt(c.bad) + ' — подозрительные</i>' : '<i>подозрительных нет</i>');
+      + (c.bad ? '<i class="t-' + c.tone + '">' + fmt(c.bad) + (c.tone === 'bad' ? ' — похоже на атаку' : ' — от частых источников') + '</i>' : '<i>ничего подозрительного</i>');
     elTip.hidden = false;
     var x = ev.clientX - box.left + 14, y = ev.clientY - box.top + 14;
     elTip.style.left = Math.min(x, box.width - elTip.offsetWidth - 8) + 'px';
@@ -299,9 +302,11 @@
     var badN = (last.totals || {}).bad || 0;
     $('scr-n-bad').textContent = fmt(badN);
     $('scr-n-all').textContent = fmt((last.totals || {}).ips || 0);
+    $('scr-n-blk').textContent = fmt((last.blocks || []).length);
+    if (view === 'blocks') { drawBlocks(); return; }
 
     var list = rows.filter(function (r) {
-      if (view === 'bad' && r.label === 'ok') { return false; }
+      if (view === 'bad' && !r.rank) { return false; }
       if (type && r.label !== type) { return false; }
       if (!q) { return true; }
       var name = r.cc && GEO[r.cc] ? GEO[r.cc][2] : '';
@@ -311,7 +316,7 @@
       if (sort === 'hits') { return b.hits - a.hits; }
       if (sort === 'rpm') { return b.rpm - a.rpm; }
       if (sort === 'last') { return b.last - a.last; }
-      return (b.label !== 'ok') - (a.label !== 'ok') || b.score - a.score;
+      return b.rank - a.rank || b.score - a.score;
     });
     var maxRpm = list.reduce(function (m, r) { return Math.max(m, r.rpm); }, 1);
 
@@ -337,18 +342,24 @@
     var act;
     if (r.me) {
       act = '<span class="scr-me">это вы</span>';
+    } else if (r.label === 'trust') {
+      act = '<button type="button" class="scr-btn ghost" data-untrust="' + esc(r.ip) + '">снять отметку</button>';
     } else if (r.blocked) {
-      act = '<span class="scr-done">заблокирован</span>';
+      act = '<span class="scr-done">заблокирован</span>'
+        + (r.unblock ? '<button type="button" class="scr-btn ghost" data-unblock="' + esc(r.unblock) + '">разблокировать</button>' : '');
     } else if (busy[r.ip]) {
       act = '<span class="dim">блокирую…</span>';
     } else if (confirming === r.ip) {
-      act = '<span class="scr-confirm">Вся подсеть, 254 адреса?<button type="button" class="scr-btn" data-yes="' + esc(r.ip) + '">Да</button><button type="button" class="scr-btn ghost" data-no="1">Нет</button></span>';
+      // Подтверждение прямо в строке. Если улик нет, говорим об этом: так труднее заблокировать нужного человека по ошибке.
+      var ask = (r.rank < 2 ? 'Признаков взлома нет. ' : '') + (confirmNet ? 'Всю подсеть, 254 адреса, на 4 часа?' : 'Заблокировать на 4 часа?');
+      act = '<span class="scr-confirm">' + ask + '<button type="button" class="scr-btn" data-yes="' + esc(r.ip) + '">Да</button><button type="button" class="scr-btn ghost" data-no="1">Нет</button></span>';
     } else {
-      act = '<button type="button" class="scr-btn" data-ip="' + esc(r.ip) + '">Заблокировать</button>'
-        + (r.ip.indexOf(':') < 0 ? '<button type="button" class="scr-btn ghost" data-net="' + esc(r.ip) + '" title="Заблокировать всю подсеть /24 — 254 соседних адреса">/24</button>' : '');
+      act = '<button type="button" class="scr-btn' + (r.rank < 2 ? ' soft' : '') + '" data-ip="' + esc(r.ip) + '">Заблокировать</button>'
+        + (r.ip.indexOf(':') < 0 ? '<button type="button" class="scr-btn ghost" data-net="' + esc(r.ip) + '" title="Заблокировать всю подсеть /24 — 254 соседних адреса">/24</button>' : '')
+        + (r.rank ? '<button type="button" class="scr-btn ghost own" data-trust="' + esc(r.ip) + '" title="Это мой адрес или известная мне служба: не считать подозрительным">свой</button>' : '');
     }
 
-    return '<tr class="r-' + tn + (r.blocked ? ' is-blocked' : '') + '">'
+    return '<tr class="r-' + (tn === 'trust' ? 'ok' : tn) + (r.blocked ? ' is-blocked' : '') + '">'
       + '<td class="mono">' + esc(r.ip) + '</td>'
       + '<td class="ctry">' + country + '</td>'
       + '<td class="sites">' + sitesHtml + '</td>'
@@ -361,7 +372,7 @@
 
   /* ---------- Блокировка ---------- */
 
-  // Один адрес блокируется сразу; подсеть — после подтверждения прямо в строке.
+  // Блокировка всегда после подтверждения в строке и всегда временная; снять её можно на вкладке «Заблокированные».
   function block(ip, isNet) {
     var target = isNet ? ip.replace(/\.\d+$/, '.0') + '/24' : ip;
     busy[ip] = true;
@@ -374,12 +385,46 @@
         delete busy[ip];
         if (res.ok) {
           var pref = isNet ? ip.replace(/\.\d+$/, '.') : null;
-          (last.rows || []).forEach(function (r) { if (r.ip === ip || (pref && r.ip.indexOf(pref) === 0)) { r.blocked = true; } });
-          last.totals.blocked = (Number(last.totals.blocked) || 0) + 1;
-          kpi('scr-blocked', last.totals.blocked);
+          (last.rows || []).forEach(function (r) { if (r.ip === ip || (pref && r.ip.indexOf(pref) === 0)) { r.blocked = true; r.unblock = target; } });
+          poll(); // список блокировок и счётчик возьмём с сервера
         }
         toast(String(res.log || (res.ok ? 'Заблокировано.' : 'Не удалось заблокировать.')).trim(), !res.ok);
         drawTable();
+      });
+  }
+
+  // Вкладка «Заблокированные»: то, что закрыто с экрана. Каждую блокировку можно снять сразу; иначе она истечёт сама.
+  function drawBlocks() {
+    var l = (last.blocks || []).slice().sort(function (a, b) { return a.until - b.until; });
+    elEmpty.hidden = l.length > 0;
+    if (!l.length) { elEmpty.innerHTML = 'С экрана сейчас никто не заблокирован. Блокировки CrowdSec и fail2ban — в разделе «Безопасность».'; }
+    elRows.innerHTML = l.map(function (x) {
+      var left = Math.max(0, x.until - Math.floor(Date.now() / 1000));
+      var txt = left >= 3600 ? Math.floor(left / 3600) + ' ч ' + Math.floor(left % 3600 / 60) + ' мин' : Math.max(1, Math.floor(left / 60)) + ' мин';
+      return '<tr class="r-ok"><td class="mono">' + esc(x.target) + '</td>'
+        + '<td colspan="4" class="dim">' + (x.target.indexOf('/') > 0 ? 'подсеть' : 'адрес') + ' · ' + (x.via === 'crowdsec' ? 'через CrowdSec' : 'правило файрвола') + ' · с ' + clock(x.at).slice(0, 5) + '</td>'
+        + '<td colspan="2">снимется сама через ' + txt + '</td>'
+        + '<td class="scr-act"><button type="button" class="scr-btn ghost show" data-unblock="' + esc(x.target) + '">Разблокировать</button></td></tr>';
+    }).join('');
+  }
+  function unblock(target) {
+    fetch('?p=api', { method: 'POST', headers: { 'X-CSRF': CSRF }, body: new URLSearchParams({ action: 'screen_unblock', arg: target }) })
+      .then(function (r) { return r.json(); })
+      .catch(function () { return { ok: false, log: 'Нет связи с сервером.' }; })
+      .then(function (res) {
+        toast(String(res.log || (res.ok ? 'Разблокировано.' : 'Не получилось.')).trim(), !res.ok);
+        poll();
+      });
+  }
+
+  // «Свой адрес»: собственная служба, офис или известный клиент. В тревогу и в число подозрительных не попадает.
+  function trust(ip, on) {
+    fetch('?p=api', { method: 'POST', headers: { 'X-CSRF': CSRF }, body: new URLSearchParams({ action: on ? 'screen_trust' : 'screen_untrust', arg: ip }) })
+      .then(function (r) { return r.json(); })
+      .catch(function () { return { ok: false, log: 'Нет связи с сервером.' }; })
+      .then(function (res) {
+        toast(String(res.log || (res.ok ? 'Готово.' : 'Не получилось.')).trim(), !res.ok);
+        if (res.ok) { poll(); }
       });
   }
 
@@ -399,10 +444,14 @@
     if (!b) { return; }
     if (b.dataset.view) {
       view = b.dataset.view;
+      root.dataset.view = view;
       [].forEach.call(root.querySelectorAll('.scr-seg button'), function (x) { x.classList.toggle('on', x === b); });
-    } else if (b.dataset.ip) { block(b.dataset.ip, false); return; }
-    else if (b.dataset.net) { confirming = b.dataset.net; }
-    else if (b.dataset.yes) { block(b.dataset.yes, true); return; }
+    } else if (b.dataset.ip) { confirming = b.dataset.ip; confirmNet = false; }
+    else if (b.dataset.net) { confirming = b.dataset.net; confirmNet = true; }
+    else if (b.dataset.yes) { block(b.dataset.yes, confirmNet); return; }
+    else if (b.dataset.unblock) { unblock(b.dataset.unblock); return; }
+    else if (b.dataset.trust) { trust(b.dataset.trust, true); return; }
+    else if (b.dataset.untrust) { trust(b.dataset.untrust, false); return; }
     else if (b.dataset.no) { confirming = ''; }
     else { return; }
     if (last) { drawTable(); }

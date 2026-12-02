@@ -77,9 +77,9 @@ function screen_shell(): string
     $h .= '<div class="scr-kpis">'
         . screen_kpi('scr-hits', 'Запросов', 'за 15 минут')
         . screen_kpi('scr-ips', 'Источников', 'разных адресов')
-        . screen_kpi('scr-att', 'Подозрительных', 'ведут себя как атака', 'bad')
+        . screen_kpi('scr-att', 'Подозрительных', 'стоит посмотреть', 'bad')
         . screen_kpi('scr-probe', 'Проб', 'входа и уязвимостей', 'warn')
-        . screen_kpi('scr-blocked', 'Заблокировано', 'действующих правил', 'ok')
+        . screen_kpi('scr-blocked', 'Заблокировано', 'адресов и подсетей', 'ok')
         . '</div>';
 
     // Карта рисуется всегда; готовность гео-базы сообщает помощник в каждом опросе, и скрипт по нему либо зажигает
@@ -93,7 +93,7 @@ function screen_shell(): string
         . '<i class="scr-sweep" aria-hidden="true"></i>'
         . '<b class="scr-corner c1"></b><b class="scr-corner c2"></b><b class="scr-corner c3"></b><b class="scr-corner c4"></b>'
         . '<div class="scr-tip" id="scr-tip" hidden></div>'
-        . '<div class="scr-map-legend"><span><i class="dot d-bad"></i>атака</span><span><i class="dot d-warn"></i>пробы и боты</span>'
+        . '<div class="scr-map-legend"><span><i class="dot d-bad"></i>атака</span><span><i class="dot d-warn"></i>частые запросы</span>'
         . '<span><i class="dot d-ok"></i>обычный трафик</span><span id="scr-home-leg" hidden><i class="dot d-home"></i>ваш сервер</span></div>'
         . '<div class="scr-map-empty" id="scr-map-empty" hidden>Запросов с определяемых стран за 15 минут нет</div>'
         . '<div class="scr-map-off" id="scr-map-off" hidden>' . icon('globe', 'sky', 44)
@@ -113,19 +113,27 @@ function screen_shell(): string
         . '<div class="scr-pulse-leg"><span><i class="ln l-all"></i>все запросы</span><span><i class="ln l-bad"></i>пробы входа и уязвимостей</span><span class="scr-pulse-x">−15 мин … сейчас</span></div></div>';
 
     $h .= '<p class="scr-note">Страна определяется приблизительно, по базе адресов: VPN, Tor и прокси показывают страну сервера, а не человека. '
-        . 'Ярлык поведения — оценка за 15 минут, а не приговор: перед блокировкой посмотрите, к каким сайтам и как часто идёт обращение.</p>';
+        . 'Ярлык поведения — оценка за 15 минут, а не приговор: перед блокировкой посмотрите, к каким сайтам и как часто идёт обращение. Если источник вам знаком — ваша служба, офис, проверенный клиент — отметьте его кнопкой «свой», и экран перестанет на него реагировать.</p>';
     $h .= '<p class="scr-note scr-warn" id="scr-cdn" hidden>Похоже, перед сайтами стоит CDN или обратный прокси: почти весь трафик идёт с одного адреса. '
         . 'Тогда в журнале виден адрес CDN, а не посетителя, и блокировать его нельзя. Настройте передачу настоящего адреса клиента (real_ip), чтобы экран показывал источники верно.</p>';
+
+    // Выгрузка сводки: по ней разработчик подстраивает правила оценки под настоящий трафик.
+    $h .= '<details class="scr-export"><summary>Экран ошибается? Выгрузите сводку для разбора</summary>'
+        . '<p>Файл помогает разработчику подстроить оценку под ваш трафик. Это не журнал: в нём счётчики по источникам за 15 минут, самые частые программы-клиенты '
+        . 'и адреса страниц. У адресов посетителей скрыто последнее число, параметры запросов (всё после «?») отброшены. Пароли и содержимое запросов в журналы сервера '
+        . 'не попадают, поэтому в файле их нет. Файл скачивается на ваш компьютер и никуда не отправляется: передавать его или нет, решаете вы.</p>'
+        . '<a class="scr-btn-link" href="?p=screen&amp;export=1" download>Скачать сводку</a></details>';
 
     // Управление таблицей.
     $h .= '<div class="scr-controls">'
         . '<div class="scr-seg" role="group" aria-label="Какие источники показывать">'
         . '<button type="button" class="on" data-view="bad">Подозрительные <b id="scr-n-bad">0</b></button>'
-        . '<button type="button" data-view="all">Все <b id="scr-n-all">0</b></button></div>'
+        . '<button type="button" data-view="all">Все <b id="scr-n-all">0</b></button>'
+        . '<button type="button" data-view="blocks">Заблокированные <b id="scr-n-blk">0</b></button></div>'
         . '<input type="search" id="scr-q" class="scr-q" placeholder="Поиск по адресу, стране или сайту" autocomplete="off">'
         . '<select id="scr-type" class="scr-sel" aria-label="Поведение">'
         . '<option value="">Любое поведение</option><option value="flood">Шквал запросов</option><option value="brute">Подбор пароля</option>'
-        . '<option value="scan">Поиск уязвимостей</option><option value="bot">Боты</option></select>'
+        . '<option value="scan">Поиск уязвимостей</option><option value="heavy">Частые запросы</option><option value="bot">Программы-клиенты</option><option value="trust">Свои адреса</option></select>'
         . '<select id="scr-sort" class="scr-sel" aria-label="Сортировка">'
         . '<option value="score">Сначала опаснее</option><option value="hits">Больше запросов</option>'
         . '<option value="rpm">Выше частота</option><option value="last">Самые свежие</option></select>'
@@ -162,6 +170,16 @@ function route_screen(): void
     if (!can('admin')) {
         http_response_code(403);
         echo json_encode(['error' => 'Недостаточно прав.'], JSON_UNESCAPED_UNICODE);
+        return;
+    }
+    if (isset($_GET['export'])) { // сводка для разбора: файл, который владелец сам решает, кому передать
+        [$rc, $out] = helper(['screen-export']);
+        if ($rc !== 0 || json_decode($out) === null) {
+            echo json_encode(['error' => 'Не удалось собрать сводку.', 'detail' => mb_substr(trim($out), 0, 200)], JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
+            return;
+        }
+        header('Content-Disposition: attachment; filename="dewiar-ekran-' . date('Ymd-Hi') . '.json"');
+        echo $out;
         return;
     }
     [$rc, $out] = helper(['screen']);

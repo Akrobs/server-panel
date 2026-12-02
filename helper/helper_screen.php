@@ -192,11 +192,21 @@ function screen_is_auth(string $url): bool
     return (bool) preg_match('~(wp-login|xmlrpc\.php|/administrator|/user/login|/login\b|/signin|/owa/|/autodiscover|phpmyadmin)~i', $url);
 }
 
-/** Адрес, который запрашивают только в поисках уязвимостей: служебные файлы, копии, чужие оболочки. */
-function screen_is_probe(string $url): bool
+/**
+ * Запрос в поисках уязвимостей. Служебные файлы (.env, .git, wp-config…) посетителям не нужны никогда — это проба при
+ * любом ответе. Архивы, копии и чужие папки бывают и законными (сайт сам раздаёт .zip), поэтому их считаем пробой,
+ * только когда сервер ответил отказом: значит, файла нет и его искали наугад.
+ */
+function screen_is_probe(string $url, int $status): bool
 {
-    return (bool) preg_match('~(/\.env|/\.git|/\.aws|/\.ssh|/\.svn|/vendor/|wp-config|/boaform|/cgi-bin|eval-stdin|/shell|/backup|\.(bak|sql|old|zip|tar|gz|7z)$)~i', $url);
+    if (preg_match('~(/\.env|/\.git|/\.aws|/\.ssh|/\.svn|wp-config|/boaform|eval-stdin)~i', $url)) {
+        return true;
+    }
+    return $status >= 400 && preg_match('~(/vendor/|/cgi-bin|/shell|/backup|\.(bak|sql|old|zip|tar|gz|7z)$)~i', $url);
 }
+
+/** Ярлыки, которые считаются поводом посмотреть на адрес. Автоматические клиенты и свои адреса сюда не входят. */
+const SCREEN_ATTACK = ['flood' => 2, 'brute' => 2, 'scan' => 2, 'heavy' => 1];
 
 /** Какой ярлык повесить адресу по его поведению за окно. Это предположение, не точное знание. */
 function screen_label(array $b): array
@@ -205,10 +215,8 @@ function screen_label(array $b): array
     $span = max(60, (int) $b['last'] - (int) $b['first']);
     $rpm = $hits / ($span / 60);
     $e4 = (int) $b['e4'] / $hits;
+    $err = ((int) $b['e4'] + (int) $b['e5']) / $hits;
     $paths = count((array) $b['paths']);
-    if ($rpm >= 120) {
-        return ['flood', 'шквал запросов'];
-    }
     // WordPress на неверный пароль отвечает 200, поэтому много отправок формы входа — признак сам по себе
     if ((int) ($b['authp'] ?? 0) >= 8 || ((int) $b['auth'] >= 5 && $e4 > 0.3)) {
         return ['brute', 'подбор пароля'];
@@ -216,8 +224,17 @@ function screen_label(array $b): array
     if ((int) ($b['probe'] ?? 0) >= 5 || ($paths >= 20 && $e4 > 0.4)) {
         return ['scan', 'поиск уязвимостей'];
     }
+    // Шквал: от десяти запросов в секунду дольше двух минут, либо от двух в секунду, когда сервер на треть отвечает отказом.
+    // Просто частые запросы без отказов — ещё не атака: так ходят программы-клиенты и собственные службы владельца.
+    $long = (int) $b['last'] - (int) $b['first'] >= 120; // разовый всплеск на минуту — ещё не шквал
+    if (($rpm >= 600 && $long) || ($rpm >= 120 && $err >= 0.3 && $hits >= 200)) {
+        return ['flood', 'шквал запросов'];
+    }
+    if ($rpm >= 120) {
+        return ['heavy', 'частые запросы'];
+    }
     if ((int) $b['bot'] >= $hits * 0.7 && $hits >= 10) {
-        return ['bot', 'бот'];
+        return ['bot', 'программа-клиент'];
     }
     return ['ok', 'обычный'];
 }
@@ -233,7 +250,7 @@ function screen_score(array $b): float
 function screen_state_load(): array
 {
     $s = json_decode((string) @file_get_contents(screen_dir() . '/' . SCREEN_STATE), true);
-    $empty = ['v' => SCREEN_STATE_V, 'logs' => [], 'ips' => [], 'min' => [], 'feed' => [], 'bans' => ['t' => 0, 'list' => []], 'blocked' => [], 'home' => ['t' => 0, 'cc' => '']];
+    $empty = ['v' => SCREEN_STATE_V, 'logs' => [], 'ips' => [], 'min' => [], 'feed' => [], 'bans' => ['t' => 0, 'list' => []], 'home' => ['t' => 0, 'cc' => '']];
     return is_array($s) && (int) ($s['v'] ?? 0) === SCREEN_STATE_V ? $s + $empty : $empty; // состояние старого формата не разбираем: начинаем окно заново
 }
 
@@ -292,6 +309,24 @@ function screen_own_ips(): array
     return $ips;
 }
 
+/** Журналы, которые читает экран: свой журнал каждого сайта и общий журнал сервера. Путь → домен ('' у общего). */
+function screen_logs(array $sites): array
+{
+    $logs = [];
+    foreach ($sites as $domain => $s) {
+        $log = (string) ($s['access_log'] ?? '');
+        if ($log !== '' && is_file($log) && !isset($logs[$log])) {
+            $logs[$log] = (string) $domain;
+        }
+    }
+    foreach (['/var/log/nginx/access.log'] as $common) { // сайты без своего журнала пишут в общий журнал сервера
+        if (is_file($common) && !isset($logs[$common])) {
+            $logs[$common] = '';
+        }
+    }
+    return $logs;
+}
+
 /**
  * Один опрос: дочитывает новые строки журналов каждого сайта, обновляет накопительную картину за окно,
  * выбрасывает умолкшие адреса и отдаёт готовое для показа.
@@ -306,18 +341,7 @@ function screen_scan(): array
     $seen = [];
     $feed = [];
 
-    $logs = [];
-    foreach ($sites as $domain => $s) {
-        $log = (string) ($s['access_log'] ?? '');
-        if ($log !== '' && is_file($log) && !isset($logs[$log])) {
-            $logs[$log] = $domain;
-        }
-    }
-    foreach (['/var/log/nginx/access.log'] as $common) { // сайты без своего журнала пишут в общий журнал сервера
-        if (is_file($common) && !isset($logs[$common])) {
-            $logs[$common] = '';
-        }
-    }
+    $logs = screen_logs($sites);
     foreach ($logs as $log => $domain) {
         $seen[$log] = true;
         $size = (int) filesize($log);
@@ -366,8 +390,9 @@ function screen_scan(): array
             if ($ua !== '' && preg_match(BOT_RE, $ua)) {
                 $b['bot']++;
             }
-            $isAuth = screen_is_auth($url);
-            $isProbe = !$isAuth && screen_is_probe($url);
+            // Открыть страницу входа — не попытка входа: считаем отправку формы и отказы в доступе
+            $isAuth = screen_is_auth($url) && ($m[3] === 'POST' || $stt === 401 || $stt === 403);
+            $isProbe = !$isAuth && screen_is_probe($url, $stt);
             if ($isAuth) {
                 $b['auth']++;
                 $b['authp'] += $m[3] === 'POST' ? 1 : 0;
@@ -439,11 +464,7 @@ function screen_scan(): array
         unset($list['']);
         $st['bans'] = ['t' => $now, 'list' => $list];
     }
-    foreach ((array) $st['blocked'] as $t => $until) { // блокировки, поставленные с экрана: помним, пока действуют
-        if ((int) $until < $now) {
-            unset($st['blocked'][$t]);
-        }
-    }
+    $blocks = screen_blocks_expire(); // блокировки, поставленные с экрана: истёкшие снимаются сами
     // «Дом» на карте — страна самого сервера: по первому внешнему адресу. Раз в час, либо когда появилась гео-база
     if (geo_ready() && ($now - (int) ($st['home']['t'] ?? 0) > 3600 || ($st['home']['cc'] ?? '') === '')) {
         $cc = '';
@@ -462,51 +483,56 @@ function screen_scan(): array
     }
 
     $banned = (array) ($st['bans']['list'] ?? []);
-    $own = array_keys((array) $st['blocked']);
-    $isBlocked = function (string $ip) use ($banned, $own): bool {
-        if (isset($banned[$ip])) {
-            return true;
-        }
+    $own = array_keys($blocks);
+    // Чем закрыт адрес: '' — открыт, строка — наша блокировка (её можно снять с экрана), true — блокировка CrowdSec или fail2ban
+    $isBlocked = function (string $ip) use ($banned, $own) {
         foreach ($own as $t) {
             if (screen_covers((string) $t, $ip)) {
-                return true;
+                return (string) $t;
             }
         }
-        return false;
+        return isset($banned[$ip]) ? true : '';
     };
 
     $byCc = [];
     $rows = [];
-    $tot = ['hits' => 0, 'probe' => 0, 'bad' => 0];
+    $tot = ['hits' => 0, 'probe' => 0, 'bad' => 0, 'attack' => 0];
+    $trust = screen_trust_list();
     $topIp = ['', 0, 'ok'];
     foreach ($st['ips'] as $ip => $b) {
         $ip = (string) $ip;
         [$label, $labelText] = screen_label($b);
+        $trusted = screen_trusted($ip, $trust);
+        if ($trusted) {
+            [$label, $labelText] = ['trust', 'свой адрес']; // владелец отметил адрес своим: в тревогу он не попадает
+        }
+        $rank = SCREEN_ATTACK[$label] ?? 0;
         $hits = (int) $b['hits'];
         $tot['hits'] += $hits;
         $tot['probe'] += (int) $b['auth'] + (int) ($b['probe'] ?? 0);
-        $tot['bad'] += $label !== 'ok' ? 1 : 0;
+        $tot['bad'] += $rank > 0 ? 1 : 0;
+        $tot['attack'] += $rank > 1 ? 1 : 0;
         if ($hits > $topIp[1]) {
             $topIp = [$ip, $hits, $label];
         }
         $cc = (string) ($b['cc'] ?? '');
         if ($cc !== '') {
-            $byCc[$cc] = $byCc[$cc] ?? ['hits' => 0, 'bad' => 0, 'ips' => 0, 'top' => 'ok'];
+            $byCc[$cc] = $byCc[$cc] ?? ['hits' => 0, 'bad' => 0, 'ips' => 0, 'top' => 0];
             $byCc[$cc]['hits'] += $hits;
             $byCc[$cc]['ips']++;
-            if ($label !== 'ok') {
+            if ($rank > 0) {
                 $byCc[$cc]['bad'] += $hits;
-                $byCc[$cc]['top'] = $byCc[$cc]['top'] === 'ok' || $label === 'flood' ? $label : $byCc[$cc]['top'];
+                $byCc[$cc]['top'] = max($byCc[$cc]['top'], $rank); // 2 — атака, 1 — частые запросы
             }
         }
         $span = max(60, (int) $b['last'] - (int) $b['first']);
         $rows[] = ['ip' => $ip, 'cc' => $cc, 'hits' => $hits, 'rpm' => round($hits / ($span / 60), 1),
             'e4' => (int) $b['e4'], 'e5' => (int) $b['e5'], 'label' => $label, 'label_text' => $labelText,
             'sites' => array_slice(array_map('strval', array_keys((array) $b['sites'])), 0, 4), 'last' => (int) $b['last'],
-            'score' => round(screen_score($b), 1), 'blocked' => $isBlocked($ip)];
+            'score' => round(screen_score($b), 1), 'blocked' => $isBlocked($ip) !== '', 'unblock' => is_string($isBlocked($ip)) ? $isBlocked($ip) : '', 'rank' => $rank];
     }
     usort($rows, function ($a, $b) {
-        return [$b['label'] !== 'ok', $b['score']] <=> [$a['label'] !== 'ok', $a['score']];
+        return [$b['rank'], $b['score']] <=> [$a['rank'], $a['score']];
     });
 
     $countries = [];
@@ -528,8 +554,11 @@ function screen_scan(): array
         'window' => SCREEN_WINDOW,
         'geo_ready' => geo_ready(),
         'home' => (string) ($st['home']['cc'] ?? ''),
-        'totals' => ['hits' => $tot['hits'], 'ips' => count($st['ips']), 'bad' => $tot['bad'], 'probe' => $tot['probe'],
+        'totals' => ['hits' => $tot['hits'], 'ips' => count($st['ips']), 'bad' => $tot['bad'], 'attack' => $tot['attack'], 'probe' => $tot['probe'],
             'blocked' => count($banned) + count($own)],
+        'blocks' => array_map(function ($t, $v) {
+            return ['target' => (string) $t, 'until' => (int) $v['until'], 'at' => (int) $v['at'], 'via' => (string) $v['via']];
+        }, array_keys($blocks), array_values($blocks)),
         'series' => $series,
         'countries' => $countries,
         'feed' => $feedOut,
@@ -538,6 +567,157 @@ function screen_scan(): array
         // адрес CDN или прокси, а не клиента. При шквале с одного адреса подсказка не нужна: это атака.
         'cdn_hint' => ($tot['hits'] > 50 && $topIp[1] > $tot['hits'] * 0.6 && $topIp[2] === 'ok'),
     ];
+}
+
+/* ---------- Выгрузка для разбора ---------- */
+
+/**
+ * Сводка за окно наблюдения — чтобы разработчик мог подстроить правила оценки под настоящий трафик.
+ * Это не журнал: в файле счётчики по источникам, самые частые программы-клиенты и адреса страниц.
+ * У адресов посетителей скрыто последнее число, параметры запросов (всё после «?») отброшены.
+ */
+function screen_export(): array
+{
+    $now = time();
+    $since = $now - SCREEN_WINDOW;
+    $ips = [];
+    $uaAll = [];
+    $pathAll = [];
+    $lines = 0;
+    foreach (screen_logs(load_sites(false)) as $log => $domain) {
+        $h = @fopen($log, 'rb');
+        if (!$h) {
+            continue;
+        }
+        $size = (int) filesize($log);
+        if ($size > SCREEN_MAX_READ * 2) {
+            fseek($h, $size - SCREEN_MAX_READ * 2);
+            fgets($h);
+        }
+        while (($line = fgets($h)) !== false) {
+            if (!preg_match(LOG_RE, $line, $m)) {
+                continue;
+            }
+            $ts = log_time($m[2]);
+            if ($ts < $since || $ts > $now + 60 || filter_var($m[1], FILTER_VALIDATE_IP) === false) {
+                continue;
+            }
+            $lines++;
+            $ip = $m[1];
+            $stt = (int) $m[5];
+            $path = mb_substr(mb_scrub((string) strtok((string) $m[4], '?'), 'UTF-8'), 0, 90);
+            $ua = mb_substr(mb_scrub((string) ($m[8] ?? ''), 'UTF-8'), 0, 140);
+            $b = $ips[$ip] ?? ['hits' => 0, 'e4' => 0, 'e5' => 0, 'bot' => 0, 'auth' => 0, 'authp' => 0, 'probe' => 0, 'paths' => [], 'sites' => [], 'first' => $ts, 'last' => $ts, 'ua' => [], 'req' => []];
+            $b['hits']++;
+            $b['first'] = min($b['first'], $ts);
+            $b['last'] = max($b['last'], $ts);
+            if ($stt >= 500) {
+                $b['e5']++;
+            } elseif ($stt >= 400) {
+                $b['e4']++;
+            }
+            if ($ua !== '' && preg_match(BOT_RE, $ua)) {
+                $b['bot']++;
+            }
+            $isAuth = screen_is_auth($path) && ($m[3] === 'POST' || $stt === 401 || $stt === 403);
+            if ($isAuth) {
+                $b['auth']++;
+                $b['authp'] += $m[3] === 'POST' ? 1 : 0;
+            } elseif (screen_is_probe($path, $stt)) {
+                $b['probe']++;
+            }
+            if (count($b['paths']) < 24) {
+                $b['paths'][$path] = 1;
+            }
+            if ($domain !== '') {
+                $b['sites'][$domain] = 1;
+            }
+            $rk = $m[3] . ' ' . $path . ' ' . $stt;
+            if (isset($b['ua'][$ua]) || count($b['ua']) < 4) {
+                $b['ua'][$ua] = ($b['ua'][$ua] ?? 0) + 1;
+            }
+            if (isset($b['req'][$rk]) || count($b['req']) < 12) {
+                $b['req'][$rk] = ($b['req'][$rk] ?? 0) + 1;
+            }
+            $ips[$ip] = $b;
+            if (isset($uaAll[$ua]) || count($uaAll) < 400) {
+                $uaAll[$ua] = ($uaAll[$ua] ?? 0) + 1;
+            }
+            if (isset($pathAll[$rk]) || count($pathAll) < 800) {
+                $pathAll[$rk] = ($pathAll[$rk] ?? 0) + 1;
+            }
+        }
+        fclose($h);
+    }
+    $trust = screen_trust_list();
+    $labels = [];
+    $src = [];
+    foreach ($ips as $ip => $b) {
+        $ip = (string) $ip;
+        [$label] = screen_trusted($ip, $trust) ? ['trust'] : screen_label($b);
+        $labels[$label] = ($labels[$label] ?? 0) + 1;
+        $span = max(60, $b['last'] - $b['first']);
+        arsort($b['ua']);
+        arsort($b['req']);
+        $src[] = ['ip' => preg_replace('/(\.\d+|:[0-9a-f]*)$/i', '.x', $ip), 'cc' => geo_cc($ip), 'label' => $label, 'rank' => SCREEN_ATTACK[$label] ?? 0,
+            'hits' => $b['hits'], 'rpm' => round($b['hits'] / ($span / 60), 1), 'seconds' => $b['last'] - $b['first'], 'e4' => $b['e4'], 'e5' => $b['e5'],
+            'bot_ua' => $b['bot'], 'auth' => $b['auth'], 'auth_post' => $b['authp'], 'probe' => $b['probe'], 'paths' => count($b['paths']) . (count($b['paths']) >= 24 ? '+' : ''),
+            'sites' => array_keys($b['sites']), 'ua' => $b['ua'], 'requests' => $b['req']];
+    }
+    usort($src, function ($a, $b) {
+        return [$b['rank'], $b['hits']] <=> [$a['rank'], $a['hits']];
+    });
+    arsort($uaAll);
+    arsort($pathAll);
+    $uaTop = [];
+    foreach (array_slice($uaAll, 0, 60, true) as $ua => $n) {
+        $uaTop[] = ['ua' => (string) $ua, 'hits' => $n, 'counted_as_bot' => $ua !== '' && (bool) preg_match(BOT_RE, (string) $ua)];
+    }
+    return ['what' => 'Dewiar Server Panel: сводка «Экрана» для настройки правил. Не журнал: адреса посетителей без последнего числа, запросы без параметров.',
+        'panel' => trim((string) @file_get_contents('/opt/dewiar-panel/VERSION')), 'made' => date('c', $now), 'window_seconds' => SCREEN_WINDOW,
+        'rules' => ['flood' => 'от 600 запросов в минуту, либо от 120 при доле отказов от 30%', 'heavy' => 'от 120 запросов в минуту', 'brute' => 'от 8 отправок формы входа, либо от 5 обращений ко входу при доле отказов 4xx от 30%',
+            'scan' => 'от 5 проб, либо от 20 разных путей при доле 4xx от 40%', 'bot' => 'от 70% запросов с признаком программы в User-Agent и от 10 запросов', 'bot_re' => BOT_RE],
+        'totals' => ['requests' => $lines, 'sources' => count($ips), 'by_label' => $labels, 'trusted_entries' => count($trust), 'geo_ready' => geo_ready()],
+        'sources' => array_slice($src, 0, 250), 'user_agents' => $uaTop, 'requests' => array_slice($pathAll, 0, 80, true)];
+}
+
+/* ---------- Свои адреса ---------- */
+
+/** Адреса и подсети, которые владелец отметил своими: собственные службы, офис, проверенные клиенты. */
+function screen_trust_list(): array
+{
+    $l = json_decode((string) @file_get_contents(screen_dir() . '/screen-trust.json'), true);
+    return is_array($l) ? array_values(array_filter($l, 'is_string')) : [];
+}
+
+function screen_trusted(string $ip, array $list): bool
+{
+    foreach ($list as $t) {
+        if (screen_covers($t, $ip)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/** Отмечает адрес своим или снимает отметку. */
+function screen_trust(string $ip, bool $on): void
+{
+    $ip = trim($ip);
+    if (filter_var($ip, FILTER_VALIDATE_IP) === false) {
+        fail('Неверный адрес.');
+    }
+    $l = array_values(array_diff(screen_trust_list(), [$ip]));
+    if ($on) {
+        if (count($l) >= 500) {
+            fail('В списке своих адресов уже 500 записей. Уберите лишние.');
+        }
+        $l[] = $ip;
+    }
+    $f = screen_dir() . '/screen-trust.json';
+    file_put_contents($f, json_encode($l), LOCK_EX);
+    @chmod($f, 0600);
+    echo $on ? "Адрес $ip отмечен как свой: в тревогу и в число подозрительных он больше не попадает.\n" : "Отметка «свой» с адреса $ip снята.\n";
 }
 
 /* ---------- Блокировка ---------- */
@@ -574,8 +754,8 @@ function screen_block(string $target, string $client = ''): void
         if ($rc !== 0) {
             fail("CrowdSec не принял блокировку:\n" . mb_substr(trim((string) $out), -300));
         }
-        screen_remember_block($target, time() + 4 * 3600);
-        echo "Заблокировано через CrowdSec на 4 часа: $target. Правило применится в течение нескольких секунд.\n";
+        screen_remember_block($target, 'crowdsec');
+        echo "Заблокировано на 4 часа: $target. Блокировка снимется сама; снять раньше можно на «Экране», вкладка «Заблокированные».\n";
         return;
     }
     if (!which(['ufw'])) {
@@ -589,21 +769,88 @@ function screen_block(string $target, string $client = ''): void
     if ($rc !== 0) {
         fail("Файрвол не принял правило:\n" . mb_substr(trim((string) $out), -300));
     }
-    screen_remember_block($target, time() + 30 * 86400);
-    echo "Заблокировано правилом файрвола: $target. Снять можно в «Безопасность» → «Файрвол».\n";
+    screen_remember_block($target, 'ufw');
+    echo "Заблокировано на 4 часа: $target. Блокировка снимется сама; снять раньше можно на «Экране», вкладка «Заблокированные».\n";
 }
 
-/** Запоминает блокировку, поставленную с экрана, чтобы строка оставалась отмеченной и после следующего опроса. */
-function screen_remember_block(string $target, int $until): void
+/*
+ * Блокировки с экрана всегда временные: SCREEN_BLOCK_HOURS часов. Список лежит отдельным файлом, а не в состоянии
+ * разбора: состояние сбрасывается при смене формата, а про блокировку забывать нельзя — иначе её некому будет снять.
+ */
+const SCREEN_BLOCK_HOURS = 4;
+
+function screen_blocks(): array
 {
-    $lock = screen_lock();
-    $st = screen_state_load();
-    $st['blocked'][$target] = $until;
-    screen_state_save($st);
-    if ($lock) {
-        flock($lock, LOCK_UN);
-        fclose($lock);
+    $l = json_decode((string) @file_get_contents(screen_dir() . '/screen-blocks.json'), true);
+    $out = [];
+    foreach (is_array($l) ? $l : [] as $t => $v) {
+        if (is_array($v) && isset($v['until'])) {
+            $out[(string) $t] = ['until' => (int) $v['until'], 'at' => (int) ($v['at'] ?? 0), 'via' => (string) ($v['via'] ?? '')];
+        }
     }
+    return $out;
+}
+
+function screen_blocks_save(array $l): void
+{
+    $f = screen_dir() . '/screen-blocks.json';
+    file_put_contents($f, json_encode($l), LOCK_EX);
+    @chmod($f, 0600);
+}
+
+function screen_remember_block(string $target, string $via): void
+{
+    $l = screen_blocks();
+    $l[$target] = ['until' => time() + SCREEN_BLOCK_HOURS * 3600, 'at' => time(), 'via' => $via];
+    screen_blocks_save($l);
+}
+
+/** Снимает само правило. CrowdSec убирает своё решение, файрвол — запрещающее правило. */
+function screen_lift(string $target, string $via): bool
+{
+    if ($via === 'crowdsec' && which(['cscli'])) {
+        return run(array_merge(['cscli', 'decisions', 'delete'], strpos($target, '/') !== false ? ['-r', $target] : ['-i', $target]), $out) === 0;
+    }
+    if ($via === 'ufw' && which(['ufw'])) {
+        return run(['ufw', '--force', 'delete', 'deny', 'from', $target], $out) === 0;
+    }
+    return false;
+}
+
+/** Снимает истёкшие блокировки и возвращает действующие. Вызывается при каждом опросе экрана и раз в 5 минут по таймеру. */
+function screen_blocks_expire(): array
+{
+    $l = screen_blocks();
+    $changed = false;
+    foreach ($l as $t => $v) {
+        if ($v['until'] <= time()) {
+            if ($v['via'] === 'ufw') {
+                screen_lift((string) $t, 'ufw'); // решение CrowdSec истекает само, правило файрвола надо убрать
+            }
+            unset($l[$t]);
+            $changed = true;
+        }
+    }
+    if ($changed) {
+        screen_blocks_save($l);
+    }
+    return $l;
+}
+
+/** Разблокировать адрес или подсеть, заблокированные с экрана. */
+function screen_unblock(string $target): void
+{
+    $target = trim($target);
+    $l = screen_blocks();
+    if (!isset($l[$target])) {
+        fail('Такой блокировки в списке экрана нет: возможно, она уже истекла. Блокировки CrowdSec и fail2ban снимаются в разделе «Безопасность».');
+    }
+    if (!screen_lift($target, $l[$target]['via'])) {
+        fail('Не удалось снять правило. Проверьте его в разделе «Безопасность» → «Файрвол».');
+    }
+    unset($l[$target]);
+    screen_blocks_save($l);
+    echo "Разблокировано: $target. Адрес снова может обращаться к сайтам.\n";
 }
 
 function screen_dispatch(string $cmd, array $argv): bool
@@ -614,6 +861,18 @@ function screen_dispatch(string $cmd, array $argv): bool
             return true;
         case 'screen-block':
             screen_block((string) ($argv[2] ?? ''), (string) ($argv[3] ?? ''));
+            return true;
+        case 'screen-unblock':
+            screen_unblock((string) ($argv[2] ?? ''));
+            return true;
+        case 'screen-export':
+            echo json_encode(screen_export(), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE | JSON_PRETTY_PRINT), "\n";
+            return true;
+        case 'screen-trust':
+            screen_trust((string) ($argv[2] ?? ''), true);
+            return true;
+        case 'screen-untrust':
+            screen_trust((string) ($argv[2] ?? ''), false);
             return true;
         case 'geo-install':
             geo_install();
