@@ -7,7 +7,9 @@
  */
 declare(strict_types=1);
 
-const HUB_VERSION = '1.13';
+const HUB_VERSION = '1.14';
+// Адрес Telegram. Переменная окружения нужна только для проверки на стенде: в работе её не задают.
+define('HUB_TG_API', rtrim((string) (getenv('DEWIAR_HUB_TG_API') ?: 'https://api.telegram.org'), '/'));
 const HUB_GUARD = "<?php exit; __halt_compiler();\n"; // всё, что ниже этой строки, сервер не выполняет и не разбирает
 
 if (!function_exists('mb_substr')) { // на хостинге может не быть расширения mbstring
@@ -128,7 +130,7 @@ function hub_backup_make(): string
     $it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($dir, FilesystemIterator::SKIP_DOTS));
     foreach ($it as $f) {
         $rel = substr($f->getPathname(), strlen($dir) + 1);
-        if ($f->isFile() && strpos($rel, 'rate/') !== 0 && strpos($rel, 'shots/') !== 0 && !in_array($rel, ['rollback.php', 'backup-sent.php'], true) && $f->getSize() < 4000000) {
+        if ($f->isFile() && strpos($rel, 'rate/') !== 0 && strpos($rel, 'shots/') !== 0 && !in_array($rel, ['rollback.php', 'backup-sent.php', 'backup.lock'], true) && $f->getSize() < 4000000) {
             $files[$rel] = base64_encode((string) file_get_contents($f->getPathname()));
         }
     }
@@ -168,7 +170,7 @@ function hub_tg_file(string $name, string $bytes, string $caption): array
     if ($c['tg_token'] === '' || $c['tg_chat'] === '') {
         return [false, 'Telegram не подключён'];
     }
-    $url = 'https://api.telegram.org/bot' . $c['tg_token'] . '/sendDocument';
+    $url = HUB_TG_API . '/bot' . $c['tg_token'] . '/sendDocument';
     $bd = '----dewiarhub' . bin2hex(random_bytes(8));
     $body = "--$bd\r\nContent-Disposition: form-data; name=\"chat_id\"\r\n\r\n{$c['tg_chat']}\r\n--$bd\r\nContent-Disposition: form-data; name=\"caption\"\r\n\r\n$caption\r\n"
         . "--$bd\r\nContent-Disposition: form-data; name=\"document\"; filename=\"$name\"\r\nContent-Type: application/octet-stream\r\n\r\n$bytes\r\n--$bd--\r\n";
@@ -187,21 +189,52 @@ function hub_tg_file(string $name, string $bytes, string $caption): array
 }
 
 /**
- * Страховка от потери данных: копия уходит владельцу в Telegram сама, когда данные изменились и с прошлой отправки
- * прошёл час. Если сайт пересоздадут и данные пропадут, последняя копия останется в чате и восстановится одной загрузкой.
+ * Пора ли отправлять копию. Изменения бывают двух видов. Существенные — обращение, ответ, новая лицензия, правка
+ * лицензии: копия уходит в течение часа. Рядовые — панель отметилась и обновила сведения о сервере: таких записей
+ * десятки в сутки, ради них копия уходит не чаще раза в сутки. Иначе чат заваливало одинаковыми файлами каждый час.
+ * $state — [номер записи в отправленной копии, время попытки, ошибка, номер существенной записи]; $seq — hub_seq().
+ */
+function hub_backup_due(array $state, array $seq, int $now, bool $force = false): bool
+{
+    if ($force) {
+        return true;
+    }
+    $age = $now - (int) ($state[1] ?? 0);
+    $failed = (string) ($state[2] ?? '') !== '';
+    if ((int) $seq[2] !== (int) ($state[3] ?? -1) && $age >= 3600) {
+        return true;
+    }
+    return (int) $seq[0] !== (int) ($state[0] ?? 0) && $age >= ($failed ? 3600 : 86400);
+}
+
+/**
+ * Страховка от потери данных: копия уходит владельцу в Telegram сама (когда — см. hub_backup_due).
+ * Если сайт пересоздадут и данные пропадут, последняя копия останется в чате и восстановится одной загрузкой.
  */
 function hub_backup_auto(bool $force = false): array
 {
-    $state = hub_data_read(hub_dir() . '/backup-sent.php') ?? [0, 0];
-    $seq = hub_seq()[0];
-    if (!$force && ($seq === (int) $state[0] || time() - (int) $state[1] < 3600)) {
+    $file = hub_dir() . '/backup-sent.php';
+    if (!hub_backup_due(hub_data_read($file) ?? [0, 0], hub_seq(), time(), $force)) {
         return [false, ''];
     }
-    $json = hub_backup_make();
-    $gz = function_exists('gzencode');
-    $res = hub_tg_file('dewiar-hub-backup-' . date('Ymd-Hi') . '.json' . ($gz ? '.gz' : ''), $gz ? (string) gzencode($json, 6) : $json,
-        'Копия данных центра обращений · ' . date('d.m.Y H:i') . "\nВосстановление: «Данные» → «Восстановить из копии».");
-    hub_data_write(hub_dir() . '/backup-sent.php', [$res[0] ? $seq : (int) $state[0], time(), $res[0] ? '' : $res[1]]);
+    // Отправка идёт секунду-другую. Без замка два запроса, пришедшие одновременно, оба успевали решить «пора»
+    // и присылали одну и ту же копию дважды.
+    $lock = @fopen(hub_dir() . '/backup.lock', 'c');
+    if (!$lock || !flock($lock, LOCK_EX | LOCK_NB)) {
+        return [false, $force ? 'Копия уже отправляется, подождите несколько секунд.' : ''];
+    }
+    $state = hub_data_read($file) ?? [0, 0]; // пока ждали замок, копию мог отправить соседний запрос
+    $seq = hub_seq();
+    $res = [false, ''];
+    if (hub_backup_due($state, $seq, time(), $force)) {
+        $json = hub_backup_make();
+        $gz = function_exists('gzencode');
+        $res = hub_tg_file('dewiar-hub-backup-' . date('Ymd-Hi') . '.json' . ($gz ? '.gz' : ''), $gz ? (string) gzencode($json, 6) : $json,
+            'Копия данных центра обращений · ' . date('d.m.Y H:i') . "\nВосстановление: «Данные» → «Восстановить из копии».");
+        hub_data_write($file, [$res[0] ? $seq[0] : (int) ($state[0] ?? 0), time(), $res[0] ? '' : $res[1], $res[0] ? $seq[2] : (int) ($state[3] ?? -1)]);
+    }
+    flock($lock, LOCK_UN);
+    fclose($lock);
     return $res;
 }
 
@@ -217,15 +250,18 @@ function hub_mark_file(): string
 function hub_seq(): array
 {
     $d = hub_data_read(hub_dir() . '/seq.php');
-    return [(int) ($d[0] ?? 0), (int) ($d[1] ?? 0)];
+    // [номер последней записи, когда, номер последней существенной записи]; в старых данных третьего числа нет
+    return [(int) ($d[0] ?? 0), (int) ($d[1] ?? 0), (int) ($d[2] ?? ($d[0] ?? 0))];
 }
 
 /** Каждая запись обращения или лицензии увеличивает номер в данных и в отметке снаружи. */
-function hub_seq_bump(): void
+function hub_seq_bump(bool $routine = false): void
 {
     hub_rollback(); // если данные откатили, сначала запоминаем это: следующая запись сравняла бы номера
-    $n = hub_seq()[0] + 1;
-    hub_data_write(hub_dir() . '/seq.php', [$n, time()]);
+    $was = hub_seq();
+    $n = $was[0] + 1;
+    // $routine — панель просто отметилась: запись есть, но торопиться с копией ради неё незачем (см. hub_backup_due)
+    hub_data_write(hub_dir() . '/seq.php', [$n, time(), $routine ? $was[2] : $n]);
     @file_put_contents(hub_mark_file(), json_encode([$n, time()]), LOCK_EX);
 }
 
@@ -599,7 +635,7 @@ function hub_client_addr(): string
  */
 function hub_tg_call(string $token, string $method, array $params): array
 {
-    $url = 'https://api.telegram.org/bot' . $token . '/' . $method;
+    $url = HUB_TG_API . '/bot' . $token . '/' . $method;
     $post = http_build_query($params);
     $raw = false;
     $why = '';
@@ -834,10 +870,10 @@ function hub_licenses(): array
     return hub_data_read(hub_dir() . '/licenses.php') ?? [];
 }
 
-function hub_licenses_save(array $l): void
+function hub_licenses_save(array $l, bool $routine = false): void
 {
     hub_data_write(hub_dir() . '/licenses.php', $l);
-    hub_seq_bump();
+    hub_seq_bump($routine);
 }
 
 function hub_license_new_key(): string

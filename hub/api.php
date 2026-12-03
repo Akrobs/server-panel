@@ -117,7 +117,7 @@ if ($action === 'license') { // панель раз в сутки спрашив
             });
             $all[$key]['seen'] = array_slice($all[$key]['seen'], 0, 50, true);
         }
-        hub_licenses_save($all);
+        hub_licenses_save($all, true); // рядовая запись: панель отметилась
     }
     out(['ok' => true, 'status' => hub_license_status($all[$key]), 'owner' => (string) $all[$key]['owner'], 'expires' => (string) $all[$key]['expires']]);
 }
