@@ -99,7 +99,7 @@ function page_overview(): void
     [$secBad, $secWarn] = isset($sec['data']) ? security_counts($sec['data']) : [0, 0];
     $aud = helper_json_cached(['sec-audit'], 600);
     if (isset($aud['data'])) {
-        foreach (sec_checks($aud['data'], $sec['data'] ?? []) as $ch) {
+        foreach (sec_checks($aud['data'], $sec['data'] ?? [], helper_json_cached(['iso'], 600)['data'] ?? []) as $ch) {
             if (!in_array($ch[4] ?? '', ['vuln'], true)) { // уязвимости уже посчитаны выше
                 $secBad += $ch[0] === 'bad' ? 1 : 0;
                 $secWarn += $ch[0] === 'warn' ? 1 : 0;

@@ -1103,14 +1103,23 @@ function write_site(array $m): void
     file_put_contents(META_DIR . "/{$m['domain']}.json", json_encode($m, JSON_UNESCAPED_SLASHES));
 }
 
-function write_pool(array $m, array $php, string $webUser): void
+function pool_text(array $m, string $webUser): string
 {
     $name = 'dewiar-' . str_replace('.', '_', $m['domain']);
-    $file = $php['pool_dir'] . "/dewiar-{$m['domain']}.conf";
-    file_put_contents($file, "; Создано Dewiar Server Panel\n[$name]\nuser = {$m['user']}\ngroup = {$m['user']}\n"
+    return "; Создано Dewiar Server Panel\n[$name]\nuser = {$m['user']}\ngroup = {$m['user']}\n"
         . "listen = {$m['sock']}\nlisten.owner = $webUser\nlisten.group = $webUser\nlisten.mode = 0660\n"
         . "pm = ondemand\npm.max_children = 10\npm.process_idle_timeout = 30s\n"
-        . "php_admin_value[open_basedir] = {$m['home']}:/tmp\nphp_admin_value[upload_tmp_dir] = /tmp\n");
+        . "php_admin_value[open_basedir] = {$m['home']}:/tmp\n"
+        // Своя временная папка: загрузки и временные файлы PHP не лежат в общей /tmp, где их видят соседние сайты.
+        // /tmp остаётся разрешённой для программ, которые пишут туда по жёсткому пути: им ничего не ломаем.
+        . (!empty($m['iso']) && site_tmp_ready($m) ? "php_admin_value[upload_tmp_dir] = {$m['home']}/tmp\nphp_admin_value[sys_temp_dir] = {$m['home']}/tmp\n"
+            : "php_admin_value[upload_tmp_dir] = /tmp\n");
+}
+
+function write_pool(array $m, array $php, string $webUser): void
+{
+    $file = $php['pool_dir'] . "/dewiar-{$m['domain']}.conf";
+    file_put_contents($file, pool_text($m, $webUser));
     if (run([$php['bin'], '-t'], $out) !== 0) {
         unlink($file);
         fail("PHP-FPM {$php['ver']} не принял настройки пула:\n$out");
@@ -1180,8 +1189,13 @@ function site_create_core(array $in): array
         file_put_contents($m['root'] . '/index.html', "<!doctype html><meta charset=\"utf-8\"><title>$domain</title><h1>$domain</h1><p>Сайт создан в Dewiar Server Panel. Загрузите файлы в каталог public.</p>\n");
     }
     run(['chown', '-R', $m['user'] . ':' . $m['user'], $home], $o);
-    chmod($home, 0755);
-    echo "Каталог сайта: {$m['root']} (владелец {$m['user']})\n";
+    if ($type !== 'proxy') { // сайт, который отдаёт сам nginx, сразу отделён от соседей: каталог закрыт, временная папка своя
+        $m['iso'] = 1;       // у приложения за прокси свой пользователь, которого панель не знает: его каталог не закрываем
+        site_home_close($m, (string) $opt['web_user']);
+    } else {
+        chmod($home, 0755);
+    }
+    echo "Каталог сайта: {$m['root']} (владелец {$m['user']}" . (!empty($m['iso']) ? ', соседним сайтам закрыт' : '') . ")\n";
     if ($php) {
         if (!is_dir(SOCK_DIR)) {
             mkdir(SOCK_DIR, 0755, true);
@@ -1246,6 +1260,215 @@ function site_delete(string $domain): void
     echo "Сайт {$m['domain']} отключён и убран из nginx.\n";
     echo "Файлы сайта сохранены в {$m['home']}. Удалите их вручную, если они больше не нужны.\n";
     exit(0);
+}
+
+/* ---------- Изоляция сайтов друг от друга ---------- */
+
+/**
+ * Каталог сайта, закрытый от соседей: владелец — пользователь сайта, группа — пользователь веб-сервера, права 0750.
+ * nginx читает файлы через группу, PHP сайта — как владелец, а пользователь другого сайта в каталог войти не может.
+ * Без этого взломанный сосед читал бы чужие файлы системной командой: open_basedir ограничивает только функции PHP.
+ */
+function site_home_close(array $m, string $webUser): bool
+{
+    return @chgrp($m['home'], $webUser) && @chmod($m['home'], 0750);
+}
+
+/** Своя временная папка сайта существует и принадлежит ему. Лежит рядом с public, из интернета недоступна. */
+function site_tmp_ready(array $m): bool
+{
+    $tmp = $m['home'] . '/tmp';
+    if (is_link($tmp)) {
+        return false;
+    }
+    if (!is_dir($tmp) && !@mkdir($tmp, 0700)) {
+        return false;
+    }
+    return @chown($tmp, $m['user']) && @chgrp($tmp, $m['user']) && @chmod($tmp, 0700);
+}
+
+/** Может ли посторонний пользователь системы добраться до файлов каталога: все каталоги на пути открыты «остальным». */
+function dir_open_to_others(string $dir): bool
+{
+    $p = realpath($dir);
+    if ($p === false || !is_dir($p)) {
+        return false;
+    }
+    for ($q = $p; $q !== '/' && $q !== '' && $q !== '.'; $q = dirname($q)) {
+        if (((int) @fileperms($q) & 0001) === 0) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/**
+ * Насколько сайты отделены друг от друга. Только читает, ничего не меняет.
+ * Смотрит на владельца файлов сайта: сайты одного владельца ничем друг от друга не закрыты, взлом одного открывает
+ * файлы остальных. И на права каталога: открыт ли он пользователям других сайтов.
+ */
+function iso_report(): array
+{
+    $sites = load_sites(false);
+    $rows = [];
+    $byUser = [];
+    foreach ($sites as $domain => $s) {
+        $m = site_meta((string) $domain);
+        $dir = $m ? (string) $m['home'] : (string) ($s['root'] ?? '');
+        if ($dir === '' || !is_dir($dir)) {
+            continue; // прокси и переадресации: своих файлов на этом сервере нет
+        }
+        $pw = function_exists('posix_getpwuid') ? posix_getpwuid((int) fileowner($dir)) : false;
+        $user = $pw ? (string) $pw['name'] : (string) fileowner($dir);
+        $pool = '';
+        if ($m && $m['type'] === 'php') {
+            foreach (php_versions() as $p) {
+                $pool .= (string) @file_get_contents($p['pool_dir'] . "/dewiar-{$m['domain']}.conf");
+            }
+        }
+        $rows[(string) $domain] = ['domain' => (string) $domain, 'managed' => (bool) $m, 'user' => $user, 'dir' => $dir, 'open' => dir_open_to_others($dir),
+            'type' => $m ? (string) $m['type'] : '', 'tmp' => !$m || $m['type'] !== 'php' ? null : (strpos($pool, "sys_temp_dir] = {$m['home']}/tmp") !== false ? 'own' : 'shared')];
+        $byUser[$user][] = (string) $domain;
+    }
+    $groups = [];
+    foreach ($byUser as $user => $list) {
+        if (count($list) > 1) {
+            sort($list);
+            $groups[] = ['user' => (string) $user, 'sites' => $list];
+        }
+    }
+    usort($groups, function ($a, $b) {
+        return count($b['sites']) <=> count($a['sites']);
+    });
+    ksort($rows);
+    return ['sites' => array_values($rows), 'groups' => $groups];
+}
+
+/**
+ * Проверка сайта настоящим запросом: кладём в каталог сайта файл и забираем его через nginx с самого сервера.
+ * Для PHP-сайта файл ещё и исполняется и пробует создать временный файл. Возвращает '' при успехе или причину.
+ */
+function site_selftest(array $m): string
+{
+    $tag = bin2hex(random_bytes(8));
+    $php = $m['type'] === 'php';
+    $name = "dewiar-check-$tag." . ($php ? 'php' : 'txt');
+    $file = $m['root'] . '/' . $name;
+    $body = $php ? "<?php \$t = @tempnam(sys_get_temp_dir(), 'dw'); if (\$t) { @unlink(\$t); } echo '$tag:' . (\$t ? 'tmp-ok' : 'tmp-fail');\n" : "$tag:tmp-ok\n";
+    if (@file_put_contents($file, $body) === false) {
+        return 'не удалось положить проверочный файл в каталог сайта';
+    }
+    @chown($file, $m['user']);
+    @chgrp($file, $m['user']);
+    @chmod($file, 0644);
+    $ssl = !empty($m['ssl']);
+    $listen = (string) ($ssl ? $m['listen443'] : $m['listen80']); // «80», «1.2.3.4:80» или «[::]:80»
+    $port = preg_match('/(\d+)\D*$/', $listen, $mp) ? $mp[1] : ($ssl ? '443' : '80');
+    $ip = preg_match('/^(\d+\.\d+\.\d+\.\d+):/', $listen, $mi) && $mi[1] !== '0.0.0.0' ? $mi[1] : '127.0.0.1'; // nginx может слушать только свой адрес
+    run(['curl', '-sk', '--max-time', '10', '--noproxy', '*', '--resolve', "{$m['domain']}:$port:$ip", '-o', '-', '-w', "\n%{http_code}",
+        ($ssl ? 'https' : 'http') . "://{$m['domain']}:$port/$name"], $out);
+    @unlink($file);
+    $out = (string) $out;
+    if (strpos($out, "$tag:tmp-ok") !== false) {
+        return '';
+    }
+    if (strpos($out, "$tag:tmp-fail") !== false) {
+        return 'PHP сайта не может создать временный файл';
+    }
+    return 'сайт не отдал проверочный файл (ответ сервера: ' . trim(substr($out, -3)) . ')';
+}
+
+/**
+ * Усилить изоляцию сайта, созданного в панели: закрыть каталог от соседей и дать свою временную папку.
+ * До изменений сайт проверяется настоящим запросом; если проверка не проходит ещё до них, ничего не меняем.
+ * После изменений проверяется снова; не прошла — всё возвращается как было.
+ */
+function site_isolate(string $domain): void
+{
+    $m = site_meta(strtolower($domain));
+    if (!$m) {
+        fail('Кнопка работает для сайтов, созданных в панели. Устройство остальных сайтов панель не знает и права на их файлы не меняет.');
+    }
+    if (!is_dir($m['home']) || !is_dir($m['root'])) {
+        fail('Каталог сайта не найден: ' . $m['home']);
+    }
+    $opt = site_options();
+    $web = (string) $opt['web_user'];
+    $why = site_selftest($m);
+    if ($why !== '') {
+        fail("Проверить сайт запросом не получилось: $why.\nБез проверки панель права не меняет. Ничего не изменено.");
+    }
+    $php = null;
+    if ($m['type'] === 'php') {
+        foreach (php_versions() as $p) {
+            if ($p['ver'] === $m['php_ver']) {
+                $php = $p;
+            }
+        }
+        if (!$php) {
+            fail("PHP-FPM {$m['php_ver']} на сервере не найден. Ничего не изменено.");
+        }
+    }
+    $st = stat($m['home']);
+    $poolFile = $php ? $php['pool_dir'] . "/dewiar-{$m['domain']}.conf" : null;
+    $poolOld = $poolFile ? (string) @file_get_contents($poolFile) : '';
+    $old = $m;
+    $undo = function () use ($m, $st, $poolFile, $poolOld, $php, $old) {
+        @chgrp($m['home'], (int) $st['gid']);
+        @chmod($m['home'], $st['mode'] & 07777);
+        if ($poolFile && $poolOld !== '') {
+            file_put_contents($poolFile, $poolOld);
+            run(['systemctl', 'reload', $php['unit']], $o) === 0 || run(['systemctl', 'restart', $php['unit']], $o);
+        }
+        file_put_contents(META_DIR . "/{$m['domain']}.json", json_encode($old, JSON_UNESCAPED_SLASHES));
+    };
+    $m['iso'] = 1;
+    if (!site_home_close($m, $web)) {
+        $undo();
+        fail('Не удалось изменить права каталога сайта. Ничего не изменено.');
+    }
+    if ($php) {
+        file_put_contents($poolFile, pool_text($m, $web));
+        if (run([$php['bin'], '-t'], $t) !== 0) {
+            $undo();
+            fail("PHP-FPM не принял настройки со своей временной папкой, всё возвращено как было:\n$t");
+        }
+        run(['systemctl', 'reload', $php['unit']], $o) === 0 || run(['systemctl', 'restart', $php['unit']], $o);
+        usleep(700000); // PHP-FPM перечитывает пулы не мгновенно
+    }
+    $why = site_selftest($m);
+    if ($why !== '' && $php) { // пул мог ещё не подняться после перечитывания
+        sleep(2);
+        $why = site_selftest($m);
+    }
+    if ($why !== '') {
+        $undo();
+        fail("После изменений сайт не прошёл проверку: $why.\nВсё возвращено как было, сайт работает по-прежнему.");
+    }
+    file_put_contents(META_DIR . "/{$m['domain']}.json", json_encode($m, JSON_UNESCAPED_SLASHES));
+    echo "Сайт {$m['domain']} отделён от соседних.\n";
+    echo "Каталог {$m['home']} закрыт для пользователей других сайтов: читать его могут только сам сайт и веб-сервер.\n";
+    if ($php) {
+        echo "Временные файлы и загрузки PHP теперь лежат в {$m['home']}/tmp, а не в общей /tmp.\n";
+    }
+    echo "Сайт проверен настоящим запросом до и после изменений: отвечает.\n";
+    exit(0);
+}
+
+/** Раз в сутки убираем из своих временных папок сайтов файлы старше трёх дней. От имени самого сайта: лишнего он не удалит. */
+function site_tmp_gc(): void
+{
+    $stamp = dirname(META_DIR) . '/tmp-gc.stamp';
+    if (time() - (int) @filemtime($stamp) < 86400) {
+        return;
+    }
+    @touch($stamp);
+    foreach (glob(META_DIR . '/*.json') ?: [] as $f) {
+        $m = json_decode((string) @file_get_contents($f), true);
+        if (is_array($m) && !empty($m['iso']) && is_dir($m['home'] . '/tmp') && !is_link($m['home'] . '/tmp')) {
+            run(['runuser', '-u', (string) $m['user'], '--', 'find', $m['home'] . '/tmp', '-xdev', '-type', 'f', '-mtime', '+3', '-delete'], $o);
+        }
+    }
 }
 
 /* ---------- Журнал посещений сайта: включить, если он выключен в настройках nginx ---------- */
@@ -3886,6 +4109,12 @@ switch ($cmd) {
     case 'site-delete':
         site_delete((string) ($argv[2] ?? ''));
         break;
+    case 'iso':
+        echo json_encode(iso_report(), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        break;
+    case 'site-isolate':
+        site_isolate((string) ($argv[2] ?? ''));
+        break;
     case 'site-log-on':
         site_log_on((string) ($argv[2] ?? ''));
         break;
@@ -4044,6 +4273,7 @@ switch ($cmd) {
         echo $ok ? "Сообщение отправлено. Проверьте Telegram.\n" : 'Не удалось отправить: ' . (is_string($res) ? $res : 'ошибка') . "\n";
         exit($ok ? 0 : 1);
     case 'alerts-run':
+        site_tmp_gc(); // раз в сутки: старые файлы из своих временных папок сайтов
         screen_blocks_expire(); // блокировки с «Экрана» временные: истёкшие снимаются, даже если экран никто не открывал
         sitecheck_run(); // доступность сайтов проверяется всегда, даже если оповещения выключены
         site_shots_schedule(); // снимки сайтов для карточек: раз в сутки, отдельной задачей

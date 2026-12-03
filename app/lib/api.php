@@ -30,6 +30,7 @@ function api_actions(string $arg): array
         'db_dump' => ['db-dump', $arg],
         'dump_delete' => ['dump-delete', $arg],
         'site_delete' => ['site-delete', $arg],
+        'site_isolate' => ['site-isolate', $arg], // закрыть каталог сайта от соседей, своя временная папка; с проверкой и откатом
         'site_log_on' => ['site-log-on', $arg],   // включить журнал посещений, выключенный в настройках nginx
         'site_restore' => ['site-restore', $arg], // вернуть сайт, убранный кнопкой «Удалить сайт»
         'site_purge' => ['site-purge', $arg],     // стереть сохранённые настройки удалённого сайта

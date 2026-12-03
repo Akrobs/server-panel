@@ -44,9 +44,125 @@ function page_security(): void
         page_security_fw();
     } elseif ($t === 'bans') {
         page_security_bans();
+    } elseif ($t === 'iso') {
+        page_security_iso();
     } else {
         page_security_check();
     }
+}
+
+/** Сколько сайтов делят пользователя с другими; сколько открытых каталогов можно закрыть кнопкой; сколько открытых у чужих сайтов. */
+function iso_counts(array $iso): array
+{
+    $shared = 0;
+    foreach ($iso['groups'] ?? [] as $g) {
+        $shared += count($g['sites']);
+    }
+    $own = 0;
+    $other = 0;
+    foreach ($iso['sites'] ?? [] as $s) {
+        if (!empty($s['open'])) {
+            iso_fixable($s) ? $own++ : $other++;
+        }
+    }
+    return [$shared, $own, $other];
+}
+
+/** Каталог этого сайта панель может закрыть сама: сайт создан в ней и его отдаёт nginx. */
+function iso_fixable(array $s): bool
+{
+    return !empty($s['managed']) && in_array($s['type'] ?? '', ['php', 'static'], true);
+}
+
+function plural_ru(int $n, string $one, string $few, string $many): string
+{
+    $a = $n % 100;
+    $b = $n % 10;
+    return ($a > 10 && $a < 20) ? $many : ($b === 1 ? $one : ($b >= 2 && $b <= 4 ? $few : $many));
+}
+
+/** «Изоляция сайтов»: кто с кем делит пользователя и чьи каталоги открыты соседям. Только показывает; менять — кнопкой. */
+function page_security_iso(): void
+{
+    $r = helper_json(['iso']);
+    ob_start();
+    echo sec_tabs('iso');
+    if (isset($r['error'])) {
+        echo '<p class="alert">' . nl2br(e($r['error'])) . '</p>';
+        layout('Безопасность', 'security-iso', (string) ob_get_clean());
+        return;
+    }
+    $iso = $r['data'];
+    $sites = $iso['sites'] ?? [];
+    if (!$sites) {
+        echo '<section class="panel"><p class="muted">Сайтов со своими файлами на этом сервере нет: проверять нечего.</p></section>';
+        layout('Безопасность', 'security-iso', (string) ob_get_clean());
+        return;
+    }
+    [$shared, $openOwn, $openOther] = iso_counts($iso);
+    $inGroup = [];
+    foreach ($iso['groups'] as $g) {
+        foreach ($g['sites'] as $d) {
+            $inGroup[$d] = true;
+        }
+    }
+    $open = array_values(array_filter($sites, function ($s) {
+        return !empty($s['open']);
+    }));
+    $fine = array_values(array_filter($sites, function ($s) use ($inGroup) {
+        return empty($s['open']) && !isset($inGroup[$s['domain']]);
+    }));
+    $cls = ($shared || $openOwn) ? 'warn' : 'ok';
+    echo '<section class="panel iso-sum"><div class="iso-nums">'
+        . '<div><b>' . count($sites) . '</b><span>' . plural_ru(count($sites), 'сайт', 'сайта', 'сайтов') . ' со своими файлами</span></div>'
+        . '<div class="' . ($shared ? 'warn' : 'ok') . '"><b>' . $shared . '</b><span>делят пользователя с другими</span></div>'
+        . '<div class="' . ($open ? 'warn' : 'ok') . '"><b>' . count($open) . '</b><span>' . plural_ru(count($open), 'каталог открыт', 'каталога открыты', 'каталогов открыто') . ' соседям</span></div>'
+        . '<div class="ok"><b>' . count($fine) . '</b><span>отделены полностью</span></div></div>'
+        . '<p class="muted">Сайты сервера работают в одной системе и отделены друг от друга правами пользователей. Если один сайт взломают, эти права решают, доберутся ли до остальных. '
+        . 'Страница только показывает картину; права меняются только кнопкой «Закрыть» и только у сайтов, созданных в панели.</p></section>';
+
+    if ($iso['groups']) {
+        echo '<section class="panel"><h2>Сайты с общим пользователем</h2><p class="muted">Файлы этих сайтов принадлежат одному пользователю системы. Между ними стены нет: '
+            . 'взлом любого сайта группы открывает файлы всех остальных. Кнопкой это не исправить: чтобы развести сайты по разным пользователям, нужно менять владельцев файлов и настройки каждого сайта.</p><div class="rm-list">';
+        foreach ($iso['groups'] as $g) {
+            $n = count($g['sites']);
+            echo '<div class="rm-item"><div class="rm-who"><b class="mono">' . e($g['user']) . '</b><span class="muted">' . $n . ' ' . plural_ru($n, 'сайт', 'сайта', 'сайтов') . '</span></div><div class="iso-chips">';
+            foreach ($g['sites'] as $d) {
+                echo '<a href="?p=site&amp;d=' . e(urlencode($d)) . '">' . e($d) . '</a>';
+            }
+            echo '</div></div>';
+        }
+        echo '</div></section>';
+    }
+
+    if ($open) {
+        echo '<section class="panel"><h2>Каталоги, открытые соседним сайтам</h2><p class="muted">Пользователь другого сайта может прочитать файлы из этих каталогов системной командой, включая файлы с паролями от баз. '
+            . 'Ограничение PHP своим каталогом здесь не помогает: на команды оно не действует.</p><div class="rm-list">';
+        foreach ($open as $s) {
+            $d = (string) $s['domain'];
+            echo '<div class="rm-item"><div class="rm-who"><b>' . e($d) . '</b><span class="muted">пользователь ' . e($s['user']) . '</span></div><div class="rm-meta"><span class="mono">' . e($s['dir']) . '</span></div><div class="rm-acts">';
+            if (iso_fixable($s)) {
+                echo action_btn('primary', 'site_isolate', $d, 'Закрыть', 'Закрыть каталог сайта ' . $d,
+                    'Каталог сайта станет доступен только самому сайту и веб-серверу, а временные файлы и загрузки PHP переедут из общей /tmp в свою папку. '
+                    . 'До изменений панель проверит сайт настоящим запросом; если проверка не пройдёт, она ничего не тронет. После изменений проверит снова и при неудаче вернёт всё как было.');
+            } else {
+                echo '<span class="muted iso-note">' . (!empty($s['managed']) ? 'Сайт-прокси: приложение работает от своего пользователя, панель его каталог не закрывает.'
+                    : 'Создан не в панели: права на его файлы панель не меняет.') . '</span>';
+            }
+            echo '</div></div>';
+        }
+        echo '</div></section>';
+    }
+
+    if ($fine) {
+        echo '<section class="panel"><h2>Отделены полностью</h2><p class="muted">Свой пользователь, каталог закрыт от соседей.</p><div class="iso-chips">';
+        foreach ($fine as $s) {
+            echo '<a href="?p=site&amp;d=' . e(urlencode($s['domain'])) . '">' . e($s['domain']) . '</a>';
+        }
+        echo '</div></section>';
+    }
+    layout('Безопасность', 'security-iso', (string) ob_get_clean(),
+        'Насколько сайты отделены друг от друга на случай взлома одного из них. <a href="?p=help#isolation">Подробнее в справке</a>.');
 }
 
 function page_security_vuln(): void
@@ -157,7 +273,7 @@ function page_security_vuln(): void
 /* ---------- Безопасность: проверка защиты ---------- */
 
 /** Пункты проверки: [состояние, заголовок, пояснение, кнопка или ссылка (HTML), метка]. */
-function sec_checks(array $a, array $vuln): array
+function sec_checks(array $a, array $vuln, array $iso = []): array
 {
     $c = [];
     [$vb, $vw] = $vuln ? security_counts($vuln) : [0, 0];
@@ -213,6 +329,20 @@ function sec_checks(array $a, array $vuln): array
     $c[] = [$a['reboot'] ? 'warn' : 'ok', 'Перезагрузка после обновлений',
         $a['reboot'] ? 'Установлено обновление ядра или системных библиотек. Оно начнёт действовать после перезагрузки сервера.' : 'Не требуется.',
         $a['reboot'] ? '<a class="btn" href="?p=services">К перезагрузке</a>' : '', 'reboot'];
+    if (!empty($iso['sites'])) { // насколько сайты отделены друг от друга
+        [$shared, $openOwn, $openOther] = iso_counts($iso);
+        $more = '<a class="btn" href="?p=security&amp;t=iso">Подробнее</a>';
+        if ($shared || $openOwn) {
+            $c[] = ['warn', 'Сайты отделены друг от друга',
+                ($shared ? 'Одного пользователя системы делят ' . $shared . ' ' . plural_ru($shared, 'сайт', 'сайта', 'сайтов') . ': взлом одного открывает файлы остальных. ' : '')
+                . ($openOwn ? 'Каталог открыт соседним сайтам: ' . $openOwn . ' ' . plural_ru($openOwn, 'сайт', 'сайта', 'сайтов') . ', это закрывается кнопкой.' : ''), $more, 'iso'];
+        } elseif ($openOther) {
+            $c[] = ['none', 'Сайты отделены друг от друга', 'У каждого сайта свой пользователь. Каталоги ' . $openOther . ' ' . plural_ru($openOther, 'сайта', 'сайтов', 'сайтов')
+                . ', созданных не в панели, открыты на чтение соседям.', $more, 'iso'];
+        } else {
+            $c[] = ['ok', 'Сайты отделены друг от друга', 'У каждого сайта свой пользователь, каталоги закрыты от соседей.', '', 'iso'];
+        }
+    }
     if ($a['panel_https']) {
         $c[] = [$a['panel_2fa'] ? 'ok' : 'bad', 'Вход в панель', $a['panel_2fa'] ? 'Панель работает по HTTPS, включён двухфакторный вход.' : 'Панель доступна из интернета, но защищена только паролем.',
             $a['panel_2fa'] ? '' : '<a class="btn primary" href="?p=settings#totp">Включить 2FA</a>', 'panel'];
@@ -235,7 +365,7 @@ function page_security_check(): void
         return;
     }
     $a = $aud['data'];
-    $checks = sec_checks($a, $vuln['data'] ?? []);
+    $checks = sec_checks($a, $vuln['data'] ?? [], helper_json_cached(['iso'], 120)['data'] ?? []);
     $cnt = ['ok' => 0, 'warn' => 0, 'bad' => 0, 'none' => 0];
     foreach ($checks as $ch) {
         $cnt[$ch[0]]++;
