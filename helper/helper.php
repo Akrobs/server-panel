@@ -572,6 +572,129 @@ function ssl_site(string $domain): array
     return $sites[$domain];
 }
 
+/**
+ * Адрес, с которого этот сервер виден в интернете. За роутером или внутри WSL свой адрес сервер не знает, поэтому
+ * спрашиваем снаружи. Если панель определяет его неверно (у сервера несколько адресов), впишите нужный в файл
+ * /etc/dewiar-panel/public-ip. Возвращает '' если узнать не удалось.
+ */
+function public_ip4(): string
+{
+    static $ip = null;
+    if ($ip !== null) {
+        return $ip;
+    }
+    $ok = function (string $x): bool {
+        return filter_var($x, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4 | FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) !== false;
+    };
+    $ip = trim((string) @file_get_contents(dirname(META_DIR) . '/public-ip'));
+    if ($ok($ip)) {
+        return $ip;
+    }
+    foreach (['https://ipv4-internet.yandex.net/api/v0/ip', 'https://api.ipify.org', 'https://ifconfig.me/ip'] as $url) {
+        run(['curl', '-s', '-4', '--max-time', '4', '--noproxy', '*', $url], $out);
+        $ip = trim((string) $out, " \t\n\r\"");
+        if ($ok($ip)) {
+            return $ip;
+        }
+    }
+    return $ip = '';
+}
+
+/** Адреса IPv4 самого сервера и признак «все они локальные»: сервер стоит за роутером. */
+function lan_ip4(): array
+{
+    run(['hostname', '-I'], $out);
+    $all = array_values(array_filter(preg_split('/\s+/', trim((string) $out)) ?: [], function ($x) {
+        return filter_var($x, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false && strncmp($x, '172.17.', 7) !== 0; // без моста Docker
+    }));
+    $public = array_filter($all, function ($x) {
+        return filter_var($x, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) !== false;
+    });
+    return [$all, $all && !$public];
+}
+
+/**
+ * Проверка перед обращением в Let's Encrypt: доходит ли домен до этого сервера. Кладём в каталог сайта проверочный
+ * файл и забираем его по имени домена, как это сделает Let's Encrypt. Если файл не пришёл, а в DNS у домена стоит
+ * не тот адрес, с которого сервер виден в интернете, выпуск бессмыслен: возвращаем объяснение, что исправить.
+ * Число неудачных попыток у Let's Encrypt ограничено, поэтому зря его не дёргаем.
+ * Возвращает [текст для остановки или '', подсказку на случай отказа Let's Encrypt или ''].
+ */
+function ssl_reach_check(string $root, array $names): array
+{
+    $dir = $root . '/.well-known/acme-challenge';
+    if (!is_dir($dir) && !@mkdir($dir, 0755, true)) {
+        return ['', ''];
+    }
+    $tag = 'dewiar-' . bin2hex(random_bytes(12));
+    if (@file_put_contents("$dir/$tag", $tag) === false) {
+        return ['', ''];
+    }
+    @chmod("$dir/$tag", 0644);
+    $bad = [];
+    foreach ($names as $nm) {
+        run(['curl', '-s', '-L', '-k', '--max-redirs', '5', '--max-time', '8', '--noproxy', '*', '-o', '-', '-w', "\n%{http_code}", "http://$nm/.well-known/acme-challenge/$tag"], $out);
+        $out = (string) $out;
+        if (strpos($out, $tag) === false) {
+            $bad[$nm] = (int) substr(trim($out), -3);
+        }
+    }
+    @unlink("$dir/$tag");
+    if (!$bad) {
+        echo "Проверка: домен доходит до этого сервера, проверочный файл получен по его имени.\n";
+        return ['', ''];
+    }
+    $mine = public_ip4();
+    [$lan, $nat] = lan_ip4();
+    $wsl = stripos((string) @file_get_contents('/proc/version'), 'microsoft') !== false;
+    $away = []; // имя => адреса из DNS, среди которых нет адреса этого сервера
+    foreach ($bad as $nm => $code) {
+        $a = array_column(@dns_get_record($nm, DNS_A) ?: [], 'ip') ?: (array) @gethostbynamel($nm);
+        $a = array_values(array_filter($a, function ($x) use ($nm) {
+            return $x !== $nm && filter_var($x, FILTER_VALIDATE_IP) !== false;
+        }));
+        if ($mine !== '' && $a && !in_array($mine, $a, true)) {
+            $away[$nm] = $a;
+        }
+    }
+    $white = ' Адрес от провайдера должен быть постоянным («белым»): если он меняется или общий на многих абонентов, сайт с домашнего интернета открываться не будет.';
+    if ($wsl) { // внутри WSL адрес сервера — внутренний адрес Windows, роутеру он ни о чём не говорит
+        $home = "\n• Панель работает внутри Windows (WSL). На роутере пробросьте порты 80 и 443 на этот компьютер, а в самой Windows — дальше в WSL, и разрешите их в брандмауэре Windows." . $white;
+    } else {
+        $home = $nat ? "\n• Сервер стоит за роутером (его адрес в локальной сети: " . implode(', ', array_slice($lan, 0, 2)) . '). На роутере пробросьте порты 80 и 443 на этот адрес.' . $white : '';
+    }
+    if ($away) {
+        $nm = (string) array_key_first($away);
+        return ["Сертификат не выпущен: домен $nm сейчас ведёт не на этот сервер.\n\n"
+            . "В DNS у домена записан адрес " . implode(', ', $away[$nm]) . ", а этот сервер виден в интернете по адресу $mine. "
+            . "Let's Encrypt проверяет домен по адресу из DNS, попадает на другой сервер и не находит там проверочный файл. "
+            . "Панель проверила это сама и в Let's Encrypt обращаться не стала: число неудачных попыток там ограничено.\n\n"
+            . "Что сделать:\n• У регистратора домена откройте настройки DNS и в записи A для " . implode(', ', array_keys($away)) . " укажите $mine." . $home
+            . "\n• Изменение DNS расходится от нескольких минут до суток. После этого нажмите «Выпустить» снова.", ''];
+    }
+    $nm = (string) array_key_first($bad);
+    return ['', "Перед выпуском панель положила в каталог сайта проверочный файл и не смогла получить его по адресу http://$nm/ "
+        . ($bad[$nm] ? "(ответ {$bad[$nm]})" : '(сервер не ответил)') . '. Изнутри своей сети такой запрос иногда не проходит, даже когда снаружи всё работает, поэтому панель всё же обратилась в Let\'s Encrypt.'
+        . "\nЕсли выпуск не удался, проверьте, что порты 80 и 443 этого сервера открыты из интернета." . $home];
+}
+
+/** Перевод отказа Let's Encrypt на понятный язык: что значит строка из журнала. */
+function ssl_le_explain(string $log): string
+{
+    $map = [
+        '/too many failed authorizations|rateLimited|too many certificates/i' => "Let's Encrypt временно не принимает запросы по этому домену: было слишком много попыток подряд. Подождите час и не нажимайте «Выпустить» повторно, пока не исправите причину.",
+        '/likely firewall problem|Timeout during connect|Connection refused|Connection reset/i' => "Let's Encrypt не смог подключиться к серверу по порту 80: порт закрыт файрволом, не проброшен на роутере или домен ведёт на адрес, где сервера нет.",
+        '/NXDOMAIN|DNS problem|no valid A records/i' => "Let's Encrypt не нашёл домен в DNS: запись A ещё не создана или не успела разойтись.",
+        '/Invalid response from .*: (404|403)|unauthorized/i' => "По адресу домена ответил сервер, но проверочного файла там нет. Обычно это значит, что домен ведёт на другой сервер; реже — что настройки сайта в nginx не отдают каталог .well-known.",
+    ];
+    foreach ($map as $re => $text) {
+        if (preg_match($re, $log)) {
+            return $text;
+        }
+    }
+    return '';
+}
+
 function ssl_issue(string $domain, bool $force): void
 {
     $s = ssl_site($domain);
@@ -625,6 +748,13 @@ function ssl_issue(string $domain, bool $force): void
     if ($meta && conf_add_ipv6((string) $meta['conf'])) { // сайт создан до поддержки IPv6: иначе проверка по IPv6 не найдёт его
         echo "В настройки сайта добавлен приём подключений по IPv6.\n";
     }
+    [$stop, $reachHint] = ssl_reach_check($s['root'], $names);
+    $again = dirname(META_DIR) . '/ssl-again-' . md5($domain); // повторное нажатие в течение 10 минут — выпуск без этой проверки
+    if ($stop !== '' && time() - (int) @filemtime($again) > 600) {
+        @touch($again);
+        fail($stop . "\n\nЕсли вы уверены, что домен настроен верно (например, у сервера несколько адресов), нажмите «Выпустить» ещё раз в течение 10 минут: панель обратится в Let's Encrypt без этой проверки.");
+    }
+    @unlink($again);
     $cmd = [ACME, '--home', ACME_HOME, '--issue', '--server', 'letsencrypt', '-w', $s['root']];
     foreach ($names as $nm) {
         $cmd[] = '-d';
@@ -636,7 +766,9 @@ function ssl_issue(string $domain, bool $force): void
     $rc = run($cmd, $out);
     echo $out, "\n";
     if ($rc !== 0 && $rc !== 2) { // 2 = сертификат ещё свежий, обновление не требуется
-        fail('Let\'s Encrypt не выдал сертификат (код ' . $rc . '). Причина — в журнале выше.' . ($dnsHint !== '' ? "\n\n" . $dnsHint : ''));
+        $why = ssl_le_explain((string) $out);
+        fail('Let\'s Encrypt не выдал сертификат (код ' . $rc . ').' . ($why !== '' ? "\n\nЧто это значит: " . $why : ' Причина — в журнале выше.')
+            . ($reachHint !== '' ? "\n\n" . $reachHint : '') . ($dnsHint !== '' ? "\n\n" . $dnsHint : ''));
     }
     install_cert($names[0], $s['cert'], $s['key']);
     if ($enable) {
