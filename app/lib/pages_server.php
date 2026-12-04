@@ -14,7 +14,7 @@ function page_services(): void
     if (isset($services['error'])) {
         echo '<p class="alert">' . nl2br(e($services['error'])) . '</p>';
     } else {
-        echo '<section class="panel"><table><thead><tr><th>Служба</th><th>Состояние</th><th>Автозапуск</th><th></th></tr></thead><tbody>';
+        echo '<section class="panel"><table class="svc-table"><thead><tr><th>Служба</th><th>Состояние</th><th>Автозапуск</th><th></th></tr></thead><tbody>';
         foreach ($services['data'] as $sv) {
             $ss = svc_state($sv);
             $name = (string) preg_replace('/\.service$/', '', $sv['unit']);
@@ -30,7 +30,17 @@ function page_services(): void
                 echo ai_ask_btn('Служба ' . $name . ' на сервере остановлена, хотя её автозапуск включён. Посмотри её состояние и журнал, выясни причину и скажи, нужна ли она: какие сайты или программы ей пользуются. Предложи, что сделать. Менять что-либо только после моего подтверждения.') . ' ';
             }
             echo action_btn('', 'service_restart', $sv['unit'], 'Перезапустить', 'Перезапустить ' . $name,
-                'Служба ' . $name . ' будет перезапущена. Для nginx сначала проверяется конфигурация.') . '</td></tr>';
+                'Служба ' . $name . ' будет перезапущена. Для nginx сначала проверяется конфигурация.') . ' ';
+            if (!can('admin')) { // остановка и запуск служб — только администратору
+            } elseif ($sv['active'] === 'active') {
+                $what = $name === 'nginx' ? 'Все сайты на сервере перестанут открываться.' : (preg_match('/php/', $name) ? 'Сайты на этой версии PHP перестанут открываться.'
+                    : (preg_match('/^(mariadb|mysql|mysqld)$/', $name) ? 'Сайты, которым нужна база данных, перестанут работать.' : 'То, что зависит от этой службы, перестанет работать.'));
+                echo action_btn('danger', 'service_stop', $sv['unit'], 'Остановить', 'Остановить ' . $name,
+                    $what . ' Служба будет стоять, пока вы не нажмёте «Запустить» или пока сервер не перезагрузится. Автозапуск не меняется.');
+            } else {
+                echo action_btn('', 'service_start', $sv['unit'], 'Запустить', 'Запустить ' . $name, 'Служба ' . $name . ' будет запущена. Для nginx сначала проверяется конфигурация.');
+            }
+            echo '</td></tr>';
         }
         echo '</tbody></table></section>';
     }

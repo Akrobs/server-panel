@@ -3,6 +3,7 @@
 #   bash install.sh             новая установка без вопросов или обновление
 #   bash install.sh --ask       задать адрес, порт, логин и пароль вручную
 #   bash install.sh --password  сменить пароль администратора
+#   bash install.sh --uninstall удалить панель (сайты, их файлы, базы и сертификаты остаются)
 set -euo pipefail
 # Если какой-то шаг завершился ошибкой, говорим об этом прямо: раньше установка обрывалась без объяснений.
 trap 'rc=$?; echo >&2; echo "Установка прервана: шаг завершился ошибкой (строка $LINENO, код $rc)." >&2; echo "Панель могла установиться не полностью. Запустите установку ещё раз: она продолжит с того же места и пароль не потеряется." >&2; echo "Если ошибка повторяется, пришлите автору текст выше: https://github.com/dwr-git/dewiar-server-panel" >&2' ERR
@@ -15,6 +16,37 @@ ETC=/etc/dewiar-panel
 DATA=/var/lib/dewiar-panel
 PUSER=dewiar-panel
 MODE="${1:-}"
+
+# Удаление панели — отдельный режим. Убирается только сама панель: то, что она создала для сайтов, остаётся и работает.
+# Пути записаны явно, а не через переменные: в команде удаления не должно быть ничего, что может оказаться пустым.
+if [ "$MODE" = "--uninstall" ]; then
+  [ -d /opt/dewiar-panel ] || [ -f /etc/systemd/system/dewiar-panel.service ] || { echo "Панель на этом сервере не установлена."; exit 1; }
+  echo "Удаление Dewiar Server Panel."
+  echo "  Будут удалены: программа панели, её службы и таймеры, право sudo для панели, команда dewiar-panel."
+  echo "  Останутся и продолжат работать: сайты, их файлы и базы данных, настройки nginx и PHP для сайтов."
+  echo "  Останутся на диске: настройки панели и сертификаты (/etc/dewiar-panel), данные и копии (/var/lib/dewiar-panel, /var/backups/dewiar-panel)."
+  echo "  Перестанут работать: оповещения, проверки доступности, копии по расписанию. Продление сертификатов проверьте отдельно."
+  if [ "${2:-}" != "--yes" ]; then
+    read -r -p "Чтобы продолжить, введите слово «удалить»: " answer
+    [ "$answer" = "удалить" ] || { echo "Отменено, ничего не изменено."; exit 1; }
+  fi
+  # Вход в панель по домену идёт через nginx: убираем этот адрес, пока помощник ещё на месте
+  [ -x /usr/local/sbin/dewiar-helper ] && [ -s /etc/dewiar-panel/domain ] && /usr/local/sbin/dewiar-helper panel-domain-off >/dev/null 2>&1 || true
+  for unit in dewiar-panel.service dewiar-metrics.timer dewiar-alerts.timer dewiar-backup.timer dewiar-widget.service dewiar-dbtool.service; do
+    systemctl disable --now "$unit" >/dev/null 2>&1 || true
+  done
+  rm -f /etc/systemd/system/dewiar-panel.service /etc/systemd/system/dewiar-metrics.service /etc/systemd/system/dewiar-metrics.timer \
+        /etc/systemd/system/dewiar-alerts.service /etc/systemd/system/dewiar-alerts.timer /etc/systemd/system/dewiar-backup.service \
+        /etc/systemd/system/dewiar-backup.timer /etc/systemd/system/dewiar-widget.service /etc/systemd/system/dewiar-dbtool.service
+  systemctl daemon-reload >/dev/null 2>&1 || true
+  rm -f /etc/sudoers.d/dewiar-panel /usr/local/sbin/dewiar-helper /usr/local/sbin/dewiar-panel
+  rm -rf /opt/dewiar-panel /usr/local/lib/dewiar-panel
+  echo "Панель удалена. Сайты работают как раньше."
+  echo "Поставить снова: curl -fsSL https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/get.sh | bash — настройки и сайты подхватятся."
+  echo "Исходники установщика остались в /usr/local/src/dewiar-panel, настройки — в /etc/dewiar-panel. Удаляйте их вручную, только если панель больше не нужна:"
+  echo "сертификаты сайтов, созданных в панели, лежат в /etc/dewiar-panel/ssl, и без них эти сайты перестанут открываться по HTTPS."
+  exit 0
+fi
 
 echo "== Dewiar Server Panel $(cat "$SRC/VERSION" 2>/dev/null): установка =="
 
@@ -223,6 +255,7 @@ case "${1:-}" in
   setup)    bash "$SRC/install.sh" --ask ;;
   2fa-off)  /usr/local/sbin/dewiar-helper totp-off ;;
   domain-off) /usr/local/sbin/dewiar-helper panel-domain-off ;;
+  uninstall) bash "$SRC/install.sh" --uninstall "${2:-}" ;;
   ai-access) case "${2:-}" in
                on)  echo '{"on":true}'  | /usr/local/sbin/dewiar-helper ai-exec-mode terminal ;;
                off) echo '{"on":false}' | /usr/local/sbin/dewiar-helper ai-exec-mode terminal ;;
@@ -238,7 +271,8 @@ case "${1:-}" in
      echo "  dewiar-panel 2fa-off    выключить двухфакторный вход (если потерян телефон)"
      echo "  dewiar-panel domain-off отключить доступ к панели по домену"
      echo "  dewiar-panel status     состояние службы панели"
-     echo "  dewiar-panel restart    перезапустить панель" ;;
+     echo "  dewiar-panel restart    перезапустить панель"
+     echo "  dewiar-panel uninstall  удалить панель; сайты, базы и сертификаты остаются" ;;
 esac
 CLI
 chown root:root /usr/local/sbin/dewiar-panel; chmod 755 /usr/local/sbin/dewiar-panel

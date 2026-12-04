@@ -552,6 +552,34 @@ function service_restart(string $unit): void
     exit($rc === 0 ? 0 : 1);
 }
 
+/**
+ * Остановка и запуск службы. Остановка действует до запуска или до перезагрузки сервера: автозапуск не трогаем.
+ * nginx не останавливаем, пока панель открывается по домену через него: иначе человек закроет себе вход.
+ */
+function service_power(string $unit, string $what): void
+{
+    if (!preg_match(SERVICE_RE, $unit) || !in_array($what, ['stop', 'start'], true)) {
+        fail('Эта служба не входит в список разрешённых');
+    }
+    $name = preg_replace('/\.service$/', '', $unit);
+    if ($what === 'stop' && $unit === 'nginx.service' && trim((string) @file_get_contents(PANEL_DOMAIN)) !== '') {
+        fail("Панель открывается по домену через nginx: остановка nginx закрыла бы вход в неё.\nЕсли остановить всё же нужно, сначала отключите домен панели в «Настройках».");
+    }
+    if ($what === 'start' && $unit === 'nginx.service' && run([NGINX_BIN, '-t'], $out) !== 0) {
+        fail("Конфигурация nginx содержит ошибку, запуск отменён:\n$out");
+    }
+    $rc = run(['systemctl', $what, $unit], $out);
+    echo trim((string) $out), "\n";
+    run(['systemctl', 'is-active', $unit], $active);
+    $active = trim((string) $active);
+    if ($what === 'stop') {
+        echo $active === 'active' ? "Остановить $name не удалось: служба всё ещё работает.\n" : "Служба $name остановлена. Она запустится снова по кнопке «Запустить» или при перезагрузке сервера.\n";
+        exit($active === 'active' ? 1 : 0);
+    }
+    echo $active === 'active' ? "Служба $name запущена.\n" : "Запустить $name не удалось. Состояние: $active.\n";
+    exit($active === 'active' && $rc === 0 ? 0 : 1);
+}
+
 /* ---------- SSL ---------- */
 
 function install_cert(string $primary, string $cert, string $key): void
@@ -4239,6 +4267,12 @@ switch ($cmd) {
         break;
     case 'service-restart':
         service_restart((string) ($argv[2] ?? ''));
+        break;
+    case 'service-stop':
+        service_power((string) ($argv[2] ?? ''), 'stop');
+        break;
+    case 'service-start':
+        service_power((string) ($argv[2] ?? ''), 'start');
         break;
     case 'ssl-issue':
         ssl_issue((string) ($argv[2] ?? ''), ($argv[3] ?? '') === 'force');

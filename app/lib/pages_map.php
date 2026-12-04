@@ -225,7 +225,7 @@ function map_data(): array
 
 function map_shell(): string
 {
-    return '<section class="panel map-wrap"><div class="map-head"><p class="map-lead">Путь запроса слева направо: интернет → nginx → сайты → то, что их обслуживает → база данных. '
+    return '<section class="panel map-wrap"><div class="map-head"><p class="map-lead">Путь запроса: интернет → nginx → сайты → то, что их обслуживает → база данных. '
         . 'Точки — настоящие запросы за последние 15 минут. Нажмите на любой узел, чтобы узнать подробности. <a href="?p=help#map">Как читать карту</a></p>'
         . '<p class="map-sum" id="map-sum" aria-live="polite"></p></div>'
         . '<div class="map-scroll"><svg class="map" id="map" role="img" aria-label="Карта сервера" data-url="?p=overview&amp;v=map&amp;op=data"></svg></div>'

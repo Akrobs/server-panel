@@ -25,6 +25,8 @@ function api_actions(string $arg): array
         'ssl_dns_start' => ['ssl-dns-start', $arg],
         'ssl_dns_finish' => ['ssl-dns-finish', $arg],
         'service_restart' => ['service-restart', $arg],
+        'service_stop' => ['service-stop', $arg],
+        'service_start' => ['service-start', $arg],
         'service_reload' => ['service-reload', $arg],
         'reboot' => ['reboot'],
         'db_dump' => ['db-dump', $arg],

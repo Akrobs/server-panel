@@ -8,6 +8,7 @@
   var calm = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   var data = null, pos = {}, flows = [], selected = '', raf = 0, last = 0;
   var W = 1180, COLS = [78, 300, 590, 880, 1090], ROW = 52, TOP = 54;
+  var tall = false; // узкий экран: слои идут сверху вниз, а не слева направо
   var SIZE = { net: [128, 54], service: [140, 54], site: [236, 40], group: [236, 40], backend: [170, 46], db: [140, 54], check: [190, 44] };
 
   function el(tag, attrs, text) {
@@ -20,7 +21,29 @@
   function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
 
   /* Раскладка: основная полоса по слоям слева направо, ниже полоса своих проверок по глубине зависимости. */
+  /* Узкий экран: каждый слой — полоса во всю ширину, узлы в ней в один или два столбца; связи идут сверху вниз. */
+  function layoutTall() {
+    pos = {};
+    var VW = 400, y = 34, marks = [], main = {}, checks = {};
+    data.nodes.forEach(function (n) { var g = n.band === 'checks' ? checks : main; (g[n.layer] = g[n.layer] || []).push(n); });
+    function band(list, title) {
+      marks.push({ y: y, text: title });
+      y += 14;
+      var per = list.length > 1 ? 2 : 1, w = per === 2 ? 184 : 220;
+      list.forEach(function (n, i) {
+        var col = i % per, row = Math.floor(i / per);
+        pos[n.id] = { x: per === 2 ? (col === 0 ? 8 + w / 2 : VW - 8 - w / 2) : VW / 2, y: y + row * 50 + 22, w: w, h: 40 };
+      });
+      y += Math.ceil(list.length / per) * 50 + 44;
+    }
+    Object.keys(main).sort().forEach(function (l) { band(main[l], data.layers[l] || ''); });
+    var first = true;
+    Object.keys(checks).sort().forEach(function (l) { band(checks[l], first ? 'Свои проверки: сверху то, от чего зависят остальные' : ''); first = false; });
+    return { h: y - 20, w: VW, marks: marks };
+  }
+
   function layout() {
+    if (tall) { return layoutTall(); }
     pos = {};
     var main = {}, checks = {}, maxMain = 1, maxChecks = 0;
     data.nodes.forEach(function (n) {
@@ -47,6 +70,10 @@
   }
 
   function curve(a, b) {
+    if (tall) { // сверху вниз: от нижнего края верхнего узла к верхнему краю нижнего
+      var ya = a.y + a.h / 2, yb = b.y - b.h / 2, dy = Math.max(18, (yb - ya) / 2);
+      return 'M' + a.x + ',' + ya + ' C' + a.x + ',' + (ya + dy) + ' ' + b.x + ',' + (yb - dy) + ' ' + b.x + ',' + yb;
+    }
     var x1 = a.x + a.w / 2, x2 = b.x - b.w / 2, dx = Math.max(40, (x2 - x1) / 2);
     return 'M' + x1 + ',' + a.y + ' C' + (x1 + dx) + ',' + a.y + ' ' + (x2 - dx) + ',' + b.y + ' ' + x2 + ',' + b.y;
   }
@@ -54,10 +81,16 @@
   function draw() {
     var L = layout();
     while (svg.firstChild) { svg.removeChild(svg.firstChild); }
-    svg.setAttribute('viewBox', '0 0 ' + W + ' ' + L.h);
-    svg.style.aspectRatio = W + ' / ' + L.h;
-    data.layers.forEach(function (t, i) { svg.appendChild(el('text', { x: COLS[i], y: 22, 'class': 'map-col' }, t)); });
-    if (L.checksY) {
+    var vw = tall ? L.w : W;
+    svg.setAttribute('viewBox', '0 0 ' + vw + ' ' + L.h);
+    svg.style.aspectRatio = vw + ' / ' + L.h;
+    svg.classList.toggle('tall', tall);
+    if (tall) {
+      L.marks.forEach(function (m) { if (m.text) { svg.appendChild(el('text', { x: 8, y: m.y, 'class': 'map-col left' }, m.text)); } });
+    } else {
+      data.layers.forEach(function (t, i) { svg.appendChild(el('text', { x: COLS[i], y: 22, 'class': 'map-col' }, t)); });
+    }
+    if (!tall && L.checksY) {
       svg.appendChild(el('line', { x1: 20, x2: W - 20, y1: L.checksY - 20, y2: L.checksY - 20, 'class': 'map-sep' }));
       svg.appendChild(el('text', { x: 20, y: L.checksY, 'class': 'map-col left' }, 'Свои проверки: слева то, от чего зависят остальные'));
     }
@@ -143,6 +176,19 @@
     if (!raf && flows.length && !document.hidden) { last = performance.now(); raf = requestAnimationFrame(tick); }
   }
 
+  function fit() { // раскладку выбираем по ширине места под карту
+    var was = tall;
+    tall = svg.parentNode.clientWidth < 640;
+    return was !== tall;
+  }
+  var resizeTimer = 0;
+  window.addEventListener('resize', function () {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(function () {
+      if (fit() && data) { if (raf) { cancelAnimationFrame(raf); raf = 0; } draw(); run(); }
+    }, 200);
+  });
+
   function load() {
     if (document.hidden) { return; }
     fetch(svg.getAttribute('data-url'), { credentials: 'same-origin' })
@@ -150,6 +196,7 @@
       .then(function (d) {
         if (!d || !d.nodes) { return; }
         data = d;
+        fit();
         if (raf) { cancelAnimationFrame(raf); raf = 0; }
         draw();
         if (selected) { show(selected); }

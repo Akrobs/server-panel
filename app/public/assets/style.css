@@ -1196,6 +1196,8 @@ main:has(> .screen) { min-width: 0; }
 .map-sum.bad { color: var(--bad); }
 .map-scroll { overflow-x: auto; margin: 12px -6px 0; padding: 0 6px; }
 .map { display: block; width: 100%; min-width: 900px; height: auto; font-family: inherit; }
+.map.tall { min-width: 0; }
+.map.tall .map-col { font-size: 10.5px; }
 .map-col { fill: var(--muted); font-size: 12px; font-weight: 600; text-anchor: middle; letter-spacing: .04em; text-transform: uppercase; }
 .map-col.left { text-anchor: start; }
 .map-sep { stroke: var(--line); stroke-width: 1; }
@@ -1267,3 +1269,17 @@ main:has(> .screen) { min-width: 0; }
 /* «Объяснить с ИИ» под выводом действия и под журналом */
 .explain { margin: 12px 0 0; }
 #dlg-explain { margin: 12px 0 0; }
+
+/* Сервер → Службы: кнопок в строке стало больше; на узком экране строка складывается в карточку */
+.svc-table td.right { white-space: normal; }
+.svc-table td.right .btn { margin: 3px 0 3px 6px; }
+@media (max-width: 700px) {
+  .svc-table thead { display: none; }
+  .svc-table, .svc-table tbody { display: block; }
+  .svc-table tr { display: grid; grid-template-columns: 1fr auto; gap: 6px 12px; padding: 12px 0; border-top: 1px solid var(--line); }
+  .svc-table tr:first-child { border-top: 0; }
+  .svc-table td { padding: 0; border: 0; }
+  .svc-table td:nth-child(3) { display: none; }
+  .svc-table td.right { grid-column: 1 / -1; text-align: left; }
+  .svc-table td.right .btn { margin: 3px 6px 3px 0; }
+}
