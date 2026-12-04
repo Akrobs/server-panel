@@ -17,6 +17,11 @@ DATA=/var/lib/dewiar-panel
 PUSER=dewiar-panel
 MODE="${1:-}"
 
+# Смена адреса и порта при включённом HTTPS по адресу сервера сломала бы его настройку nginx: сначала его нужно отключить
+if [ "$MODE" = "--ask" ] && [ -s /etc/dewiar-panel/https ]; then
+  echo "Включён HTTPS по адресу сервера. Сначала отключите его: dewiar-panel https-off — затем повторите dewiar-panel setup."; exit 1
+fi
+
 # Удаление панели — отдельный режим. Убирается только сама панель: то, что она создала для сайтов, остаётся и работает.
 # Пути записаны явно, а не через переменные: в команде удаления не должно быть ничего, что может оказаться пустым.
 if [ "$MODE" = "--uninstall" ]; then
@@ -250,7 +255,9 @@ case "${1:-}" in
   version)  cat /opt/dewiar-panel/VERSION ;;
   status)   systemctl status dewiar-panel --no-pager ;;
   restart)  systemctl restart dewiar-panel && echo "Панель перезапущена." ;;
-  address)  echo "http://$(cat /etc/dewiar-panel/listen)" ;;
+  address)  if [ -s /etc/dewiar-panel/https ]; then echo "https://$(cat /etc/dewiar-panel/https)"; else echo "http://$(cat /etc/dewiar-panel/listen)"; fi ;;
+  https-on)  /usr/local/sbin/dewiar-helper panel-https-on ;;
+  https-off) /usr/local/sbin/dewiar-helper panel-https-off ;;
   password) bash "$SRC/install.sh" --password ;;
   setup)    bash "$SRC/install.sh" --ask ;;
   2fa-off)  /usr/local/sbin/dewiar-helper totp-off ;;
@@ -269,6 +276,7 @@ case "${1:-}" in
      echo "  dewiar-panel ai-access on|off  доступ ИИ-помощника к серверу"
      echo "  dewiar-panel setup      задать адрес, порт, логин и пароль заново"
      echo "  dewiar-panel 2fa-off    выключить двухфакторный вход (если потерян телефон)"
+     echo "  dewiar-panel https-on   зашифровать вход без домена, своим сертификатом (https-off — вернуть)"
      echo "  dewiar-panel domain-off отключить доступ к панели по домену"
      echo "  dewiar-panel status     состояние службы панели"
      echo "  dewiar-panel restart    перезапустить панель"
@@ -391,16 +399,28 @@ echo
 echo "=============================================================="
 if [ "$RESUME" = "1" ]; then NEWCFG=1; SHOWPASS=1; fi   # установка продолжена после сбоя: показываем всё как при первой
 if [ "$NEWCFG" = "1" ]; then echo "  Dewiar Server Panel $(cat "$APP/VERSION") установлена"; else echo "  Dewiar Server Panel обновлена до версии $(cat "$APP/VERSION")"; fi
-echo "  Адрес:   http://$LISTEN"
+# HTTPS с первого входа: новая установка с DEWIAR_HTTPS=1 сразу шифрует соединение своим сертификатом (см. HOSTING.md)
+ADDR="http://$LISTEN"
+HTTPS_NOTE=""
+if [ "$NEWCFG" = "1" ] && [ "${DEWIAR_HTTPS:-}" = "1" ] && [ ! -s "$ETC/https" ]; then
+  if HTTPS_OUT="$(/usr/local/sbin/dewiar-helper panel-https-on 2>&1)"; then
+    HTTPS_NOTE="$(printf '%s\n' "$HTTPS_OUT" | grep -E 'Сертификат свой|Отпечаток' || true)"
+  else
+    HTTPS_NOTE="HTTPS включить не удалось, панель работает по HTTP: $(printf '%s' "$HTTPS_OUT" | tail -n 1)"
+  fi
+fi
+[ -s "$ETC/https" ] && ADDR="https://$(cat "$ETC/https")"
+echo "  Адрес:   $ADDR"
 if [ "$NEWCFG" = "1" ]; then
   echo "  Логин:   $PLOGIN"
   [ "$SHOWPASS" = "1" ] && echo "  Пароль:  $PPASS"
 fi
 echo "=============================================================="
+[ -n "$HTTPS_NOTE" ] && printf '%s\n' "$HTTPS_NOTE"
 # Установка без человека у экрана (cloud-init, сценарий хостинга): адрес, логин и пароль кладём в файл, доступный только root
 if [ "$NEWCFG" = "1" ] && [ -n "${DEWIAR_CREDENTIALS_FILE:-}" ]; then
   case "$DEWIAR_CREDENTIALS_FILE" in
-    /*) if ( umask 077; printf 'Dewiar Server Panel\nАдрес:  http://%s\nЛогин:  %s\nПароль: %s\n' "$LISTEN" "$PLOGIN" "$PPASS" > "$DEWIAR_CREDENTIALS_FILE" ) 2>/dev/null; then
+    /*) if ( umask 077; printf 'Dewiar Server Panel\nАдрес:  %s\nЛогин:  %s\nПароль: %s\n%s\n' "$ADDR" "$PLOGIN" "$PPASS" "$HTTPS_NOTE" > "$DEWIAR_CREDENTIALS_FILE" ) 2>/dev/null; then
           chmod 600 "$DEWIAR_CREDENTIALS_FILE"; echo "Адрес, логин и пароль записаны в $DEWIAR_CREDENTIALS_FILE (читает только root). Удалите файл, когда передадите их владельцу."
         else echo "Не удалось записать $DEWIAR_CREDENTIALS_FILE: проверьте, что каталог существует."; fi ;;
     *) echo "DEWIAR_CREDENTIALS_FILE: нужен полный путь, например /root/dewiar-panel.txt; файл не создан." ;;
@@ -425,11 +445,13 @@ if [ "$NEWCFG" = "1" ]; then
   echo "При первом входе панель получит бесплатную лицензию на dewiar.pro: ИИ-помощник и оповещения заработают сразу."
   echo "Автору сообщаются версия панели, система, часовой пояс и число сайтов. Отказаться: «Настройки» → «Лицензия»."
   [ -f "$ETC/partner" ] && echo "Также сообщается код партнёра, который поставил панель: $(cat "$ETC/partner")."
+  if [ -s "$ETC/https" ]; then :; else
   case "${LISTEN%%:*}" in
     10.*|192.168.*|172.1[6-9].*|172.2[0-9].*|172.3[01].*|127.*) ;;
     *) echo "ВНИМАНИЕ: адрес панели доступен из интернета, а панель работает по HTTP."
        echo "Закройте порт ${LISTEN##*:} файрволом для всех, кроме своих адресов." ;;
   esac
+  fi
 fi
 if [ "$CLEAN" = "1" ]; then
   echo "Сервер был чистым: установлен только nginx. PHP для сайтов и базу данных MariaDB"

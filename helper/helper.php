@@ -3942,7 +3942,153 @@ function panel_domain_off(): void
         fail("nginx не принял настройки, изменения отменены:\n$err");
     }
     @unlink(PANEL_DOMAIN);
-    echo 'Доступ по домену отключён. Панель открывается по адресу http://', trim((string) @file_get_contents(PANEL_LISTEN)), "\n";
+    $self = trim((string) @file_get_contents(PANEL_HTTPS));
+    echo 'Доступ по домену отключён. Панель открывается по адресу ', $self !== '' ? "https://$self" : 'http://' . trim((string) @file_get_contents(PANEL_LISTEN)), "\n";
+    exit(0);
+}
+
+/* ---------- HTTPS по адресу сервера, без домена: свой (самоподписанный) сертификат ---------- */
+
+/*
+ * Зачем. Сразу после установки панель отвечает по HTTP, и пароль идёт по сети открыто, пока не подключён домен.
+ * Этот режим шифрует соединение без домена: nginx принимает HTTPS на прежнем адресе и порту со своим сертификатом
+ * и передаёт запросы панели, а сама панель начинает слушать только этот сервер (127.0.0.1).
+ *
+ * Чего он не даёт. Сертификат никем не заверен, поэтому браузер при первом входе предупредит о нём. Убедиться, что это
+ * ваш сервер, можно по отпечатку сертификата, который панель показывает при включении. Полноценный сертификат даёт домен.
+ *
+ * Запускать только из терминала или установщика: режим перезапускает службу панели, и вызов из самой панели оборвал бы сам себя.
+ */
+const PANEL_HTTPS      = '/etc/dewiar-panel/https';  // «адрес:порт» HTTPS со своим сертификатом, пока режим включён
+const PANEL_HTTPS_CONF = 'dewiar-panel-https.conf';
+const PANEL_UNIT       = '/etc/systemd/system/dewiar-panel.service';
+
+/** Переключает адрес, на котором слушает служба панели, и ждёт, пока она ответит. */
+function panel_relisten(string $from, string $to): bool
+{
+    $unit = (string) @file_get_contents(PANEL_UNIT);
+    if (strpos($unit, " -S $from ") === false) {
+        return false;
+    }
+    file_put_contents(PANEL_UNIT, str_replace(" -S $from ", " -S $to ", $unit));
+    file_put_contents(PANEL_LISTEN, $to . "\n");
+    run(['systemctl', 'daemon-reload'], $o);
+    run(['systemctl', 'restart', 'dewiar-panel'], $o);
+    [$host, $port] = explode(':', $to);
+    for ($i = 0; $i < 40; $i++) { // служба поднимается за секунду-две
+        if ($s = @fsockopen($host, (int) $port, $en, $es, 1)) {
+            fclose($s);
+            return true;
+        }
+        usleep(250000);
+    }
+    return false;
+}
+
+/** Если панель открыта ещё и по домену, её настройка nginx должна вести на новый внутренний адрес. */
+function panel_domain_repoint(string $from, string $to): void
+{
+    $conf = (string) (site_options()['conf_dir'] ?? '') . '/' . PANEL_UI;
+    if (is_file($conf)) {
+        file_put_contents($conf, str_replace("proxy_pass http://$from;", "proxy_pass http://$to;", (string) file_get_contents($conf)));
+    }
+}
+
+function panel_https_fingerprint(): string
+{
+    run(['openssl', 'x509', '-in', SSL_DIR . '/panel-self.crt', '-noout', '-fingerprint', '-sha256'], $o);
+    return preg_match('/=([0-9A-F:]{95})/i', (string) $o, $m) ? $m[1] : '';
+}
+
+function panel_https_on(): void
+{
+    if (trim((string) @file_get_contents(PANEL_HTTPS)) !== '') {
+        fail('HTTPS по адресу сервера уже включён: https://' . trim((string) file_get_contents(PANEL_HTTPS)));
+    }
+    $listen = trim((string) @file_get_contents(PANEL_LISTEN));
+    if (!preg_match('/^(\d{1,3}(?:\.\d{1,3}){3}):(\d+)$/', $listen, $m) || strpos($m[1], '127.') === 0) {
+        fail('Панель слушает только этот сервер или адрес записан в неизвестном виде (' . $listen . '). Режим рассчитан на панель, открытую по IPv4-адресу сервера.');
+    }
+    [$all, $bind, $port] = $m;
+    $opt = site_options();
+    if (!which(['openssl']) || !$opt['conf_dir']) {
+        fail(!$opt['conf_dir'] ? 'В nginx.conf не найден каталог для дополнительных сайтов: добавьте в блок http строку include /etc/nginx/conf.d/*.conf;' : 'На сервере нет программы openssl: установите пакет openssl.');
+    }
+    if (strpos((string) @file_get_contents(PANEL_UNIT), " -S $listen ") === false) {
+        fail('В описании службы панели не найден её адрес. Обновите панель командой dewiar-panel update и повторите.');
+    }
+    if (!is_dir(SSL_DIR)) {
+        mkdir(SSL_DIR, 0700, true);
+    }
+    $crt = SSL_DIR . '/panel-self.crt';
+    $key = SSL_DIR . '/panel-self.key';
+    $rc = run(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-sha256', '-days', '825', '-keyout', $key, '-out', $crt, '-subj', "/CN=$bind", '-addext', "subjectAltName=IP:$bind"], $o);
+    if ($rc !== 0 || !is_file($crt)) {
+        fail("Не удалось создать сертификат:\n" . trim((string) $o));
+    }
+    chmod($key, 0600);
+    $inner = "127.0.0.1:$port";
+    $conf = $opt['conf_dir'] . '/' . PANEL_HTTPS_CONF;
+    $back = function (string $why) use ($listen, $inner, $conf): void { // возврат к прежнему состоянию
+        @unlink($conf);
+        panel_domain_repoint($inner, $listen);
+        nginx_test_reload();
+        panel_relisten($inner, $listen);
+        fail("HTTPS включить не удалось, всё возвращено: панель снова открывается по адресу http://$listen\n$why");
+    };
+    if (!panel_relisten($listen, $inner)) {
+        $back('Служба панели не ответила на внутреннем адресе.');
+    }
+    panel_domain_repoint($listen, $inner);
+    file_put_contents($conf, "# Dewiar Server Panel: HTTPS по адресу сервера со своим сертификатом. Файл создаётся панелью.\nserver {\n    listen $bind:$port ssl;\n    server_name _;\n"
+        . "    ssl_certificate $crt;\n    ssl_certificate_key $key;\n    client_max_body_size 64m;\n    error_page 497 =301 https://\$host:\$server_port\$request_uri;\n    location / {\n"
+        . "        proxy_pass http://$inner;\n        proxy_set_header Host \$http_host;\n        proxy_set_header X-Real-IP \$remote_addr;\n        proxy_set_header X-Forwarded-Proto https;\n"
+        . "        proxy_read_timeout 600s;\n        proxy_buffering off;\n    }\n}\n");
+    if (($err = nginx_test_reload()) !== null) {
+        $back("nginx не принял настройки:\n$err");
+    }
+    $ok = false;
+    for ($i = 0; $i < 20 && !$ok; $i++) { // проверяем делом: панель должна ответить по HTTPS
+        $ctx = stream_context_create(['ssl' => ['verify_peer' => false, 'verify_peer_name' => false]]);
+        if ($s = @stream_socket_client("ssl://$bind:$port", $en, $es, 2, STREAM_CLIENT_CONNECT, $ctx)) {
+            fwrite($s, "GET /?p=login HTTP/1.0\r\nHost: $bind:$port\r\n\r\n");
+            $ok = strpos((string) fgets($s), 'HTTP/') === 0;
+            fclose($s);
+        }
+        $ok || usleep(250000);
+    }
+    if (!$ok) {
+        $back('Панель не ответила по HTTPS после включения.');
+    }
+    file_put_contents(PANEL_HTTPS, "$bind:$port\n");
+    echo "HTTPS включён. Панель открывается по адресу https://$bind:$port\n";
+    echo "Сертификат свой, не заверенный: при первом входе браузер предупредит о нём. Это ожидаемо; соединение при этом зашифровано.\n";
+    echo 'Отпечаток сертификата (SHA-256), чтобы убедиться, что это ваш сервер: ', panel_https_fingerprint(), "\n";
+    echo "По прежнему адресу http://$bind:$port браузер будет перенаправлен на HTTPS. Отключить: dewiar-panel https-off\n";
+    exit(0);
+}
+
+function panel_https_off(): void
+{
+    $pub = trim((string) @file_get_contents(PANEL_HTTPS));
+    if (!preg_match('/^(\d{1,3}(?:\.\d{1,3}){3}):(\d+)$/', $pub, $m)) {
+        fail('HTTPS по адресу сервера не включён.');
+    }
+    $inner = "127.0.0.1:{$m[2]}";
+    $conf = (string) (site_options()['conf_dir'] ?? '') . '/' . PANEL_HTTPS_CONF;
+    $old = is_file($conf) ? (string) file_get_contents($conf) : '';
+    @unlink($conf);
+    panel_domain_repoint($inner, $pub);
+    if (($err = nginx_test_reload()) !== null) {
+        $old !== '' && file_put_contents($conf, $old);
+        panel_domain_repoint($pub, $inner);
+        fail("nginx не принял настройки, HTTPS оставлен включённым:\n$err");
+    }
+    if (!panel_relisten($inner, $pub)) {
+        fail("Служба панели не ответила по адресу $pub. Проверьте: dewiar-panel status");
+    }
+    @unlink(PANEL_HTTPS);
+    echo "HTTPS по адресу сервера отключён. Панель открывается по адресу http://$pub\n";
     exit(0);
 }
 
@@ -4473,7 +4619,14 @@ switch ($cmd) {
         alerts_run();
         break;
     case 'panel-info':
-        echo json_encode(['domain' => trim((string) @file_get_contents(PANEL_DOMAIN)), 'listen' => trim((string) @file_get_contents(PANEL_LISTEN))]);
+        echo json_encode(['domain' => trim((string) @file_get_contents(PANEL_DOMAIN)), 'listen' => trim((string) @file_get_contents(PANEL_LISTEN)),
+            'https' => trim((string) @file_get_contents(PANEL_HTTPS)), 'fingerprint' => is_file(PANEL_HTTPS) ? panel_https_fingerprint() : '']);
+        break;
+    case 'panel-https-on':
+        panel_https_on();
+        break;
+    case 'panel-https-off':
+        panel_https_off();
         break;
     case 'panel-domain-set':
         panel_domain_set((string) ($argv[2] ?? ''));

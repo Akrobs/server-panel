@@ -12,7 +12,7 @@ with plans and quotas.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/get.sh -o /root/get.sh
-DEWIAR_PARTNER=your-code DEWIAR_STACK=1 DEWIAR_CREDENTIALS_FILE=/root/dewiar-panel.txt bash /root/get.sh
+DEWIAR_PARTNER=your-code DEWIAR_STACK=1 DEWIAR_HTTPS=1 DEWIAR_CREDENTIALS_FILE=/root/dewiar-panel.txt bash /root/get.sh
 ```
 
 The command exits with code 0 once the panel is installed and answering. Every variable is optional:
@@ -21,6 +21,7 @@ The command exits with code 0 once the panel is installed and answering. Every v
 | --- | --- | --- |
 | `DEWIAR_PARTNER` | Your company code: lowercase letters, digits, dot, hyphen, 2–40 characters. Lets the author see how many installs came from you | none |
 | `DEWIAR_STACK=1` | Installs PHP for sites and MariaDB right away. Adds a few minutes | the customer installs them from the panel |
+| `DEWIAR_HTTPS=1` | Encrypts panel access right away: HTTPS on the server address with a self-signed certificate. Falls back to HTTP and says so if it cannot be enabled | HTTP |
 | `DEWIAR_CREDENTIALS_FILE` | Absolute path of a root-only file for the address, login and password | printed on screen only |
 | `DEWIAR_LOGIN` | Admin login: lowercase, 3–32 characters | `dewiar` |
 | `DEWIAR_PASSWORD` | Admin password, at least 10 characters. A password you set is not printed | random |
@@ -34,8 +35,10 @@ Requirements: Debian or Ubuntu with systemd, root access, outbound access to git
 
 ## Important
 
-- **HTTP by default.** Right after install the panel answers over HTTP on a server port. For internet access the
-  customer should attach a domain with HTTPS in Settings; until then, firewall the port to the customer's address.
+- **HTTPS from the first login.** With `DEWIAR_HTTPS=1` the panel answers on `https://address:port` with a
+  self-signed certificate, so the customer's browser warns on the first visit; the certificate fingerprint is in
+  the credentials file. The warning goes away once the customer attaches a domain in Settings. Without the
+  variable the panel answers over HTTP; enable later with `dewiar-panel https-on`.
 - **License.** The code is open but the license is not free: see [LICENSE](LICENSE). Offering the panel to
   customers as part of a service requires the author's license. Contact the author through an issue here.
 - **What the panel reports to the author** once a day: panel version, OS and PHP version, time zone, number of

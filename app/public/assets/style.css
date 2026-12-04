@@ -1283,3 +1283,6 @@ main:has(> .screen) { min-width: 0; }
   .svc-table td.right { grid-column: 1 / -1; text-align: left; }
   .svc-table td.right .btn { margin: 3px 6px 3px 0; }
 }
+
+/* Широкая таблица на узком экране листается внутри своей рамки, страница остаётся по ширине экрана */
+.scroll-x { overflow-x: auto; }

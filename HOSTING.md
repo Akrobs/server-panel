@@ -29,7 +29,7 @@
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/get.sh -o /root/get.sh
-DEWIAR_PARTNER=vash-kod DEWIAR_STACK=1 DEWIAR_CREDENTIALS_FILE=/root/dewiar-panel.txt bash /root/get.sh
+DEWIAR_PARTNER=vash-kod DEWIAR_STACK=1 DEWIAR_HTTPS=1 DEWIAR_CREDENTIALS_FILE=/root/dewiar-panel.txt bash /root/get.sh
 ```
 
 Команда завершается с кодом 0, когда панель установлена и отвечает. Все переменные необязательны:
@@ -38,6 +38,7 @@ DEWIAR_PARTNER=vash-kod DEWIAR_STACK=1 DEWIAR_CREDENTIALS_FILE=/root/dewiar-pane
 | --- | --- | --- |
 | `DEWIAR_PARTNER` | Код вашей компании: латиница в нижнем регистре, цифры, точка, дефис, 2–40 знаков. По нему автор видит, сколько установок пришло от вас | Кода нет |
 | `DEWIAR_STACK=1` | Сразу ставит PHP для сайтов и MariaDB, чтобы клиент мог создать сайт с первой минуты. Добавляет к установке несколько минут | Клиент ставит их кнопками в панели |
+| `DEWIAR_HTTPS=1` | Сразу шифрует вход в панель: HTTPS на адресе сервера со своим сертификатом. Если включить не удалось, панель остаётся на HTTP и говорит об этом | Панель отвечает по HTTP |
 | `DEWIAR_CREDENTIALS_FILE` | Полный путь к файлу, куда записать адрес, логин и пароль. Файл читает только root | Данные только выводятся на экран |
 | `DEWIAR_LOGIN` | Логин администратора: латиница в нижнем регистре, 3–32 знака | `dewiar` |
 | `DEWIAR_PASSWORD` | Пароль администратора, не короче 10 знаков. Заданный вами пароль на экран не выводится | Создаётся случайный |
@@ -53,10 +54,10 @@ DEWIAR_PARTNER=vash-kod DEWIAR_STACK=1 DEWIAR_CREDENTIALS_FILE=/root/dewiar-pane
 #cloud-config
 runcmd:
   - curl -fsSL https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/get.sh -o /root/get.sh
-  - DEWIAR_PARTNER=vash-kod DEWIAR_STACK=1 DEWIAR_CREDENTIALS_FILE=/root/dewiar-panel.txt bash /root/get.sh
+  - DEWIAR_PARTNER=vash-kod DEWIAR_STACK=1 DEWIAR_HTTPS=1 DEWIAR_CREDENTIALS_FILE=/root/dewiar-panel.txt bash /root/get.sh
 ```
 
-После этого в `/root/dewiar-panel.txt` лежат три строки: адрес, логин и пароль. Передайте их клиенту привычным
+После этого в `/root/dewiar-panel.txt` лежат адрес, логин, пароль и отпечаток сертификата. Передайте их клиенту привычным
 для вас способом и удалите файл.
 
 ## Как передать доступ клиенту
@@ -65,10 +66,14 @@ runcmd:
 - **Свой пароль** через `DEWIAR_PASSWORD` — если пароль уже создан вашим биллингом.
 - В обоих случаях посоветуйте клиенту сменить пароль после первого входа («Настройки» панели) и включить двухфакторный вход.
 
-**Важно про HTTP.** Сразу после установки панель открывается по HTTP на порту сервера. Для доступа из интернета
-клиенту нужно подключить в «Настройках» свой домен с HTTPS; до этого пароль идёт по сети открыто. На время пилота
-порт панели стоит закрыть файрволом для всех адресов, кроме адреса клиента. HTTPS с первого входа, без домена,
-в плане разработки.
+**HTTPS с первого входа.** С `DEWIAR_HTTPS=1` панель сразу открывается по `https://адрес:порт`. Сертификат она
+создаёт сама, его никто не заверял, поэтому браузер клиента при первом входе покажет предупреждение. Это ожидаемо:
+соединение зашифровано, а подлинность сервера клиент может проверить по отпечатку сертификата из файла с данными
+для входа. Предупреждение исчезает, когда клиент подключает в «Настройках» свой домен: для него панель получает
+заверенный сертификат.
+
+Без `DEWIAR_HTTPS=1` панель отвечает по HTTP, и пароль идёт по сети открыто, пока не подключён домен. Включить
+шифрование позже: `dewiar-panel https-on`.
 
 ## Проверка, обновление
 
@@ -77,6 +82,7 @@ dewiar-panel status     # состояние службы панели
 dewiar-panel address    # адрес панели
 dewiar-panel update     # обновить до последней версии
 dewiar-panel password   # сменить пароль администратора
+dewiar-panel https-on   # зашифровать вход своим сертификатом (https-off — вернуть)
 dewiar-panel uninstall  # удалить панель, сайты и данные остаются
 ```
 

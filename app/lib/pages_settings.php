@@ -90,6 +90,7 @@ function page_settings(): void
     $info = helper_json(['panel-info']);
     $domain = (string) ($info['data']['domain'] ?? '');
     $listen = (string) ($info['data']['listen'] ?? '');
+    $self = (string) ($info['data']['https'] ?? ''); // HTTPS по адресу сервера со своим сертификатом
     ob_start();
     echo form_result($result);
 
@@ -121,14 +122,22 @@ function page_settings(): void
     echo '<section class="panel" id="domain"><h2>Адрес панели</h2>';
     if ($domain !== '') {
         echo '<p>Панель открывается по адресу <a href="https://' . e($domain) . '"><b>https://' . e($domain) . '</b></a> <span class="badge ok">HTTPS включён</span></p>'
-            . '<p class="muted">Внутри вашей сети продолжает работать и прежний адрес: http://' . e($listen) . '. Сертификат продлевается автоматически.</p>'
+            . '<p class="muted">' . ($self !== '' ? 'По адресу сервера панель тоже открывается с шифрованием: https://' . e($self) . '.' : 'Внутри вашей сети продолжает работать и прежний адрес: http://' . e($listen) . '.') . ' Сертификат продлевается автоматически.</p>'
             . '<form method="post" action="?p=settings">' . csrf_field() . '<input type="hidden" name="op" value="domain_off"><button class="btn danger" type="submit">Отключить доступ по домену</button></form>';
+    } elseif ($self !== '') {
+        echo '<p>Панель открывается по адресу <b>https://' . e($self) . '</b> <span class="badge ok">Соединение зашифровано</span></p>'
+            . '<p class="muted">Сертификат свой, не заверенный: браузер предупреждает о нём при первом входе. Чтобы убедиться, что это ваш сервер, сравните отпечаток сертификата в браузере с этим:</p>'
+            . '<pre class="code">' . e((string) ($info['data']['fingerprint'] ?? '')) . '</pre>'
+            . '<p class="muted">Предупреждение исчезнет, когда вы подключите свой домен: панель получит для него заверенный сертификат.</p>'
+            . '<form method="post" action="?p=settings" class="inline">' . csrf_field() . '<input type="hidden" name="op" value="domain_set">'
+            . '<label>Домен для панели <input name="domain" required placeholder="panel.example.com" style="width:300px"></label><button class="btn primary" type="submit">Подключить домен</button></form>';
     } else {
         echo '<p>Сейчас панель открывается по адресу <b>http://' . e($listen) . '</b> <span class="badge warn">Без шифрования</span></p>'
             . '<p class="muted">Чтобы открывать её по своему имени с HTTPS: создайте у регистратора A-запись на внешний адрес сервера, подождите 5–30 минут и введите имя ниже. Панель сама получит сертификат.</p>'
             . '<form method="post" action="?p=settings" class="inline">' . csrf_field() . '<input type="hidden" name="op" value="domain_set">'
             . '<label>Домен для панели <input name="domain" required placeholder="panel.example.com" style="width:300px"></label><button class="btn primary" type="submit">Подключить и включить HTTPS</button></form>'
-            . '<p class="muted">Займёт до минуты. Если что-то не получится, настройки вернутся к прежним.</p>';
+            . '<p class="muted">Займёт до минуты. Если что-то не получится, настройки вернутся к прежним.</p>'
+            . '<p class="muted">Домена нет? Соединение можно зашифровать и без него, своим сертификатом: выполните на сервере команду <span class="mono">dewiar-panel https-on</span>. <a href="?p=help#https-self">Что это даёт</a></p>';
     }
     echo '</section>';
 
@@ -175,12 +184,12 @@ function page_settings(): void
     if (!$log) {
         echo '<p class="muted">Записей пока нет.</p>';
     } else {
-        echo '<table><thead><tr><th>Когда</th><th>Кто</th><th>Откуда</th><th>Действие</th><th>Итог</th></tr></thead><tbody>';
+        echo '<div class="scroll-x"><table><thead><tr><th>Когда</th><th>Кто</th><th>Откуда</th><th>Действие</th><th>Итог</th></tr></thead><tbody>';
         foreach ($log as $r) {
             echo '<tr><td>' . date('d.m.Y H:i', (int) $r[0]) . '</td><td>' . e($r[1]) . '</td><td class="mono">' . e($r[2]) . '</td><td>' . e($r[3]) . ($r[4] !== '' ? ' <span class="muted">' . e($r[4]) . '</span>' : '') . '</td><td>'
                 . ($r[5] === null ? '<span class="muted">—</span>' : ($r[5] ? '<span class="badge ok">Выполнено</span>' : '<span class="badge bad">Ошибка</span>')) . '</td></tr>';
         }
-        echo '</tbody></table><p class="muted" style="margin-top:12px">Показаны последние 100 записей.</p>';
+        echo '</tbody></table></div><p class="muted" style="margin-top:12px">Показаны последние 100 записей.</p>';
     }
     echo '</section>';
     layout('Настройки', 'settings', (string) ob_get_clean(), 'Адрес панели, защита входа и журнал действий. <a href="?p=help#access">Подробнее</a>');
