@@ -1300,3 +1300,11 @@ main:has(> .screen) { min-width: 0; }
 .adopt-warn p { margin: 6px 0 0 26px; color: var(--muted); font-size: .9rem; line-height: 1.5; max-width: 90ch; }
 .adopt-warn .adopt-list { margin-left: 26px; }
 @media (max-width: 620px) { .adopt-facts { grid-template-columns: 1fr; gap: 2px; } .adopt-facts dd { margin-bottom: 8px; } .adopt-warn p, .adopt-warn .adopt-list { margin-left: 0; } }
+
+/* Слепок сервера → по расписанию */
+.snap-auto-state { margin: 4px 0 14px; line-height: 1.5; }
+.snap-auto-hint { padding: 10px 14px; border-radius: 12px; background: var(--warn-bg); color: var(--warn); font-size: .92rem; line-height: 1.5; }
+.bad-text { color: var(--bad); }
+.snap-auto-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 16px; margin: 6px 0 4px; }
+.snap-auto-short { max-width: 320px; }
+@media (max-width: 520px) { .snap-auto-grid { grid-template-columns: 1fr; } .snap-auto-short { max-width: none; } }

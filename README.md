@@ -17,7 +17,7 @@ curl -fsSL https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/ge
 
 ![Главная страница](docs/home.png)
 
-> **Версия 0.54.0, ранняя.** Панель работает на реальном сервере автора, но ещё не прошла широкую
+> **Версия 0.55.0, ранняя.** Панель работает на реальном сервере автора, но ещё не прошла широкую
 > проверку и независимый аудит безопасности. Она управляет сервером с правами администратора,
 > учитывайте это. Для своих сайтов панель бесплатна, условия в разделе [«Лицензия»](#лицензия).
 
@@ -165,8 +165,11 @@ curl -fsSL https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/ge
 - **Ничего не перезаписывает.** Сайт или база, которые на сервере уже есть, пропускаются. Повторное
   разворачивание того же слепка ничего не меняет.
 - **Проверяет результат.** Каждый развёрнутый сайт панель запрашивает сама и пишет в отчёт, отвечает ли он.
-- **Под паролем.** Файл зашифрован AES-256: в нём пароли баз и ключи сертификатов. Панель пароль не хранит.
+- **Под паролем.** Файл зашифрован AES-256: в нём пароли баз и ключи сертификатов. Пароль слепка, снятого вручную, панель не хранит.
 - **Большие файлы** загружаются частями, с показом хода.
+- **По расписанию.** Панель сама снимает слепок раз в день или раз в неделю, выгружает его во внешнее
+  хранилище с WebDAV (Яндекс Диск, Nextcloud) и убирает старые файлы. Пароль для таких слепков лежит на сервере
+  в файле, который читает только root. Если слепок не снялся или не выгрузился, панель сообщает в Telegram.
 
 ![Слепок сервера](docs/snapshot.png)
 
@@ -384,7 +387,7 @@ curl -fsSL https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/ge
 
 A minute later the installer prints the address, login and password. Everything else happens in the browser.
 
-> **Version 0.54.0, early.** The panel runs on the author's production server, but it has not yet
+> **Version 0.55.0, early.** The panel runs on the author's production server, but it has not yet
 > been widely tested or independently audited. It manages the server with administrator
 > privileges, so keep that in mind. It is free for your own sites; see [License](#license).
 
@@ -489,6 +492,9 @@ on a fresh server with one command, upload the snapshot, press "Deploy" — the 
 - **Verifies the result.** Every deployed site is requested by the panel itself; the report says whether it answers.
 - **Password-protected.** The file is AES-256 encrypted: it holds database passwords and certificate keys.
 - **Large files** upload in chunks with visible progress.
+- **On a schedule.** The panel takes a snapshot daily or weekly, uploads it to external WebDAV storage
+  (Yandex Disk, Nextcloud) and removes old files. The password for scheduled snapshots is kept on the server
+  in a root-only file. If a snapshot fails or does not upload, the panel reports it to Telegram.
 
 Not included: sites not created in the panel, mail, DNS records, firewall rules and the backup schedule.
 After the move, point the domains to the new server at your registrar.

@@ -100,8 +100,74 @@ function route_snapshot(): void
     echo json_encode(['ok' => $rc === 0, 'log' => trim($out)], $json);
 }
 
+/** «Слепок по расписанию»: панель сама снимает слепок, выгружает в хранилище и убирает старые. */
+function snapshot_auto_block(?array $result): string
+{
+    $a = helper_json(['snapauto-get'])['data'] ?? null;
+    if (!is_array($a)) {
+        return '';
+    }
+    $s = (array) ($a['state'] ?? []);
+    $days = [1 => 'понедельник', 2 => 'вторник', 3 => 'среда', 4 => 'четверг', 5 => 'пятница', 6 => 'суббота', 7 => 'воскресенье'];
+    $h = '<section class="panel form" id="snap-auto"><h2>Слепок по расписанию' . (!empty($a['on']) ? ' <span class="badge ok">включён</span>' : '') . '</h2>'
+        . '<p class="muted">Панель сама снимает слепок в назначенный час, выгружает его во внешнее хранилище и убирает старые файлы. Так у вас всегда есть свежая копия всего сервера, которая лежит не на нём.</p>';
+    if ($result) {
+        $h .= '<p class="' . ($result[0] === 0 ? 'ok-msg' : 'alert') . '">' . nl2br(e(trim($result[1]))) . '</p>';
+    }
+    if (!empty($a['on'])) { // что было в последний раз и когда следующий
+        $last = !empty($s['error']) ? '<span class="bad-text">последний слепок не снят: ' . e((string) $s['error']) . '</span>'
+            : (!empty($s['ok']) ? 'последний снят ' . date('d.m.Y H:i', (int) $s['ok']) . ' (' . e(fmt_bytes((float) ($s['bytes'] ?? 0))) . ')'
+                . (!empty($s['uploaded']) ? ', выгружен в хранилище' : (!empty($s['upload_error']) ? ', <span class="bad-text">в хранилище не выгружен: ' . e((string) $s['upload_error']) . '</span>' : ', лежит на сервере'))
+                : 'ещё ни одного не снято');
+        $h .= '<p class="snap-auto-state">Следующий: <b>' . ((int) $a['next'] <= time() ? 'в ближайшие минуты' : date('d.m.Y H:i', (int) $a['next'])) . '</b> · ' . $last . '</p>';
+    }
+    $h .= '<form method="post" action="?p=snapshot#snap-auto">' . csrf_field() . '<input type="hidden" name="op" value="auto">'
+        . '<label class="check"><input type="checkbox" name="on" value="1"' . (!empty($a['on']) ? ' checked' : '') . '> Снимать слепок по расписанию</label>'
+        . '<div class="snap-auto-grid"><label>Как часто<select name="every"><option value="week"' . ($a['every'] === 'week' ? ' selected' : '') . '>раз в неделю</option><option value="day"' . ($a['every'] === 'day' ? ' selected' : '') . '>каждый день</option></select></label>'
+        . '<label id="snap-auto-day">День недели<select name="weekday">';
+    foreach ($days as $n => $name) {
+        $h .= '<option value="' . $n . '"' . ((int) $a['weekday'] === $n ? ' selected' : '') . '>' . $name . '</option>';
+    }
+    $h .= '</select></label><label>Час (по часам сервера)<select name="hour">';
+    for ($i = 0; $i < 24; $i++) {
+        $h .= '<option value="' . $i . '"' . ((int) $a['hour'] === $i ? ' selected' : '') . '>' . sprintf('%02d:00', $i) . '</option>';
+    }
+    $h .= '</select></label><label>Хранить на сервере<select name="keep">';
+    foreach ([1, 2, 3, 5, 7, 10] as $n) {
+        $h .= '<option value="' . $n . '"' . ((int) $a['keep'] === $n ? ' selected' : '') . '>' . $n . ' ' . ($n === 1 ? 'последний' : 'последних') . '</option>';
+    }
+    $h .= '</select></label></div>'
+        . '<label>Пароль для слепков по расписанию<input type="password" name="pass" autocomplete="new-password" minlength="10" placeholder="' . (!empty($a['has_pass']) ? 'задан; оставьте пустым, чтобы не менять' : 'не короче 10 знаков') . '"></label>'
+        . '<p class="muted">Этим паролем шифруется каждый слепок расписания. Он хранится на сервере в файле, который читает только root: иначе панель не смогла бы снять слепок без вас. '
+        . 'В панели он не показывается. Запишите его у себя: без пароля слепок не развернуть.</p>';
+    if (!empty($a['remote_ready'])) {
+        $h .= '<label class="check"><input type="checkbox" name="remote" value="1"' . (!empty($a['remote']) ? ' checked' : '') . '> Выгружать в хранилище ' . e((string) $a['remote_where']) . '</label>'
+            . '<label class="snap-auto-short">Хранить в хранилище<select name="keep_remote">';
+        foreach ([1, 2, 4, 8, 12, 30] as $n) {
+            $h .= '<option value="' . $n . '"' . ((int) $a['keep_remote'] === $n ? ' selected' : '') . '>' . $n . ' ' . ($n === 1 ? 'последний' : 'последних') . '</option>';
+        }
+        $h .= '</select></label>';
+    } else {
+        $h .= '<p class="snap-auto-hint">Внешнее хранилище не подключено, поэтому слепки будут лежать только на этом сервере. Подключите Яндекс Диск, Nextcloud или другое хранилище с WebDAV: '
+            . '<a href="?p=backups#remote">«Данные» → «Резервные копии»</a>. После этого здесь появится отметка «Выгружать в хранилище».</p>';
+    }
+    return $h . '<p class="muted">Расписание удаляет только те слепки, которые сняло само. Снятые вручную остаются, пока вы не удалите их сами.</p>'
+        . '<div class="inline"><button class="btn primary" type="submit">Сохранить расписание</button></div></form></section>';
+}
+
 function page_snapshot(): void
 {
+    $autoResult = null;
+    if (($_POST['op'] ?? '') === 'auto') {
+        $op = form_post();
+        if ($op === '!csrf') {
+            $autoResult = [1, 'Сессия устарела, обновите страницу'];
+        } else {
+            $autoResult = helper(['snapauto-save'], (string) json_encode(['on' => !empty($_POST['on']), 'every' => (string) ($_POST['every'] ?? 'week'), 'weekday' => (int) ($_POST['weekday'] ?? 1),
+                'hour' => (int) ($_POST['hour'] ?? 4), 'keep' => (int) ($_POST['keep'] ?? 3), 'remote' => !empty($_POST['remote']), 'keep_remote' => (int) ($_POST['keep_remote'] ?? 4), 'pass' => (string) ($_POST['pass'] ?? '')]));
+            audit('snapshot: schedule', !empty($_POST['on']) ? 'включён' : 'выключен', $autoResult[0] === 0);
+        }
+    }
     ob_start();
     echo '<section class="panel snap-intro"><div class="snap-lead"><h2>Весь сервер в одном файле</h2>'
         . '<p>Слепок — это один зашифрованный файл, в котором лежит всё, что вы создали в панели: сайты с файлами, базы данных, сертификаты, учётные записи и настройки. '
@@ -134,6 +200,8 @@ function page_snapshot(): void
         . '<div class="snap-upload"><label class="btn" for="snap-file">Загрузить слепок с компьютера</label><input type="file" id="snap-file" accept=".dwrs" hidden>'
         . '<span class="snap-msg" id="snap-up-msg"></span><div class="snap-bar" id="snap-up-bar" hidden><i></i></div></div>'
         . '<p class="muted">Слепки хранятся на сервере в закрытом каталоге. Скачайте файл и держите его в другом месте: копия, которая лежит только на этом сервере, пропадёт вместе с ним.</p></section>';
+
+    echo snapshot_auto_block($autoResult);
 
     // Разворачивание: появляется после выбора файла
     echo '<section class="panel form" id="snap-deploy" hidden><h2>Развернуть слепок</h2><p class="muted" id="snap-deploy-file"></p>'

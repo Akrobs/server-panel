@@ -134,10 +134,17 @@ function snap_job(string $id): void
     @set_time_limit(0);
     ignore_user_abort(true);
     snap_state(['pid' => getmypid()]);
+    $auto = !empty($in['auto']); // слепок по расписанию: после снятия выгружается в хранилище, старые убираются
     try {
         $report = ($in['kind'] ?? '') === 'make' ? snap_make((string) ($in['pass'] ?? '')) : snap_apply((string) ($in['file'] ?? ''), (string) ($in['pass'] ?? ''));
+        if ($auto) {
+            $report['auto'] = snapauto_after($report);
+        }
         snap_state(['state' => 'done', 'finished' => time(), 'report' => $report]);
     } catch (Throwable $e) {
+        if ($auto) {
+            snapauto_failed($e->getMessage());
+        }
         snap_log('ОШИБКА  ' . $e->getMessage());
         snap_state(['state' => 'failed', 'finished' => time(), 'error' => $e->getMessage()]);
     }

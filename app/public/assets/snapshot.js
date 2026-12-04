@@ -63,7 +63,7 @@
       var c = x.card, what = c
         ? c.sites.length + ' ' + plural(c.sites.length, 'сайт', 'сайта', 'сайтов') + ', ' + c.dbs.length + ' ' + plural(c.dbs.length, 'база', 'базы', 'баз') + (c.host ? ' · сервер ' + esc(c.host) : '')
         : 'загружен с другого сервера: содержимое покажет проверка';
-      return '<div class="rm-item' + (x.file === chosen ? ' snap-on' : '') + '"><div class="rm-who"><b>' + esc(x.file) + '</b><span class="muted">' + what + '</span></div>'
+      return '<div class="rm-item' + (x.file === chosen ? ' snap-on' : '') + '"><div class="rm-who"><b>' + esc(x.file) + '</b><span class="muted">' + what + (c && c.auto ? ' · <span class="badge">по расписанию</span>' : '') + '</span></div>'
         + '<div class="rm-meta"><span>' + when(x.time) + '</span><span>' + size(x.bytes) + '</span></div><div class="rm-acts">'
         + '<a class="btn" href="?p=snapshot&amp;op=get&amp;f=' + encodeURIComponent(x.file) + '">Скачать</a>'
         + '<button type="button" class="btn primary" data-deploy="' + esc(x.file) + '">Развернуть</button>'
@@ -94,7 +94,8 @@
     var r = j.report || {};
     if (j.kind === 'make') {
       return '<p class="snap-ok">Файл ' + esc(r.file) + ', ' + size(r.bytes || 0) + ': ' + (r.sites || 0) + ' ' + plural(r.sites || 0, 'сайт', 'сайта', 'сайтов') + ', ' + (r.dbs || 0) + ' '
-        + plural(r.dbs || 0, 'база', 'базы', 'баз') + '. Скачайте его из списка ниже и сохраните вместе с паролем.</p>';
+        + plural(r.dbs || 0, 'база', 'базы', 'баз') + '. ' + (r.auto ? (r.auto.uploaded ? 'Снят по расписанию и выгружен в хранилище.' : r.auto.upload_error ? 'Снят по расписанию. В хранилище не выгружен: ' + esc(r.auto.upload_error) + '.' : 'Снят по расписанию, лежит на этом сервере.')
+        : 'Скачайте его из списка ниже и сохраните вместе с паролем.') + '</p>';
     }
     var h = '', okN = (r.sites || []).filter(function (s) { return s.ok; }).length;
     h += '<p class="snap-ok">Сайтов развёрнуто: ' + okN + ' из ' + (r.sites || []).length + '. Баз загружено: ' + (r.dbs || []).filter(function (d) { return d.ok; }).length + ' из ' + (r.dbs || []).length + '.</p>';
@@ -117,6 +118,14 @@
     if ((r.notes || []).length) h += '<ul class="snap-notes">' + r.notes.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul>';
     return h;
   }
+
+  // ---------- расписание: день недели нужен только для «раз в неделю» ----------
+  (function () {
+    var every = document.querySelector('#snap-auto select[name=every]'), day = $('snap-auto-day');
+    if (!every || !day) return;
+    function sync() { day.hidden = every.value !== 'week'; }
+    every.addEventListener('change', sync); sync();
+  })();
 
   // ---------- снять слепок ----------
   $('snap-make-btn').addEventListener('click', function () {

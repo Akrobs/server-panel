@@ -35,6 +35,7 @@ require __DIR__ . '/helper_nodes.php';
 require __DIR__ . '/helper_incidents.php';
 require __DIR__ . '/helper_digest.php';
 require __DIR__ . '/helper_adopt.php';
+require __DIR__ . '/helper_snapauto.php';
 require __DIR__ . '/helper_ai.php'; // чтобы клиент MySQL нашёл /root/.my.cnf
 
 const NGINX_BIN  = 'nginx';
@@ -3724,6 +3725,9 @@ function alerts_run(): void
     foreach (nodes_alerts($now) as $k => $v) { // сервер из «Моих серверов» не ответил два раза подряд
         $active[$k] = $v;
     }
+    foreach (snapauto_alerts($now) as $k => $v) { // слепок по расписанию не снялся или не выгрузился
+        $active[$k] = $v;
+    }
     foreach (own_alerts($now) as $k => $v) { // свои проверки: у каждой свой переключатель «сообщать в Telegram»
         $active[$k] = $v;
     }
@@ -4613,6 +4617,7 @@ switch ($cmd) {
         sitecheck_run(); // доступность сайтов проверяется всегда, даже если оповещения выключены
         own_run(); // свои проверки: адреса и порты с ожидаемым ответом
         nodes_poll(); // «Мои серверы»: состояние других панелей
+        snapauto_tick(); // слепок по расписанию: запускается в фоне, если настал назначенный час
         digest_tick(); // раз в сутки: замер диска для прогноза и, если включена, утренняя сводка
         site_shots_schedule(); // снимки сайтов для карточек: раз в сутки, отдельной задачей
         dbtool_check(); // раз в сутки: не вышла ли новая версия Adminer
@@ -4723,7 +4728,7 @@ switch ($cmd) {
         echo json_encode(site_config((string) ($argv[2] ?? '')), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
         break;
     default:
-        if (!ext_dispatch($cmd, $argv) && !ai_dispatch($cmd) && !widget_dispatch($cmd, $argv) && !tools_dispatch($cmd, $argv) && !screen_dispatch($cmd, $argv) && !snap_dispatch($cmd, $argv) && !checks_dispatch($cmd, $argv) && !nodes_dispatch($cmd, $argv) && !incidents_dispatch($cmd, $argv) && !digest_dispatch($cmd, $argv) && !adopt_dispatch($cmd, $argv)) {
+        if (!ext_dispatch($cmd, $argv) && !ai_dispatch($cmd) && !widget_dispatch($cmd, $argv) && !tools_dispatch($cmd, $argv) && !screen_dispatch($cmd, $argv) && !snap_dispatch($cmd, $argv) && !checks_dispatch($cmd, $argv) && !nodes_dispatch($cmd, $argv) && !incidents_dispatch($cmd, $argv) && !digest_dispatch($cmd, $argv) && !adopt_dispatch($cmd, $argv) && !snapauto_dispatch($cmd, $argv)) {
             fail('Неизвестная команда');
         }
 }

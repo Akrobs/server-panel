@@ -60,7 +60,7 @@ function page_adopt(): void
         . '<li>Панель запрашивает главную страницу ещё раз. Если ответ стал хуже, прежние настройки возвращаются сами.</li></ol>';
     echo '<form class="form wide" method="post" action="?p=adopt&amp;d=' . e(rawurlencode($domain)) . '">' . csrf_field() . '<input type="hidden" name="op" value="adopt"><input type="hidden" name="domain" value="' . e($domain) . '">';
     if ($plan['kind'] === 'php') {
-        echo '<label class="own-short">Версия PHP для сайта<select name="php_ver">';
+        echo '<label class="snap-auto-short">Версия PHP для сайта<select name="php_ver">';
         foreach ($plan['php_choices'] as $v) {
             echo '<option' . ($v === ($plan['php_hint'] ?? '') ? ' selected' : '') . '>' . e($v) . '</option>';
         }
