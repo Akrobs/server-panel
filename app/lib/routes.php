@@ -8,7 +8,7 @@ declare(strict_types=1);
 
 /** Раздел панели => статья справки, которую открывает кнопка «?» у заголовка. */
 const PAGE_HELP = ['overview' => 'overview', 'tools' => 'tools', 'ai' => 'ai', 'ai-setup' => 'ai', 'widget' => 'widget', 'domains' => 'sitepage', 'ssl' => 'ssl', 'newsite' => 'newsite', 'config' => 'editor', 'apps' => 'apps', 'git' => 'git',
-    'site' => 'sitepage', 'files' => 'files', 'components' => 'components', 'analytics' => 'analytics', 'checks' => 'checks', 'dns' => 'dnshelp', 'ftp' => 'ftp', 'databases' => 'db', 'backups' => 'backups', 'mail' => 'mail', 'services' => 'services',
+    'site' => 'sitepage', 'files' => 'files', 'components' => 'components', 'analytics' => 'analytics', 'checks' => 'checks', 'incidents' => 'incidents', 'dns' => 'dnshelp', 'ftp' => 'ftp', 'databases' => 'db', 'backups' => 'backups', 'mail' => 'mail', 'services' => 'services',
     'processes' => 'processes', 'cron' => 'cron', 'docker' => 'docker', 'security' => 'protect', 'security-vuln' => 'vuln', 'security-fw' => 'firewall', 'security-bans' => 'bans', 'security-iso' => 'isolation', 'snapshot' => 'snapshot',
     'scan' => 'scan', 'settings' => 'access', 'alerts' => 'alerts', 'users' => 'users', 'apikeys' => 'api', 'servers' => 'servers', 'feedback' => 'feedback'];
 
@@ -30,6 +30,7 @@ function routes(): array
         'apps' => 'page_apps',
         'git' => 'page_git',
         'checks' => 'page_checks',
+        'incidents' => 'page_incidents',
         'scan' => 'page_scan',
         'docker' => 'page_docker',
         'users' => 'page_users',

@@ -15,6 +15,16 @@ if (function_exists('posix_geteuid') && posix_geteuid() !== 0) {
 }
 putenv('PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin');
 putenv('HOME=/root');
+// Время — по часам сервера: PHP без date.timezone считает по UTC и расходится с cron и журналами nginx
+if ((string) get_cfg_var('date.timezone') === '') { // в php.ini пояс не задан явно
+    $tzName = trim((string) @file_get_contents('/etc/timezone'));
+    if ($tzName === '' && is_link('/etc/localtime') && preg_match('~zoneinfo/(.+)$~', (string) @readlink('/etc/localtime'), $tzM)) {
+        $tzName = $tzM[1];
+    }
+    if ($tzName !== '' && preg_match('~^[A-Za-z0-9_+/-]{1,64}$~', $tzName)) {
+        @date_default_timezone_set($tzName);
+    }
+}
 require __DIR__ . '/helper_ext.php';
 require __DIR__ . '/helper_widget.php';
 require __DIR__ . '/helper_tools.php';
@@ -22,6 +32,7 @@ require __DIR__ . '/helper_screen.php';
 require __DIR__ . '/helper_snap.php';
 require __DIR__ . '/helper_checks.php';
 require __DIR__ . '/helper_nodes.php';
+require __DIR__ . '/helper_incidents.php';
 require __DIR__ . '/helper_ai.php'; // чтобы клиент MySQL нашёл /root/.my.cnf
 
 const NGINX_BIN  = 'nginx';
@@ -4521,7 +4532,7 @@ switch ($cmd) {
         echo json_encode(site_config((string) ($argv[2] ?? '')), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
         break;
     default:
-        if (!ext_dispatch($cmd, $argv) && !ai_dispatch($cmd) && !widget_dispatch($cmd, $argv) && !tools_dispatch($cmd, $argv) && !screen_dispatch($cmd, $argv) && !snap_dispatch($cmd, $argv) && !checks_dispatch($cmd, $argv) && !nodes_dispatch($cmd, $argv)) {
+        if (!ext_dispatch($cmd, $argv) && !ai_dispatch($cmd) && !widget_dispatch($cmd, $argv) && !tools_dispatch($cmd, $argv) && !screen_dispatch($cmd, $argv) && !snap_dispatch($cmd, $argv) && !checks_dispatch($cmd, $argv) && !nodes_dispatch($cmd, $argv) && !incidents_dispatch($cmd, $argv)) {
             fail('Неизвестная команда');
         }
 }

@@ -91,6 +91,7 @@
     var word = data.bad ? 'Не работает узлов: ' + data.bad + '. ' + (data.roots && data.roots.length ? 'Первопричина: ' + data.roots.join(', ') + '. ' : '') + 'Затронутый путь выделен красным.' : 'Все узлы работают.';
     sum.textContent = word + (data.traffic ? '' : ' Потока запросов нет: его видит администратор, когда включены журналы посещений.');
     sum.className = 'map-sum' + (data.bad ? ' bad' : '');
+    if (data.bad) { var a = document.createElement('a'); a.href = '?p=incidents'; a.textContent = ' Разбор происшествия'; sum.appendChild(a); }
   }
 
   /* Выделение: выбранный узел и его связи ярче, остальное приглушено. */
@@ -117,7 +118,7 @@
     (n.info || []).forEach(function (r) { h += '<dt>' + esc(r[0]) + '</dt><dd>' + esc(r[1]) + '</dd>'; });
     h += '</dl><p class="rm-acts">';
     if (n.href) { h += '<a class="btn" href="' + esc(n.href) + '">' + esc(n.link || 'Открыть') + '</a>'; }
-    if (n.ask && data.ai) { h += '<a class="btn primary" href="?p=ai&amp;q=' + encodeURIComponent(n.ask) + '">Спросить ИИ-помощника, в чём причина</a>'; }
+    if (n.ask && data.ai) { h += '<a class="btn primary" href="?p=ai&amp;ask=' + encodeURIComponent(n.ask) + '">Спросить ИИ-помощника, в чём причина</a>'; }
     info.innerHTML = h + '</p>';
     info.hidden = false;
     info.querySelector('.map-close').addEventListener('click', function () { show(''); });

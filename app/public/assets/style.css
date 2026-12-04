@@ -1242,3 +1242,24 @@ main:has(> .screen) { min-width: 0; }
 .map-info dt { color: var(--muted); font-size: .9rem; }
 .map-info dd { margin: 0; overflow-wrap: anywhere; }
 @media (max-width: 620px) { .map-info dl { grid-template-columns: 1fr; gap: 2px; } .map-info dd { margin-bottom: 8px; } }
+
+/* Сайты → Происшествия */
+.inc > header { display: flex; align-items: center; gap: 10px 16px; flex-wrap: wrap; }
+.inc > header b { font-size: 1.05rem; overflow-wrap: anywhere; }
+.inc > header .btn { margin-left: auto; }
+.inc-open > header { margin-bottom: 14px; }
+.inc-on { box-shadow: var(--up), inset 3px 0 0 var(--bad); }
+.inc-sum { max-width: 92ch; line-height: 1.55; margin: 0 0 16px; }
+.inc-line { list-style: none; margin: 0 0 16px; padding: 0 0 0 8px; }
+.inc-line li { position: relative; display: grid; grid-template-columns: 86px 1fr; gap: 14px; padding: 7px 0 7px 22px; border-left: 2px solid var(--line); }
+.inc-line li::before { content: ""; position: absolute; left: -6px; top: 13px; width: 10px; height: 10px; border-radius: 50%; background: var(--none-solid); box-shadow: 0 0 0 3px var(--bg); }
+.inc-line li.bad::before { background: var(--bad); }
+.inc-line li.ok::before { background: var(--ok-solid); }
+.inc-line li.act::before { background: var(--accent); }
+.inc-line time { color: var(--muted); font-variant-numeric: tabular-nums; font-size: .9rem; white-space: nowrap; }
+.inc-line li.act span { color: var(--muted); }
+.inc-line span { overflow-wrap: anywhere; }
+.inc-log { margin: 0 0 10px; }
+.inc-log > summary { cursor: pointer; font-weight: 550; margin-bottom: 8px; }
+.inc-log pre { max-height: 260px; font-size: .76rem; }
+@media (max-width: 560px) { .inc-line li { grid-template-columns: 1fr; gap: 2px; } }

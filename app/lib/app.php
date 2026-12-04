@@ -592,6 +592,24 @@ function try_login(string $login, string $pass, string $code = ''): ?string
 
 /* ---------- Сведения о системе ---------- */
 
+/**
+ * Часовой пояс сервера. PHP без настройки date.timezone считает время по UTC, и тогда время в панели расходится
+ * с часами сервера, cron и журналами nginx. Если пояс в php.ini не задан явно, берём системный.
+ */
+function sys_timezone_apply(): void
+{
+    if ((string) get_cfg_var('date.timezone') !== '') { // пояс задан в php.ini явно: уважаем (ini_get не годится: с PHP 8.2 он отвечает «UTC» и без настройки)
+        return;
+    }
+    $tz = trim((string) @file_get_contents('/etc/timezone'));
+    if ($tz === '' && is_link('/etc/localtime') && preg_match('~zoneinfo/(.+)$~', (string) @readlink('/etc/localtime'), $m)) {
+        $tz = $m[1];
+    }
+    if ($tz !== '' && preg_match('~^[A-Za-z0-9_+/-]{1,64}$~', $tz)) {
+        @date_default_timezone_set($tz);
+    }
+}
+
 function sys_stats(): array
 {
     $mem = [];
