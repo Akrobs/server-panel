@@ -14,12 +14,15 @@
  */
 
 /** Вкладки «Обзор / Экран» над главной. $onScreen — активна ли сейчас вкладка экрана. */
-function screen_tabs(bool $onScreen): string
+function screen_tabs($on): string
 {
-    return '<div class="seg scr-tabs" role="group" aria-label="Режим главной">'
-        . '<a class="' . ($onScreen ? '' : 'on') . '" href="?p=overview"' . ($onScreen ? '' : ' aria-current="page"') . '>Обзор</a>'
-        . '<a class="' . ($onScreen ? 'on' : '') . '" href="?p=overview&amp;v=screen"' . ($onScreen ? ' aria-current="page"' : '') . '>'
-        . icon('radar', 'teal', 18) . 'Экран · реальное время</a></div>';
+    $m = $on === true ? 'screen' : ($on === false ? 'overview' : (string) $on); // true и false остались от времени, когда вкладок было две
+    $a = function (string $key, string $href, string $label) use ($m): string {
+        return '<a class="' . ($m === $key ? 'on' : '') . '" href="' . $href . '"' . ($m === $key ? ' aria-current="page"' : '') . '>' . $label . '</a>';
+    };
+    return '<div class="seg scr-tabs" role="group" aria-label="Режим главной">' . $a('overview', '?p=overview', 'Обзор')
+        . $a('map', '?p=overview&amp;v=map', icon('route', 'violet', 18) . 'Карта сервера')
+        . $a('screen', '?p=overview&amp;v=screen', icon('radar', 'teal', 18) . 'Экран · реальное время') . '</div>';
 }
 
 /** Проекция центров стран на карту: код страны → [x, y, название]. За пределами видимой полосы точки отбрасываем. */

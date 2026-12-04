@@ -23,6 +23,11 @@
   var empty = document.getElementById('ai-empty');
   var form = document.getElementById('ai-form');
   var input = document.getElementById('ai-text');
+  // Вопрос, с которым пришли с другой страницы (например, с карты сервера): подставляем в поле, отправляет человек сам
+  try {
+    var asked = new URLSearchParams(location.search).get('q');
+    if (asked && input) { input.value = asked.slice(0, 1000); setTimeout(function () { input.dispatchEvent(new Event('input', { bubbles: true })); input.focus(); }, 0); }
+  } catch (e) {}
   var sendBtn = document.getElementById('ai-send');
   var busy = false;
   var steps = 0;

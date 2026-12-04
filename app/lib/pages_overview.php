@@ -76,6 +76,16 @@ function page_overview(): void
 {
     // «Экран» — командный центр в реальном времени. Отдельная вкладка той же главной, только для администратора.
     // Ветка стоит до тяжёлых запросов к помощнику ниже: в режиме экрана они не нужны, страница открывается мгновенно.
+    if (($_GET['v'] ?? '') === 'map') { // «Карта»: живая схема сервера, см. pages_map.php
+        if (($_GET['op'] ?? '') === 'data') {
+            header('Content-Type: application/json; charset=utf-8');
+            header('Cache-Control: no-store');
+            echo json_encode(map_data(), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
+            return;
+        }
+        layout('Карта сервера', 'overview', (can('admin') ? screen_tabs('map') : '') . map_shell());
+        return;
+    }
     if (can('admin') && ($_GET['v'] ?? '') === 'screen') {
         layout('Экран', 'overview', screen_tabs(true) . screen_shell());
         return;
