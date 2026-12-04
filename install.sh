@@ -140,12 +140,28 @@ else
   PORT=37890
   while ss -ltn 2>/dev/null | awk '{print $4}' | grep -q ":$PORT\$"; do PORT=$((PORT + 1)); done
   PLOGIN=dewiar
+  # Установка без вопросов из чужой системы (хостинг, свой сценарий): параметры можно передать переменными окружения.
+  # Неподходящее значение не останавливает установку: берётся значение по умолчанию и об этом сказано в выводе. См. HOSTING.md
+  if [ -n "${DEWIAR_BIND:-}" ]; then
+    if printf '%s' "$DEWIAR_BIND" | grep -Eq '^[0-9]{1,3}(\.[0-9]{1,3}){3}$'; then BIND="$DEWIAR_BIND"; else echo "DEWIAR_BIND: нужен адрес вида 203.0.113.5; оставляю $BIND"; fi
+  fi
+  if [ -n "${DEWIAR_PORT:-}" ]; then
+    if printf '%s' "$DEWIAR_PORT" | grep -Eq '^[0-9]{4,5}$' && [ "$DEWIAR_PORT" -ge 1024 ] && [ "$DEWIAR_PORT" -le 65535 ] \
+       && ! ss -ltn 2>/dev/null | awk '{print $4}' | grep -q ":$DEWIAR_PORT\$"; then PORT="$DEWIAR_PORT"
+    else echo "DEWIAR_PORT: нужен свободный порт от 1024 до 65535; оставляю $PORT"; fi
+  fi
+  if [ -n "${DEWIAR_LOGIN:-}" ]; then
+    if printf '%s' "$DEWIAR_LOGIN" | grep -Eq '^[a-z][a-z0-9_.-]{2,31}$'; then PLOGIN="$DEWIAR_LOGIN"; else echo "DEWIAR_LOGIN: латиница в нижнем регистре, от 3 до 32 знаков; оставляю $PLOGIN"; fi
+  fi
   if [ "$MODE" = "--ask" ]; then
     read -r -p "Адрес, на котором откроется панель [$BIND]: " v; BIND="${v:-$BIND}"
     read -r -p "Порт [$PORT]: " v; PORT="${v:-$PORT}"
     read -r -p "Логин администратора [$PLOGIN]: " v; PLOGIN="${v:-$PLOGIN}"
     ask_pass
+  elif [ -n "${DEWIAR_PASSWORD:-}" ] && [ "${#DEWIAR_PASSWORD}" -ge 10 ]; then
+    PPASS="$DEWIAR_PASSWORD"; SHOWPASS=0   # пароль задал тот, кто запускает установку: на экран его не выводим
   else
+    [ -n "${DEWIAR_PASSWORD:-}" ] && echo "DEWIAR_PASSWORD короче 10 знаков: пароль создан автоматически и показан в конце."
     PPASS="$(gen_pass)"; SHOWPASS=1
   fi
   LISTEN="$BIND:$PORT"
@@ -347,11 +363,34 @@ if [ "$NEWCFG" = "1" ]; then
   [ "$SHOWPASS" = "1" ] && echo "  Пароль:  $PPASS"
 fi
 echo "=============================================================="
+# Установка без человека у экрана (cloud-init, сценарий хостинга): адрес, логин и пароль кладём в файл, доступный только root
+if [ "$NEWCFG" = "1" ] && [ -n "${DEWIAR_CREDENTIALS_FILE:-}" ]; then
+  case "$DEWIAR_CREDENTIALS_FILE" in
+    /*) if ( umask 077; printf 'Dewiar Server Panel\nАдрес:  http://%s\nЛогин:  %s\nПароль: %s\n' "$LISTEN" "$PLOGIN" "$PPASS" > "$DEWIAR_CREDENTIALS_FILE" ) 2>/dev/null; then
+          chmod 600 "$DEWIAR_CREDENTIALS_FILE"; echo "Адрес, логин и пароль записаны в $DEWIAR_CREDENTIALS_FILE (читает только root). Удалите файл, когда передадите их владельцу."
+        else echo "Не удалось записать $DEWIAR_CREDENTIALS_FILE: проверьте, что каталог существует."; fi ;;
+    *) echo "DEWIAR_CREDENTIALS_FILE: нужен полный путь, например /root/dewiar-panel.txt; файл не создан." ;;
+  esac
+fi
+# Код партнёра (хостинга, который поставил панель): одна строка, по ней автор видит, сколько установок пришло от партнёра
+if [ -n "${DEWIAR_PARTNER:-}" ] && [ ! -f "$ETC/partner" ]; then
+  if printf '%s' "$DEWIAR_PARTNER" | grep -Eq '^[a-z0-9][a-z0-9._-]{1,39}$'; then
+    printf '%s\n' "$DEWIAR_PARTNER" > "$ETC/partner"; chown root:"$PUSER" "$ETC/partner"; chmod 640 "$ETC/partner"
+  else echo "DEWIAR_PARTNER: латиница в нижнем регистре, цифры, точка и дефис, от 2 до 40 знаков; код не сохранён."; fi
+fi
+# Чистый сервер под ключ: PHP для сайтов и MariaDB ставятся сразу, чтобы владелец мог создать сайт с первой минуты
+if [ "$NEWCFG" = "1" ] && [ "${DEWIAR_STACK:-}" = "1" ] && [ -x /usr/local/sbin/dewiar-helper ]; then
+  echo "DEWIAR_STACK=1: ставлю PHP для сайтов и MariaDB, это займёт несколько минут…"
+  for part in php mariadb; do
+    /usr/local/sbin/dewiar-helper stack-install "$part" >/dev/null 2>&1 && echo "  $part: установлено" || echo "  $part: не получилось, поставьте кнопкой в панели («Первые шаги»)"
+  done
+fi
 rm -f "$FIRSTPASS"   # пароль показан: копию на диске больше не храним
 if [ "$NEWCFG" = "1" ]; then
   [ "$SHOWPASS" = "1" ] && echo "Сохраните пароль: он показан один раз. Сменить: dewiar-panel password"
   echo "При первом входе панель получит бесплатную лицензию на dewiar.pro: ИИ-помощник и оповещения заработают сразу."
   echo "Автору сообщаются версия панели, система, часовой пояс и число сайтов. Отказаться: «Настройки» → «Лицензия»."
+  [ -f "$ETC/partner" ] && echo "Также сообщается код партнёра, который поставил панель: $(cat "$ETC/partner")."
   case "${LISTEN%%:*}" in
     10.*|192.168.*|172.1[6-9].*|172.2[0-9].*|172.3[01].*|127.*) ;;
     *) echo "ВНИМАНИЕ: адрес панели доступен из интернета, а панель работает по HTTP."

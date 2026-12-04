@@ -7,7 +7,7 @@
  */
 declare(strict_types=1);
 
-const HUB_VERSION = '1.14';
+const HUB_VERSION = '1.15';
 // Адрес Telegram. Переменная окружения нужна только для проверки на стенде: в работе её не задают.
 define('HUB_TG_API', rtrim((string) (getenv('DEWIAR_HUB_TG_API') ?: 'https://api.telegram.org'), '/'));
 const HUB_GUARD = "<?php exit; __halt_compiler();\n"; // всё, что ниже этой строки, сервер не выполняет и не разбирает
@@ -725,7 +725,8 @@ function hub_device_info($in): array
     $tz = (string) ($in['tz'] ?? '');
     return ['version' => hub_clean_text($in['version'] ?? '', 20), 'os' => hub_clean_text($in['os'] ?? '', 60), 'php' => hub_clean_text($in['php'] ?? '', 12),
         'tz' => preg_match('~^[A-Za-z_]+(/[A-Za-z0-9_+\-]+){0,2}$~', $tz) ? $tz : '', 'sites' => max(0, min(100000, (int) ($in['sites'] ?? 0))),
-        'ai' => !empty($in['ai']), 'tg' => !empty($in['tg'])];
+        'ai' => !empty($in['ai']), 'tg' => !empty($in['tg']),
+        'partner' => preg_match('/^[a-z0-9][a-z0-9._-]{1,39}$/', (string) ($in['partner'] ?? '')) ? (string) $in['partner'] : '']; // хостинг, поставивший панель
 }
 
 /** Все устройства: по одному на каждую установку панели, новые проверки сверху. */
@@ -735,7 +736,7 @@ function hub_devices(): array
     foreach (hub_licenses() as $key => $lic) {
         foreach ((array) ($lic['seen'] ?? []) as $install => $d) {
             $out[] = ['key' => $key, 'install' => (string) $install, 'owner' => (string) $lic['owner'], 'contact' => (string) ($lic['contact'] ?? ''), 'status' => hub_license_status($lic),
-                'first' => (int) ($d['first'] ?? ($lic['created'] ?? 0))] + $d + ['time' => 0, 'version' => '', 'os' => '', 'php' => '', 'tz' => '', 'sites' => 0, 'ai' => false, 'tg' => false];
+                'first' => (int) ($d['first'] ?? ($lic['created'] ?? 0))] + $d + ['time' => 0, 'version' => '', 'os' => '', 'php' => '', 'tz' => '', 'sites' => 0, 'ai' => false, 'tg' => false, 'partner' => ''];
         }
     }
     usort($out, function ($a, $b) {
@@ -839,7 +840,8 @@ function hub_device_find(string $install): ?array
 function hub_device_label(array $d, bool $owner = true): string
 {
     $place = hub_tz_place((string) $d['tz']);
-    return ($owner ? ($d['owner'] !== '' ? $d['owner'] : 'не представился') . ' · ' : '') . ($place ? hub_country($place[0]) . ' · ' : '') . 'панель ' . ($d['version'] ?: '?');
+    return ($owner ? ($d['owner'] !== '' ? $d['owner'] : 'не представился') . ' · ' : '') . ($place ? hub_country($place[0]) . ' · ' : '') . 'панель ' . ($d['version'] ?: '?')
+        . (($d['partner'] ?? '') !== '' ? ' · через ' . $d['partner'] : '');
 }
 
 /** Время последнего сообщения автора в переписке (0, если автор ещё не писал). */

@@ -38,7 +38,15 @@ function license_info(): array
 {
     $u = helper_json_cached(['usage-info'], 21600)['data'] ?? [];
     return ['version' => DSP_VERSION, 'os' => preg_match('/^PRETTY_NAME="?([^"\n]+)/m', (string) @file_get_contents('/etc/os-release'), $m) ? $m[1] : PHP_OS,
-        'php' => PHP_MAJOR_VERSION . '.' . PHP_MINOR_VERSION, 'tz' => server_timezone(), 'sites' => (int) ($u['sites'] ?? 0), 'ai' => !empty($u['ai']), 'tg' => !empty($u['tg'])];
+        'php' => PHP_MAJOR_VERSION . '.' . PHP_MINOR_VERSION, 'tz' => server_timezone(), 'sites' => (int) ($u['sites'] ?? 0), 'ai' => !empty($u['ai']), 'tg' => !empty($u['tg'])]
+        + (($p = partner_code()) !== '' ? ['partner' => $p] : []);
+}
+
+/** Код партнёра (хостинга, который поставил панель). Задаётся при установке переменной DEWIAR_PARTNER; обычно его нет. */
+function partner_code(): string
+{
+    $p = trim((string) @file_get_contents('/etc/dewiar-panel/partner'));
+    return preg_match('/^[a-z0-9][a-z0-9._-]{1,39}$/', $p) ? $p : '';
 }
 
 function license_off_flag(): string

@@ -266,7 +266,7 @@ if ($view === 'devices') {
         return $now - (int) $d['time'] < 3 * 86400; // панель отмечается раз в сутки
     };
     $cnt = ['all' => count($dev), 'active' => 0, 'new' => 0, 'ai' => 0, 'tg' => 0, 'sites' => 0];
-    $byCountry = $byVersion = $byOs = $points = [];
+    $byCountry = $byVersion = $byOs = $byPartner = $points = [];
     foreach ($dev as $d) {
         $on = $active($d);
         $cnt['active'] += $on ? 1 : 0;
@@ -280,6 +280,9 @@ if ($view === 'devices') {
         $byVersion[$d['version'] ?: '?'] = ($byVersion[$d['version'] ?: '?'] ?? 0) + 1;
         $os = trim((string) preg_replace('~\s*\(.*$|\s+LTS$|GNU/Linux\s*~', '', (string) $d['os'])) ?: '?';
         $byOs[$os] = ($byOs[$os] ?? 0) + 1;
+        if (($d['partner'] ?? '') !== '') { // установки, пришедшие через хостинги-партнёры
+            $byPartner[$d['partner']] = ($byPartner[$d['partner']] ?? 0) + 1;
+        }
         if ($place) {
             $k = $d['tz'];
             $points[$k] = $points[$k] ?? ['lat' => $place[1], 'lon' => $place[2], 'n' => 0, 'on' => 0, 'name' => str_replace('_', ' ', substr((string) strrchr('/' . $k, '/'), 1)) . ', ' . $country];
@@ -291,6 +294,7 @@ if ($view === 'devices') {
     uksort($byVersion, 'version_compare');
     $byVersion = array_reverse($byVersion, true);
     arsort($byOs);
+    arsort($byPartner);
     $tile = function (string $label, $value, string $sub = ''): string {
         return '<div class="stat"><b>' . hub_h((string) $value) . '</b><span>' . hub_h($label) . '</span>' . ($sub !== '' ? '<small>' . hub_h($sub) . '</small>' : '') . '</div>';
     };
@@ -326,7 +330,7 @@ if ($view === 'devices') {
         }
         return $h . ($rows ? '' : '<p class="muted">Пока нет данных.</p>') . '</section>';
     };
-    $b .= '<div class="cols">' . $bars('Страны', $byCountry) . $bars('Версии панели', $byVersion) . $bars('Системы', $byOs) . '</div>';
+    $b .= '<div class="cols">' . $bars('Страны', $byCountry) . $bars('Версии панели', $byVersion) . $bars('Системы', $byOs) . ($byPartner ? $bars('Через партнёров', $byPartner) : '') . '</div>';
 
     $names = ['active' => ['ok', 'Действует'], 'revoked' => ['bad', 'Заблокирована'], 'expired' => ['warn', 'Истекла'], 'paused' => ['warn', 'Приостановлена'], 'pending' => ['info', 'Ждёт одобрения']];
 
@@ -350,6 +354,8 @@ if ($view === 'devices') {
         return (bool) $d['tg'];
     }], 'named' => ['Представились', function ($d) {
         return $d['owner'] !== '';
+    }], 'partner' => ['Через партнёров', function ($d) {
+        return $d['partner'] !== '';
     }]];
     $f = isset($filters[$f]) ? $f : '';
     $rows = [];
@@ -357,7 +363,7 @@ if ($view === 'devices') {
     foreach ($dev as $d) {
         $place = hub_tz_place((string) $d['tz']);
         $d['_country'] = $place ? hub_country($place[0]) : '';
-        if ($q !== '' && mb_strpos(mb_strtolower(implode(' ', [$d['owner'], $d['contact'], $d['install'], $d['_country'], $d['tz'], $d['version'], $osName($d), 'php ' . $d['php']])), $q) === false) {
+        if ($q !== '' && mb_strpos(mb_strtolower(implode(' ', [$d['owner'], $d['contact'], $d['install'], $d['_country'], $d['tz'], $d['version'], $osName($d), 'php ' . $d['php'], $d['partner']])), $q) === false) {
             continue;
         }
         foreach ($filters as $k => $flt) {
@@ -399,7 +405,7 @@ if ($view === 'devices') {
     } else {
         $b .= '<form class="search" method="get" action="index.php#list"><input type="hidden" name="v" value="devices">' . ($f !== '' ? '<input type="hidden" name="f" value="' . hub_h($f) . '">' : '')
             . ($o !== 'seen' ? '<input type="hidden" name="o" value="' . hub_h($o) . '">' : '')
-            . '<input type="search" name="q" value="' . hub_h((string) ($_GET['q'] ?? '')) . '" placeholder="Поиск: владелец, контакт, номер установки, страна, версия, система"><button class="btn" type="submit">Найти</button>'
+            . '<input type="search" name="q" value="' . hub_h((string) ($_GET['q'] ?? '')) . '" placeholder="Поиск: владелец, контакт, номер установки, страна, версия, система, партнёр"><button class="btn" type="submit">Найти</button>'
             . ($q !== '' ? '<a class="btn" href="' . $url(['q' => '']) . '#list">Сбросить</a>' : '') . '</form><div class="seg" style="margin-bottom:16px">';
         foreach ($filters as $k => $flt) {
             $b .= '<a href="' . $url(['f' => $k]) . '#list"' . ($f === $k ? ' class="on"' : '') . '>' . $flt[0] . ': ' . $fcount[$k] . '</a>';
@@ -414,7 +420,8 @@ if ($view === 'devices') {
                 $st = $names[$d['status']];
                 $old = $latest !== '' && version_compare((string) ($d['version'] ?: '0'), $latest, '<');
                 $b .= '<tr' . ($active($d) ? '' : ' class="off"') . '><td><a href="index.php?v=licenses&amp;k=' . substr(md5($d['key']), 0, 8) . '"><b>' . hub_h($d['owner'] !== '' ? $d['owner'] : 'не представился') . '</b></a>'
-                    . ($d['contact'] !== '' ? '<small>' . hub_h($d['contact']) . '</small>' : '') . '<small class="mono">' . hub_h(substr($d['install'], 0, 8)) . '</small></td>'
+                    . ($d['contact'] !== '' ? '<small>' . hub_h($d['contact']) . '</small>' : '') . '<small class="mono">' . hub_h(substr($d['install'], 0, 8)) . '</small>'
+                    . ($d['partner'] !== '' ? '<small>через ' . hub_h($d['partner']) . '</small>' : '') . '</td>'
                     . '<td>' . ($d['_country'] !== '' ? hub_h($d['_country']) . '<small>' . hub_h((string) $d['tz']) . '</small>' : '<span class="muted">—</span>') . '</td>'
                     . '<td>' . hub_h($d['version'] ?: '?') . ($old ? '<small>не последняя</small>' : '') . '</td><td>' . hub_h($osName($d)) . ($d['php'] !== '' ? '<small>PHP ' . hub_h($d['php']) . '</small>' : '') . '</td><td>' . (int) $d['sites'] . '</td>'
                     . '<td>' . ($d['ai'] ? '<span class="badge info">ИИ</span> ' : '') . ($d['tg'] ? '<span class="badge info">Telegram</span>' : '') . (!$d['ai'] && !$d['tg'] ? '<span class="muted">—</span>' : '') . '</td>'

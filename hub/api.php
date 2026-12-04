@@ -74,7 +74,7 @@ if ($action === 'license_request') { // панель получает лицен
     hub_licenses_save($all);
     $place = hub_tz_place($info['tz']);
     hub_notify_later('🖥 Новая установка панели ' . $info['version'] . ($auto ? '' : ' (лицензия ждёт вашего одобрения)') . "\n" . ($owner !== '' ? $owner . "\n" : '')
-        . trim(($place ? hub_country($place[0]) . ', ' : '') . $info['tz'] . ' · ' . $info['os'], ' ·') . "\nСайтов: " . $info['sites'] . "\nВсего установок: " . count($all));
+        . trim(($place ? hub_country($place[0]) . ', ' : '') . $info['tz'] . ' · ' . $info['os'], ' ·') . "\nСайтов: " . $info['sites'] . ($info['partner'] !== '' ? "\nЧерез партнёра: " . $info['partner'] : '') . "\nВсего установок: " . count($all));
     out(['ok' => true, 'key' => $key, 'status' => $auto ? 'active' : 'pending', 'owner' => $owner, 'expires' => '']);
 }
 

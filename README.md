@@ -12,6 +12,9 @@ curl -fsSL https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/ge
 
 Через минуту установщик покажет адрес, логин и пароль. Дальше вся работа идёт в браузере.
 
+> **Хостинг-провайдерам.** Панель можно предлагать клиентам на VPS и выделенных серверах: установка без вопросов,
+> PHP и база данных сразу, доступ в файле для вашей системы. **[Как подключить →](HOSTING.md)**
+
 ![Главная страница](docs/home.png)
 
 > **Версия 0.50.0, ранняя.** Панель работает на реальном сервере автора, но ещё не прошла широкую
@@ -300,7 +303,8 @@ Google Диск, веб-почта.
   включили оповещения, и к dewiar.pro за лицензией, см. следующий пункт.
 - **Что панель сообщает автору.** При первом запуске панель получает лицензию на dewiar.pro и дальше раз
   в сутки сообщает: версию панели, систему и версию PHP, часовой пояс, число сайтов, включены ли ИИ-помощник
-  и оповещения, случайный номер установки. Имена сайтов, адреса и содержимое сервера не передаются.
+  и оповещения, случайный номер установки, а также код хостинга, если панель поставил он и указал его.
+  Имена сайтов, адреса и содержимое сервера не передаются.
   Пока панель открыта в браузере, она примерно раз в 10 минут спрашивает, нет ли письма от автора,
   называя только номер установки и ключ.
   Отключается в «Настройках»: «Отказаться от лицензии»; после этого панель к dewiar.pro не обращается.
@@ -367,6 +371,9 @@ are already configured. Nothing has to be migrated. The interface is in Russian.
 ```
 curl -fsSL https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/get.sh | bash
 ```
+
+> **Hosting providers.** You can offer the panel to customers on VPS and dedicated servers: unattended install,
+> PHP and a database right away, credentials in a file for your system. **[How to connect →](HOSTING.en.md)**
 
 A minute later the installer prints the address, login and password. Everything else happens in the browser.
 
