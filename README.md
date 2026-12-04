@@ -136,6 +136,7 @@ curl -fsSL https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/ge
 | **Свои проверки** | Любой адрес HTTP или порт с ожидаемым кодом и текстом ответа. Зависимости связывают проверки в цепочку: оповещение приходит одно, о первопричине, а зависимые показывают «ждёт». Готовые варианты для n8n, Qdrant, Neo4j, Ollama, vLLM и баз данных |
 | **API состояния** | Состояние сервера для других программ в JSON: нагрузка, диск, службы, сайты, свои проверки, сертификаты. Только чтение, по ключу; `/api/v1/health` отвечает кодом 200 или 503 для внешних мониторов |
 | **MCP для ИИ-ассистентов** | Тот же доступ по протоколу MCP (`/api/v1/mcp`): ассистента можно спросить о сервере обычными словами. Четыре инструмента, все только читают; редакции протокола от 2025-03-26 до 2026-07-28 |
+| **Мои серверы** | Несколько серверов с панелью на одном экране: оценка, нагрузка, память, диск, сайты и проверки каждого. Серверы присматривают друг за другом: если сосед пропал из сети, придёт сообщение в Telegram |
 | **Конфигурация** | Редактор файлов nginx и Apache с проверкой перед применением и автоматическим откатом |
 | **Файлы сайта** | Файловый менеджер: просмотр, загрузка, правка, права, архивы. Работает от пользователя сайта, а не от root, и не выходит за пределы его папки |
 | **Доступ к отдельным сайтам** | Роль «Владелец сайта»: человек видит только свои сайты и сам управляет ими: файлы, базы, журналы, копии файлов, сертификат, FTP. Сервер, другие сайты и настройки ему закрыты |
@@ -205,6 +206,10 @@ curl -fsSL https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/ge
 **Свои проверки.** Службы без сайта, ожидаемый ответ и цепочки зависимостей: упало нижнее звено — зависимые ждут, оповещение одно.
 
 ![Свои проверки](docs/own-checks.png)
+
+**Мои серверы.** Этот сервер и другие ваши панели на одном экране; ключ даёт только чтение.
+
+![Мои серверы](docs/servers.png)
 
 **Git.** Выкладка сайта из репозитория кнопкой или автоматически.
 
@@ -431,6 +436,7 @@ After the move, point the domains to the new server at your registrar.
 | **Custom checks** | Any HTTP address or port with an expected status code and text; dependencies turn checks into a chain, so one alert names the root cause while dependents show "waiting". Presets for n8n, Qdrant, Neo4j, Ollama, vLLM, databases |
 | **Status API** | Server state for other programs as JSON: load, disk, services, sites, custom checks, certificates. Read-only, key-based; `/api/v1/health` answers 200 or 503 for external monitors |
 | **MCP for AI assistants** | The same read-only state over the Model Context Protocol (`/api/v1/mcp`): ask an assistant about the server in plain words. Four read-only tools; protocol revisions 2025-03-26 to 2026-07-28 |
+| **My servers** | Several panel servers on one screen: overall state, load, memory, disk, sites and checks of each. Servers watch each other: if a neighbour drops off the network, a Telegram message follows |
 | **Configuration** | Editor for nginx and Apache files with a syntax check before applying and automatic rollback |
 | **Site files** | File manager: browse, upload, edit, permissions, archives. Runs as the site's own user, not root, and cannot leave the site folder |
 | **Per-site access** | The "Site owner" role: a person sees only their own sites and manages them: files, databases, logs, file backups, the certificate, FTP. The server, other sites and settings stay closed |

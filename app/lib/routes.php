@@ -10,11 +10,11 @@ declare(strict_types=1);
 const PAGE_HELP = ['overview' => 'overview', 'tools' => 'tools', 'ai' => 'ai', 'ai-setup' => 'ai', 'widget' => 'widget', 'domains' => 'sitepage', 'ssl' => 'ssl', 'newsite' => 'newsite', 'config' => 'editor', 'apps' => 'apps', 'git' => 'git',
     'site' => 'sitepage', 'files' => 'files', 'components' => 'components', 'analytics' => 'analytics', 'checks' => 'checks', 'dns' => 'dnshelp', 'ftp' => 'ftp', 'databases' => 'db', 'backups' => 'backups', 'mail' => 'mail', 'services' => 'services',
     'processes' => 'processes', 'cron' => 'cron', 'docker' => 'docker', 'security' => 'protect', 'security-vuln' => 'vuln', 'security-fw' => 'firewall', 'security-bans' => 'bans', 'security-iso' => 'isolation', 'snapshot' => 'snapshot',
-    'scan' => 'scan', 'settings' => 'access', 'alerts' => 'alerts', 'users' => 'users', 'apikeys' => 'api', 'feedback' => 'feedback'];
+    'scan' => 'scan', 'settings' => 'access', 'alerts' => 'alerts', 'users' => 'users', 'apikeys' => 'api', 'servers' => 'servers', 'feedback' => 'feedback'];
 
 /** Раздел панели => наименьшая роль, которой он открыт. Разделы, которых здесь нет, открыты с роли «Наблюдатель». */
 const PAGE_ROLE = ['help' => 'site', 'theme' => 'site', 'news' => 'site', 'tools' => 'manager', 'tool' => 'manager', 'domains' => 'site', 'site' => 'site', 'files' => 'site', 'shot' => 'site', 'settings' => 'site', 'fbpoll' => 'site', 'newsite' => 'manager', 'config' => 'manager', 'apps' => 'manager', 'git' => 'manager', 'ftp' => 'manager', 'download' => 'manager',
-    'bdownload' => 'site', 'ai' => 'admin', 'widget' => 'admin', 'components' => 'admin', 'security' => 'admin', 'scan' => 'admin', 'alerts' => 'admin', 'cron' => 'admin', 'docker' => 'admin', 'users' => 'admin', 'apikeys' => 'admin', 'screen' => 'admin', 'wavatar' => 'admin', 'snapshot' => 'admin'];
+    'bdownload' => 'site', 'ai' => 'admin', 'widget' => 'admin', 'components' => 'admin', 'security' => 'admin', 'scan' => 'admin', 'alerts' => 'admin', 'cron' => 'admin', 'docker' => 'admin', 'users' => 'admin', 'apikeys' => 'admin', 'servers' => 'admin', 'screen' => 'admin', 'wavatar' => 'admin', 'snapshot' => 'admin'];
 
 /** Раздел панели => функция, которая его показывает. Неизвестный раздел открывает главную страницу. */
 function routes(): array
@@ -34,6 +34,7 @@ function routes(): array
         'docker' => 'page_docker',
         'users' => 'page_users',
         'apikeys' => 'page_apikeys',
+        'servers' => 'page_servers',
         'analytics' => 'page_analytics',
         'alerts' => 'page_alerts',
         'site' => 'page_site_view',
