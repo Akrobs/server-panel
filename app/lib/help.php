@@ -153,9 +153,22 @@ function help_body(): void
 {
     ?>
 <nav class="toc">
-  <a href="#howto"><b>Как сделать</b></a><a href="#all"><b>Все возможности</b></a><a href="#license">Лицензия</a><a href="#components">Компоненты сервера</a><a href="#update">Обновление панели</a><a href="#speed">Скорость панели</a><a href="#access">Доступ по домену и 2FA</a><a href="#overview">Обзор и графики</a><a href="#analytics">Аналитика</a><a href="#widget">ИИ-виджет для сайтов</a><a href="#ai">ИИ-помощник</a><a href="#alerts">Оповещения</a><a href="#feedback">Ошибки и идеи</a><a href="#sitepage">Сайты</a><a href="#files">Файлы сайта</a><a href="#ssl">SSL-сертификаты</a><a href="#shared">Общие сертификаты</a><a href="#wildcard">Wildcard-сертификаты</a><a href="#newsite">Новый сайт</a>
+  <a href="#howto"><b>Как сделать</b></a><a href="#all"><b>Все возможности</b></a><a href="#glance"><b>Сервер как на ладони</b></a><a href="#map">Карта сервера</a><a href="#incidents">Происшествия</a><a href="#own-checks">Свои проверки</a><a href="#servers">Мои серверы</a><a href="#snapshot">Слепок сервера</a><a href="#api">API и MCP</a><a href="#digest">Сводка и «Объяснить»</a><a href="#license">Лицензия</a><a href="#components">Компоненты сервера</a><a href="#update">Обновление панели</a><a href="#speed">Скорость панели</a><a href="#access">Доступ по домену и 2FA</a><a href="#overview">Обзор и графики</a><a href="#analytics">Аналитика</a><a href="#widget">ИИ-виджет для сайтов</a><a href="#ai">ИИ-помощник</a><a href="#alerts">Оповещения</a><a href="#feedback">Ошибки и идеи</a><a href="#sitepage">Сайты</a><a href="#files">Файлы сайта</a><a href="#ssl">SSL-сертификаты</a><a href="#shared">Общие сертификаты</a><a href="#wildcard">Wildcard-сертификаты</a><a href="#newsite">Новый сайт</a>
   <a href="#editor">Редактор настроек</a><a href="#git">Git</a><a href="#scan">Проверка файлов</a><a href="#protect">Защита сервера</a><a href="#db">Базы данных</a><a href="#backups">Резервные копии</a><a href="#cron">Планировщик</a><a href="#ftp">FTP</a><a href="#mail">Почта</a><a href="#dnshelp">DNS</a><a href="#services">Службы и сервер</a><a href="#vuln">Уязвимости и обновления</a><a href="#security">Доступ к панели</a><a href="#trouble">Если что-то не работает</a>
 </nav>
+
+<section class="panel help" id="glance"><h2>Сервер как на ладони</h2>
+<p>Панель не только выполняет команды. Она показывает, как устроен сервер, что с ним происходит и что сломалось первым. С чего начать знакомство:</p>
+<ul>
+  <li><b><a href="?p=overview&amp;v=map">Карта сервера</a>.</b> Живая схема с потоком настоящих запросов. Сломанный путь подсвечен, первопричина названа. <a href="#map">Как читать карту</a></li>
+  <li><b><a href="?p=incidents">Происшествия</a>.</b> Что отказало первым, что перед этим меняли и что было в журналах, с выводом обычными словами. <a href="#incidents">Как читать разбор</a></li>
+  <li><b><a href="?p=checks#own">Свои проверки</a>.</b> Службы без сайта, ожидаемый ответ и цепочки зависимостей. <a href="#own-checks">Подробнее</a></li>
+  <li><b><a href="?p=servers">Мои серверы</a>.</b> Все ваши панели на одном экране; серверы присматривают друг за другом. <a href="#servers">Подробнее</a></li>
+  <li><b><a href="?p=snapshot">Слепок сервера</a>.</b> Переезд на другой сервер одним зашифрованным файлом. <a href="#snapshot">Подробнее</a></li>
+  <li><b><a href="?p=apikeys">API и MCP</a>.</b> Состояние сервера для других программ и для ИИ-ассистентов, только чтение. <a href="#api">Подробнее</a></li>
+  <li><b>Ежедневная сводка и «Объяснить с ИИ».</b> Сводка в Telegram с прогнозом по диску и объяснение любой ошибки простыми словами. <a href="#digest">Подробнее</a></li>
+</ul>
+<p>ИИ в панели читает и советует. Всё, что меняет сервер, выполняется только с вашего согласия.</p></section>
 
 <section class="panel help" id="howto"><h2>Как сделать: частые задачи по шагам</h2>
 <p>Короткие пошаговые инструкции. Те же шаги показаны и на страницах, где задача выполняется: блок «Как это сделать» вверху страницы.</p>

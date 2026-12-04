@@ -14,9 +14,53 @@ curl -fsSL https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/ge
 
 ![Главная страница](docs/home.png)
 
-> **Версия 0.38.0, ранняя.** Панель работает на реальном сервере автора, но ещё не прошла широкую
+> **Версия 0.50.0, ранняя.** Панель работает на реальном сервере автора, но ещё не прошла широкую
 > проверку и независимый аудит безопасности. Она управляет сервером с правами администратора,
 > учитывайте это. Для своих сайтов панель бесплатна, условия в разделе [«Лицензия»](#лицензия).
+
+## Сервер как на ладони
+
+Панель не только выполняет команды. Она показывает, как устроен сервер, что с ним происходит и что сломалось первым.
+
+### Карта сервера
+
+Живая схема: интернет → nginx → сайты → PHP и приложения → база данных. По связям бегут точки — это настоящие
+запросы за последние 15 минут. Когда что-то перестаёт работать, узел пульсирует, путь к нему краснеет, а над
+картой названа первопричина. На снимке остановлен PHP: три сайта за ним — уже следствие.
+
+![Карта сервера](docs/map.png)
+
+### Разбор происшествий
+
+Панель сама собирает ленту: что отказало первым, что следом, какие действия были в панели перед этим и что
+было в журналах в эти минуты. Первой строкой — вывод обычными словами. Одна кнопка передаёт всё это
+ИИ-помощнику: он отвечает тремя пунктами — причина, что сделать сейчас, как не допустить повторения.
+
+![Разбор происшествия](docs/incidents.png)
+
+### Свои проверки с цепочками зависимостей
+
+Для служб без сайта: n8n, Qdrant, Neo4j, своя модель, база. Задаёте адрес, ожидаемый код и текст в ответе.
+Зависимости связывают проверки в цепочку: упало нижнее звено — зависимые показывают «ждёт», а оповещение
+приходит одно, о первопричине.
+
+![Свои проверки](docs/own-checks.png)
+
+### Мои серверы
+
+Несколько серверов с панелью на одном экране. Серверы присматривают друг за другом: если сосед пропал из сети,
+в Telegram придёт сообщение. Сам сервер сообщить об этом не может, сосед — может.
+
+![Мои серверы](docs/servers.png)
+
+### И ещё
+
+- **[Слепок сервера](#слепок-сервера-переезд-одним-файлом).** Весь сервер в одном зашифрованном файле: поставили панель на новый сервер, загрузили файл — сайты поднялись.
+- **API и MCP.** Состояние сервера для других программ и для ИИ-ассистентов: «всё ли в порядке на сервере?» можно спросить обычными словами. Только чтение, по ключу.
+- **Ежедневная сводка.** Раз в день в Telegram: происшествия за сутки, истекающие сертификаты и прогноз, через сколько дней закончится место на диске.
+- **«Объяснить с ИИ».** Под любой ошибкой: помощник объясняет простыми словами, что это значит и что сделать.
+
+ИИ в панели читает и советует. Всё, что меняет сервер, выполняется только с вашего согласия.
 
 ## Зачем она нужна
 
@@ -207,21 +251,6 @@ curl -fsSL https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/ge
 
 ![Доступность сайтов](docs/checks.png)
 
-**Свои проверки.** Службы без сайта, ожидаемый ответ и цепочки зависимостей: упало нижнее звено — зависимые ждут, оповещение одно.
-
-![Свои проверки](docs/own-checks.png)
-
-**Карта сервера.** Живая схема с потоком настоящих запросов. Здесь остановлен PHP: путь к нему красный, первопричина названа.
-
-![Карта сервера](docs/map.png)
-
-**Разбор происшествия.** Что отказало первым, что перед этим меняли и что было в журналах.
-
-![Разбор происшествия](docs/incidents.png)
-
-**Мои серверы.** Этот сервер и другие ваши панели на одном экране; ключ даёт только чтение.
-
-![Мои серверы](docs/servers.png)
 
 **Git.** Выкладка сайта из репозитория кнопкой или автоматически.
 
@@ -341,9 +370,23 @@ curl -fsSL https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/ge
 
 A minute later the installer prints the address, login and password. Everything else happens in the browser.
 
-> **Version 0.38.0, early.** The panel runs on the author's production server, but it has not yet
+> **Version 0.50.0, early.** The panel runs on the author's production server, but it has not yet
 > been widely tested or independently audited. It manages the server with administrator
 > privileges, so keep that in mind. It is free for your own sites; see [License](#license).
+
+## The server at a glance
+
+The panel does more than run commands. It shows how the server is built, what is happening and what broke first.
+
+- **Server map.** A live diagram: internet → nginx → sites → PHP and apps → database. Dots are real requests from the last 15 minutes. A broken node pulses, the path to it turns red and the root cause is named.
+- **Incident review.** The panel builds the timeline itself: what failed first, what followed, what was changed before, what the logs said. A plain-words conclusion comes first; one button hands it to the AI assistant.
+- **Custom checks with dependency chains.** For services without a site: n8n, Qdrant, Neo4j, your own model, a database. When the bottom link fails, dependents show "waiting" and a single alert names the root cause.
+- **My servers.** Several panel servers on one screen; they watch each other and report a neighbour that dropped off the network.
+- **Server snapshot, status API and MCP, daily digest, "Explain with AI".**
+
+![Server map](docs/map.png)
+
+The AI in the panel reads and advises. Anything that changes the server runs only with your approval.
 
 ## Why it exists
 
