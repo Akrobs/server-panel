@@ -98,6 +98,27 @@ curl -fsSL https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/ge
 ИИ может ошибаться, и виджет предупреждает об этом посетителя. Если сайт рисует страницы скриптами в
 браузере, сканер увидит мало текста: опирайтесь на «Свои материалы».
 
+## Слепок сервера: переезд одним файлом
+
+Весь сервер снимается в один зашифрованный файл и разворачивается на другом сервере. На свежем сервере
+ставите панель одной командой, загружаете слепок, нажимаете «Развернуть» — сайты поднимаются в том же виде.
+
+- **Что внутри.** Сайты, созданные в панели: файлы с владельцами и правами, настройки nginx вместе с ручными
+  правками, версия PHP. Базы данных и их пользователи с прежними паролями. Сертификаты и сведения для
+  автопродления. FTP-учётные записи, задания планировщика, настройки оповещений и ИИ, пользователи панели.
+- **Сначала план, потом дело.** Перед разворачиванием панель читает слепок и показывает, что будет создано,
+  что пропущено и чего не хватает (например, нужной версии PHP). Пока чего-то не хватает, она не начинает.
+- **Ничего не перезаписывает.** Сайт или база, которые на сервере уже есть, пропускаются. Повторное
+  разворачивание того же слепка ничего не меняет.
+- **Проверяет результат.** Каждый развёрнутый сайт панель запрашивает сама и пишет в отчёт, отвечает ли он.
+- **Под паролем.** Файл зашифрован AES-256: в нём пароли баз и ключи сертификатов. Панель пароль не хранит.
+- **Большие файлы** загружаются частями, с показом хода.
+
+![Слепок сервера](docs/snapshot.png)
+
+В слепок не входят сайты, созданные не в панели, почта, DNS-записи, правила файрвола и расписание копий.
+Домены после переезда нужно направить на новый сервер у регистратора.
+
 ## Возможности
 
 | Раздел | Что умеет |
@@ -366,6 +387,25 @@ Turn it on for any site on the server under "AI assistant" → "AI widget for si
   the change it is rolled back. You add the widget to pages yourself: one line before `</body>`.
 
 The AI can be wrong, and the widget tells visitors so.
+
+## Server snapshot: move with one file
+
+The whole server is captured into a single encrypted file and restored on another server. Install the panel
+on a fresh server with one command, upload the snapshot, press "Deploy" — the sites come up as they were.
+
+- **What is inside.** Sites created in the panel: files with owners and permissions, nginx config including
+  manual edits, PHP version. Databases and their users with the same passwords. Certificates and renewal
+  data. FTP accounts, scheduled jobs, alert and AI settings, panel users.
+- **Plan first.** Before deploying, the panel reads the snapshot and shows what will be created, what will be
+  skipped and what is missing (a PHP version, for example). It does not start while something is missing.
+- **Never overwrites.** A site or database that already exists is skipped. Deploying the same snapshot twice
+  changes nothing.
+- **Verifies the result.** Every deployed site is requested by the panel itself; the report says whether it answers.
+- **Password-protected.** The file is AES-256 encrypted: it holds database passwords and certificate keys.
+- **Large files** upload in chunks with visible progress.
+
+Not included: sites not created in the panel, mail, DNS records, firewall rules and the backup schedule.
+After the move, point the domains to the new server at your registrar.
 
 ## Features
 

@@ -488,6 +488,37 @@ table.ref tr.ref-group th { padding-top: 20px; border-top: 0; color: var(--accen
 .site-title { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-size: 1.15rem; font-weight: 650; margin-bottom: 12px; }
 .site-facts dl { display: grid; grid-template-columns: auto 1fr; gap: 7px 16px; margin: 12px 0 16px; } .site-facts dt { color: var(--muted); } .site-facts dd { margin: 0; overflow-wrap: anywhere; }
 .site-actions { display: flex; gap: 10px; flex-wrap: wrap; }
+/* Сервер → Слепок сервера */
+.snap-intro { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 22px 32px; }
+.snap-lead h2 { margin-top: 0; }
+.snap-what { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; align-content: start; }
+.snap-what h3 { margin: 0 0 8px; font-size: .95rem; }
+.snap-what ul { margin: 0; padding-left: 18px; color: var(--muted); font-size: .88rem; line-height: 1.5; }
+@media (max-width: 980px) { .snap-intro { grid-template-columns: 1fr; } }
+@media (max-width: 560px) { .snap-what { grid-template-columns: 1fr; } }
+.snap-msg { color: var(--muted); font-size: .9rem; }
+.snap-msg.bad { color: var(--bad); }
+.snap-bar { height: 6px; border-radius: 3px; box-shadow: var(--down); overflow: hidden; margin: 10px 0; }
+.snap-bar i { display: block; height: 100%; width: 0; border-radius: 3px; background: var(--accent); transition: width .3s; }
+.snap-job.running .snap-bar i { width: 40%; animation: snap-run 1.4s ease-in-out infinite; }
+.snap-job.done .snap-bar i { width: 100%; background: var(--ok); }
+.snap-job.failed .snap-bar i { width: 100%; background: var(--bad); }
+@keyframes snap-run { 0% { margin-left: -40%; } 100% { margin-left: 100%; } }
+@media (prefers-reduced-motion: reduce) { .snap-job.running .snap-bar i { animation: none; width: 100%; opacity: .5; } }
+.snap-log { max-height: 220px; overflow: auto; margin: 0 0 10px; color: var(--muted); font-size: .82rem; white-space: pre-wrap; }
+.snap-log:empty { display: none; }
+.snap-ok { font-weight: 600; }
+.snap-rows { list-style: none; margin: 10px 0; padding: 0; }
+.snap-rows li { position: relative; display: flex; flex-wrap: wrap; gap: 4px 16px; padding: 7px 0 7px 16px; border-top: 1px solid var(--line); }
+.snap-rows li::before { content: ""; position: absolute; left: 0; top: 15px; width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
+.snap-rows li.ok::before { background: var(--ok); }
+.snap-rows li.bad::before { background: var(--bad); }
+.snap-rows li b { flex: 0 0 240px; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+.snap-rows li span { flex: 1 1 260px; color: var(--muted); }
+.snap-notes { padding-left: 18px; color: var(--muted); font-size: .88rem; line-height: 1.5; }
+.snap-upload { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 14px; margin: 14px 0 6px; }
+.snap-upload .snap-bar { flex: 1 1 100%; margin: 0; }
+.rm-item.snap-on { padding-left: 12px; box-shadow: inset 3px 0 0 var(--accent); }
 /* Безопасность → Изоляция сайтов */
 .iso-nums { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 14px; margin-bottom: 16px; }
 .iso-nums > div { padding: 14px 16px; border-radius: 14px; box-shadow: var(--down); }
