@@ -17,7 +17,7 @@ curl -fsSL https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/ge
 
 ![Главная страница](docs/home.png)
 
-> **Версия 0.55.0, ранняя.** Панель работает на реальном сервере автора, но ещё не прошла широкую
+> **Версия 0.56.0, ранняя.** Панель работает на реальном сервере автора, но ещё не прошла широкую
 > проверку и независимый аудит безопасности. Она управляет сервером с правами администратора,
 > учитывайте это. Для своих сайтов панель бесплатна, условия в разделе [«Лицензия»](#лицензия).
 
@@ -205,7 +205,7 @@ curl -fsSL https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/ge
 | **Резервные копии** | Ежедневные копии файлов сайтов и баз по расписанию, выгрузка на Яндекс Диск, Nextcloud и другие хранилища WebDAV |
 | **Мониторинг** | Процессор, оперативная память, диск, сеть, видеокарты NVIDIA, температура, список процессов, графики за час, сутки и неделю |
 | **Экран атак** | Вкладка «Экран» на главной: карта мира с источниками запросов и линиями атак к серверу, пульс запросов по минутам, лента попыток входа и поиска уязвимостей, таблица источников с оценкой поведения (шквал, подбор пароля, поиск уязвимостей, бот). Журналы разбирает сам сервер, наружу ничего не уходит. Блокировка адреса или подсети /24 в один клик через CrowdSec или файрвол, с защитой от блокировки самого себя. Гео-база стран встроена в панель: карта работает сразу, серверу ничего скачивать не нужно |
-| **Безопасность** | Поиск вредоносного кода в файлах сайтов с карантином, проверка защиты с оценкой и списком действий, файрвол со страховкой от потери доступа, блокировка подбора паролей, автоустановка обновлений безопасности, сверка nginx, Apache и PHP с исправлениями уязвимостей. У проблемных пунктов кнопка исправления и кнопка «Разобраться с ИИ», которая открывает помощника с готовым вопросом |
+| **Безопасность** | Поиск вредоносного кода в файлах сайтов с карантином, проверка защиты с оценкой и списком действий, файрвол со страховкой от потери доступа, блокировка подбора паролей, автоустановка обновлений безопасности, сверка nginx, Apache и PHP с исправлениями уязвимостей. У проблемных пунктов кнопка исправления и кнопка «Разобраться с ИИ», которая открывает помощника с готовым вопросом. Песочница PHP для сайта: PHP не запускает программы на сервере и видит только свой каталог, включается кнопкой с проверкой и автоматическим возвратом |
 | **Службы и Docker** | Состояние, перезапуск, перечитывание конфигурации, перезагрузка сервера; контейнеры Docker |
 | **Планировщик** | Задания cron: добавление и удаление, просмотр остальных заданий сервера |
 | **FTP** | Аккаунты ProFTPD, привязанные к каталогу одного сайта |
@@ -387,7 +387,7 @@ curl -fsSL https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/ge
 
 A minute later the installer prints the address, login and password. Everything else happens in the browser.
 
-> **Version 0.55.0, early.** The panel runs on the author's production server, but it has not yet
+> **Version 0.56.0, early.** The panel runs on the author's production server, but it has not yet
 > been widely tested or independently audited. It manages the server with administrator
 > privileges, so keep that in mind. It is free for your own sites; see [License](#license).
 
@@ -527,7 +527,7 @@ After the move, point the domains to the new server at your registrar.
 | **Databases** | Create MySQL and MariaDB databases and users, dumps, download, restore from a dump. Tables and SQL through Adminer, reachable only after signing in to the panel |
 | **Backups** | Daily scheduled backups of site files and databases, upload to Yandex Disk, Nextcloud and other WebDAV storage |
 | **Monitoring** | CPU, RAM, disk, network, NVIDIA GPUs, temperature, process list, charts for the last hour, day and week |
-| **Security** | Malware scan of site files with quarantine, protection check with a score and to-do list, firewall with lock-out safety, brute-force blocking, automatic security updates, nginx, Apache and PHP checked against vulnerability fixes |
+| **Security** | Malware scan of site files with quarantine, protection check with a score and to-do list, firewall with lock-out safety, brute-force blocking, automatic security updates, nginx, Apache and PHP checked against vulnerability fixes. A per-site PHP sandbox: PHP cannot run programs on the server and sees only its own directory; one button, with a check and automatic rollback |
 | **Services and Docker** | Status, restart, configuration reload, server reboot; Docker containers |
 | **Scheduler** | Cron jobs: add and delete, read-only view of the server's other jobs |
 | **FTP** | ProFTPD accounts confined to a single site directory |

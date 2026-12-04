@@ -34,6 +34,25 @@ function ai_chat_new(): array
     return ['id' => bin2hex(random_bytes(6)), 'user' => (string) $_SESSION['user'], 'title' => '', 'time' => time(), 'messages' => [], 'pending' => null];
 }
 
+/** Удаляет диалог текущего пользователя вместе с его вложениями. Чужой диалог не трогает. */
+function ai_chat_delete(string $id): bool
+{
+    $c = ai_chat_load($id);
+    if (!$c) {
+        return false;
+    }
+    foreach ((array) $c['messages'] as $m) {
+        foreach ((array) ($m['files'] ?? []) as $f) {
+            if ($meta = ai_file_meta((string) ($f['id'] ?? ''))) {
+                foreach (['bin', 'json', 'txt'] as $ext) {
+                    @unlink(ai_file_dir() . "/{$meta['id']}.$ext");
+                }
+            }
+        }
+    }
+    return @unlink(ai_dir() . "/{$c['id']}.json");
+}
+
 /** Диалоги текущего пользователя, новые сверху. Старше 60 дней удаляются. */
 function ai_chat_list(): array
 {
@@ -431,6 +450,14 @@ function page_ai(): void
         audit($op === 'use' ? 'ai: основное подключение сменено' : 'ai: запасное подключение удалено', '', $result[0] === 0);
     } elseif ($op === 'forget') {
         $result = helper(['ai-forget']);
+    } elseif ($op === 'chat_del' || $op === 'chat_del_all') { // удаление диалогов: своих, вместе с вложениями
+        $n = 0;
+        foreach ($op === 'chat_del' ? [(string) ($_POST['id'] ?? '')] : array_column(ai_chat_list(), 'id') as $id) {
+            $n += ai_chat_delete($id) ? 1 : 0;
+        }
+        $_SESSION['flash_chat'] = $n ? ($op === 'chat_del' ? 'Диалог удалён.' : 'Диалогов удалено: ' . $n . '.') : 'Диалог не найден: возможно, он уже удалён.';
+        header('Location: ?p=ai');
+        exit;
     }
     if ($result) {
         $_SESSION['flash'] = $result;
@@ -454,11 +481,22 @@ function page_ai(): void
         $chat = ai_chat_load((string) ($_GET['c'] ?? ''));
         $data = ['chat' => $chat ? ['id' => $chat['id'], 'messages' => $chat['messages'], 'pending' => $chat['pending']] : null, 'exec' => $c['exec'], 'user' => (string) $_SESSION['user']];
         $list = ai_chat_list();
+        if (isset($_SESSION['flash_chat'])) {
+            echo '<p class="ok-msg">' . e((string) $_SESSION['flash_chat']) . '</p>';
+            unset($_SESSION['flash_chat']);
+        }
+        $del = function (string $id, string $label, string $cls, string $ask): string { // кнопка удаления с подтверждением
+            return '<form method="post" action="?p=ai" class="ai-del" data-confirm="' . e($ask) . '">' . csrf_field() . '<input type="hidden" name="op" value="' . ($id === '' ? 'chat_del_all' : 'chat_del') . '">'
+                . ($id === '' ? '' : '<input type="hidden" name="id" value="' . e($id) . '">') . '<button class="' . $cls . '" type="submit"' . ($label === '×' ? ' title="Удалить диалог" aria-label="Удалить диалог"' : '') . '>' . $label . '</button></form>';
+        };
         echo '<div class="ai-bar"><span class="ai-model" title="Поставщик и модель">' . icon('ai', 'violet', 20) . e($c['provider_name']) . ' · <b>' . e($c['model']) . '</b></span>'
             . '<span class="badge ' . ($c['exec'] ? 'ok' : 'none') . '">' . ($c['exec'] ? 'Видит сервер и выполняет команды' : 'Только советы') . '</span><span class="grow"></span>'
-            . ($list ? '<details class="ai-history"><summary class="btn">Прежние диалоги</summary><ul>' . implode('', array_map(function ($x) {
-                return '<li><a href="?p=ai&amp;c=' . e($x['id']) . '">' . e($x['title']) . '<small>' . date('d.m H:i', $x['time']) . '</small></a></li>';
-            }, $list)) . '</ul></details>' : '') . '<a class="btn" href="?p=ai">Новый диалог</a></div>';
+            . ($list ? '<details class="ai-history"><summary class="btn">Прежние диалоги <span class="ai-count">' . count($list) . '</span></summary><ul>' . implode('', array_map(function ($x) use ($del) {
+                return '<li><a href="?p=ai&amp;c=' . e($x['id']) . '">' . e($x['title']) . '<small>' . date('d.m H:i', $x['time']) . '</small></a>'
+                    . $del((string) $x['id'], '×', 'ai-del-x', 'Удалить диалог «' . mb_substr((string) $x['title'], 0, 60) . '»? Вернуть его будет нельзя.') . '</li>';
+            }, $list)) . '<li class="ai-del-all">' . $del('', 'Удалить все диалоги', 'btn small danger', 'Удалить все ваши диалоги с помощником (' . count($list) . ')? Вернуть их будет нельзя.') . '</li></ul></details>' : '')
+            . ($chat && !empty($chat['messages']) ? $del((string) $chat['id'], 'Удалить диалог', 'btn danger', 'Удалить этот диалог? Вернуть его будет нельзя.') : '')
+            . '<a class="btn" href="?p=ai">Новый диалог</a></div>';
         echo '<section class="ai-chat" id="ai-chat"><div class="ai-log" id="ai-log" aria-live="polite"></div>'
             . '<div class="ai-empty" id="ai-empty"><div class="ai-orb" aria-hidden="true"><span></span></div><h2>Чем помочь с сервером?</h2><p class="muted">'
             . ($c['exec'] ? 'Я вижу сервер изнутри: сам смотрю журналы, службы и настройки. Всё, что меняет сервер, делаю только после вашего подтверждения.'

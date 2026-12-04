@@ -248,6 +248,24 @@ function adopt_plan(string $domain): array
     return $plan;
 }
 
+/** Чем ответ «после» хуже ответа «до»: текст причины или пустая строка, если всё в порядке. */
+function adopt_diff(array $before, array $after): string
+{
+    if ($after[0] < 200 || $after[0] >= 400) {
+        return 'После переключения сайт ответил ' . ($after[0] ? 'кодом ' . $after[0] : 'молчанием') . " (до него был код {$before[0]}).";
+    }
+    if ((int) floor($after[0] / 100) !== (int) floor($before[0] / 100)) {
+        return "После переключения сайт отвечает иначе: код {$after[0]} вместо {$before[0]}.";
+    }
+    if ($before[0] === 200 && $before[2] !== '' && $after[2] !== $before[2]) {
+        return "После переключения у главной страницы другой заголовок: «{$after[2]}» вместо «{$before[2]}».";
+    }
+    if ($before[0] === 200 && $before[1] > 2048 && ($after[1] < $before[1] * 0.5 || $after[1] > $before[1] * 2)) {
+        return 'После переключения главная страница сильно изменилась в размере: ' . round($after[1] / 1024, 1) . ' КБ вместо ' . round($before[1] / 1024, 1) . ' КБ.';
+    }
+    return '';
+}
+
 function adopt_size(int $b): string
 {
     return $b >= 1073741824 ? round($b / 1073741824, 1) . ' ГБ' : ($b >= 1048576 ? round($b / 1048576, 1) . ' МБ' : max(1, (int) round($b / 1024)) . ' КБ');
@@ -382,16 +400,7 @@ function adopt_run(string $domain, array $in): void
     // 3. Проверка делом: тот же запрос, что до переключения.
     usleep(400000);
     $after = adopt_probe($domain, ['ssl' => $m['ssl'], 'cert' => $m['ssl'], 'listens' => $s['listens'] ?? []]);
-    $why = '';
-    if ($after[0] < 200 || $after[0] >= 400) {
-        $why = 'После переключения сайт ответил ' . ($after[0] ? 'кодом ' . $after[0] : 'молчанием') . " (до него был код {$before[0]}).";
-    } elseif ((int) floor($after[0] / 100) !== (int) floor($before[0] / 100)) {
-        $why = "После переключения сайт отвечает иначе: код {$after[0]} вместо {$before[0]}.";
-    } elseif ($before[0] === 200 && $before[2] !== '' && $after[2] !== $before[2]) {
-        $why = "После переключения у главной страницы другой заголовок: «{$after[2]}» вместо «{$before[2]}».";
-    } elseif ($before[0] === 200 && $before[1] > 2048 && ($after[1] < $before[1] * 0.5 || $after[1] > $before[1] * 2)) {
-        $why = 'После переключения главная страница сильно изменилась в размере: ' . round($after[1] / 1024, 1) . ' КБ вместо ' . round($before[1] / 1024, 1) . ' КБ.';
-    }
+    $why = adopt_diff($before, $after);
     if ($why !== '') {
         $undo($why, $moved);
     }

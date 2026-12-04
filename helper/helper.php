@@ -36,6 +36,7 @@ require __DIR__ . '/helper_incidents.php';
 require __DIR__ . '/helper_digest.php';
 require __DIR__ . '/helper_adopt.php';
 require __DIR__ . '/helper_snapauto.php';
+require __DIR__ . '/helper_sandbox.php';
 require __DIR__ . '/helper_ai.php'; // чтобы клиент MySQL нашёл /root/.my.cnf
 
 const NGINX_BIN  = 'nginx';
@@ -1286,7 +1287,10 @@ function pool_text(array $m, string $webUser): string
     return "; Создано Dewiar Server Panel\n[$name]\nuser = {$m['user']}\ngroup = {$m['user']}\n"
         . "listen = {$m['sock']}\nlisten.owner = $webUser\nlisten.group = $webUser\nlisten.mode = 0660\n"
         . "pm = ondemand\npm.max_children = 10\npm.process_idle_timeout = 30s\n"
-        . "php_admin_value[open_basedir] = {$m['home']}:/tmp\n"
+        // Песочница (helper_sandbox.php): PHP сайта не запускает программы и не видит общую /tmp
+        . (!empty($m['sandbox']) && !empty($m['iso']) && site_tmp_ready($m)
+            ? "php_admin_value[open_basedir] = {$m['home']}\nphp_admin_value[disable_functions] = " . SANDBOX_FUNCS . "\n"
+            : "php_admin_value[open_basedir] = {$m['home']}:/tmp\n")
         // Своя временная папка: загрузки и временные файлы PHP не лежат в общей /tmp, где их видят соседние сайты.
         // /tmp остаётся разрешённой для программ, которые пишут туда по жёсткому пути: им ничего не ломаем.
         . (!empty($m['iso']) && site_tmp_ready($m) ? "php_admin_value[upload_tmp_dir] = {$m['home']}/tmp\nphp_admin_value[sys_temp_dir] = {$m['home']}/tmp\n"
@@ -4728,7 +4732,7 @@ switch ($cmd) {
         echo json_encode(site_config((string) ($argv[2] ?? '')), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
         break;
     default:
-        if (!ext_dispatch($cmd, $argv) && !ai_dispatch($cmd) && !widget_dispatch($cmd, $argv) && !tools_dispatch($cmd, $argv) && !screen_dispatch($cmd, $argv) && !snap_dispatch($cmd, $argv) && !checks_dispatch($cmd, $argv) && !nodes_dispatch($cmd, $argv) && !incidents_dispatch($cmd, $argv) && !digest_dispatch($cmd, $argv) && !adopt_dispatch($cmd, $argv) && !snapauto_dispatch($cmd, $argv)) {
+        if (!ext_dispatch($cmd, $argv) && !ai_dispatch($cmd) && !widget_dispatch($cmd, $argv) && !tools_dispatch($cmd, $argv) && !screen_dispatch($cmd, $argv) && !snap_dispatch($cmd, $argv) && !checks_dispatch($cmd, $argv) && !nodes_dispatch($cmd, $argv) && !incidents_dispatch($cmd, $argv) && !digest_dispatch($cmd, $argv) && !adopt_dispatch($cmd, $argv) && !snapauto_dispatch($cmd, $argv) && !sandbox_dispatch($cmd, $argv)) {
             fail('Неизвестная команда');
         }
 }

@@ -1308,3 +1308,22 @@ main:has(> .screen) { min-width: 0; }
 .snap-auto-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 16px; margin: 6px 0 4px; }
 .snap-auto-short { max-width: 320px; }
 @media (max-width: 520px) { .snap-auto-grid { grid-template-columns: 1fr; } .snap-auto-short { max-width: none; } }
+
+/* Безопасность → Изоляция сайтов → Песочница PHP */
+.sandbox-lead { max-width: 96ch; line-height: 1.5; }
+#sandbox .rm-meta .badge { width: fit-content; justify-self: start; }
+
+/* ИИ-помощник: удаление диалогов */
+.ai-del { margin: 0; display: inline-flex; }
+.ai-history li { display: flex; align-items: center; gap: 4px; }
+.ai-history li a { flex: 1; min-width: 0; }
+.ai-history li a { overflow-wrap: anywhere; }
+.ai-del-x { width: 32px; height: 32px; flex: none; border: 0; border-radius: 10px; background: none; color: var(--muted); font-size: 1.25rem; line-height: 1; cursor: pointer; }
+.ai-del-x:hover, .ai-del-x:focus-visible { color: var(--bad); box-shadow: var(--down); }
+.ai-del-all { justify-content: flex-end; margin-top: 6px; padding: 8px 4px 2px; border-top: 1px solid var(--line); }
+.ai-count { color: var(--muted); font-weight: 500; margin-left: 4px; }
+@media (max-width: 700px) { /* на телефоне список диалогов занимает ширину экрана, а не уезжает за левый край */
+  .ai-bar { position: relative; }
+  .ai-history { position: static; }
+  .ai-history ul { left: 0; right: 0; width: auto; }
+}

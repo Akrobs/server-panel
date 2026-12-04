@@ -81,6 +81,40 @@ function plural_ru(int $n, string $one, string $few, string $many): string
     return ($a > 10 && $a < 20) ? $many : ($b === 1 ? $one : ($b >= 2 && $b <= 4 ? $few : $many));
 }
 
+/** «Песочница PHP»: вторая ступень изоляции. PHP сайта не запускает программы и не видит общую /tmp. */
+function sandbox_block(): string
+{
+    $r = helper_json(['sandbox-list'])['data'] ?? null;
+    if (!is_array($r) || empty($r['sites'])) {
+        return '';
+    }
+    $on = count(array_filter($r['sites'], function ($s) {
+        return !empty($s['on']);
+    }));
+    $h = '<section class="panel" id="sandbox"><h2>Песочница PHP <span class="badge' . ($on ? ' ok' : '') . '">' . $on . ' из ' . count($r['sites']) . '</span></h2>'
+        . '<p class="muted sandbox-lead">Взломав сайт через дыру в плагине, первым делом запускают на сервере свои программы: оболочку, майнер, рассылку. Песочница запрещает PHP сайта запускать программы '
+        . 'и оставляет ему только собственный каталог. Обычным сайтам это не мешает. При включении панель проверяет сайт настоящим запросом до и после; если ответ стал хуже, прежние настройки возвращаются сами. '
+        . '<a href="?p=help#sandbox">Что именно меняется</a></p><div class="rm-list">';
+    foreach ($r['sites'] as $s) {
+        $d = (string) $s['domain'];
+        $h .= '<div class="rm-item"><div class="rm-who"><b><a href="?p=site&amp;d=' . e(urlencode($d)) . '">' . e($d) . '</a></b><span class="muted">PHP ' . e((string) $s['php_ver']) . '</span></div><div class="rm-meta">'
+            . (!empty($s['on']) ? '<span class="badge ok">в песочнице</span>' . (!empty($s['since']) ? '<span>с ' . date('d.m.Y', (int) $s['since']) . '</span>' : '')
+                : '<span class="muted">' . (!empty($s['ready']) ? 'может запускать программы' : e((string) $s['why'])) . '</span>') . '</div><div class="rm-acts">';
+        if (can('admin')) {
+            if (!empty($s['on'])) {
+                $h .= action_btn('', 'site_sandbox_off', $d, 'Выключить', 'Выключить песочницу у ' . $d,
+                    'PHP сайта снова сможет запускать программы на сервере и работать с общей /tmp. Выключайте, если сайту это действительно нужно.', '?p=security&t=iso#sandbox');
+            } elseif (!empty($s['ready'])) {
+                $h .= action_btn('primary', 'site_sandbox_on', $d, 'Включить', 'Включить песочницу у ' . $d,
+                    'PHP сайта не сможет запускать программы на сервере и будет видеть только каталог сайта. Перестанет работать то, что вызывает программы: например, обработка картинок через ImageMagick командой '
+                    . 'или плагин резервных копий, который зовёт tar. До и после панель проверит главную страницу; если ответ станет хуже, она сама вернёт прежние настройки. Остальные страницы проверьте сами.', '?p=security&t=iso#sandbox');
+            }
+        }
+        $h .= '</div></div>';
+    }
+    return $h . '</div><p class="muted">Запрещённые функции: <span class="mono">' . e(implode(', ', (array) ($r['funcs'] ?? []))) . '</span>. На задания планировщика и команды из терминала (WP-CLI, Composer) песочница не действует.</p></section>';
+}
+
 /** «Изоляция сайтов»: кто с кем делит пользователя и чьи каталоги открыты соседям. Только показывает; менять — кнопкой. */
 function page_security_iso(): void
 {
@@ -161,6 +195,7 @@ function page_security_iso(): void
         }
         echo '</div></section>';
     }
+    echo sandbox_block();
     layout('Безопасность', 'security-iso', (string) ob_get_clean(),
         'Насколько сайты отделены друг от друга на случай взлома одного из них. <a href="?p=help#isolation">Подробнее в справке</a>.');
 }
