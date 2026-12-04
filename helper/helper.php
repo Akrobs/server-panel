@@ -33,6 +33,7 @@ require __DIR__ . '/helper_snap.php';
 require __DIR__ . '/helper_checks.php';
 require __DIR__ . '/helper_nodes.php';
 require __DIR__ . '/helper_incidents.php';
+require __DIR__ . '/helper_digest.php';
 require __DIR__ . '/helper_ai.php'; // чтобы клиент MySQL нашёл /root/.my.cnf
 
 const NGINX_BIN  = 'nginx';
@@ -3194,6 +3195,7 @@ const ALERT_RULES = [
     'traffic' => ['on' => true, 'value' => 5, 'min' => 2, 'max' => 100],
     'login' => ['on' => true],
     'update' => ['on' => true],
+    'digest' => ['on' => false, 'value' => 9, 'min' => 0, 'max' => 23], // ежедневная сводка: выключена, пока её не включат; значение — час отправки
 ];
 
 function alerts_cfg(): array
@@ -4430,6 +4432,7 @@ switch ($cmd) {
         sitecheck_run(); // доступность сайтов проверяется всегда, даже если оповещения выключены
         own_run(); // свои проверки: адреса и порты с ожидаемым ответом
         nodes_poll(); // «Мои серверы»: состояние других панелей
+        digest_tick(); // раз в сутки: замер диска для прогноза и, если включена, утренняя сводка
         site_shots_schedule(); // снимки сайтов для карточек: раз в сутки, отдельной задачей
         dbtool_check(); // раз в сутки: не вышла ли новая версия Adminer
         widget_schedule(); // раз в неделю обновляется индекс сайтов с включённым ИИ-виджетом
@@ -4532,7 +4535,7 @@ switch ($cmd) {
         echo json_encode(site_config((string) ($argv[2] ?? '')), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
         break;
     default:
-        if (!ext_dispatch($cmd, $argv) && !ai_dispatch($cmd) && !widget_dispatch($cmd, $argv) && !tools_dispatch($cmd, $argv) && !screen_dispatch($cmd, $argv) && !snap_dispatch($cmd, $argv) && !checks_dispatch($cmd, $argv) && !nodes_dispatch($cmd, $argv) && !incidents_dispatch($cmd, $argv)) {
+        if (!ext_dispatch($cmd, $argv) && !ai_dispatch($cmd) && !widget_dispatch($cmd, $argv) && !tools_dispatch($cmd, $argv) && !screen_dispatch($cmd, $argv) && !snap_dispatch($cmd, $argv) && !checks_dispatch($cmd, $argv) && !nodes_dispatch($cmd, $argv) && !incidents_dispatch($cmd, $argv) && !digest_dispatch($cmd, $argv)) {
             fail('Неизвестная команда');
         }
 }

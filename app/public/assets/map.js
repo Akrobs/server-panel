@@ -118,7 +118,7 @@
     (n.info || []).forEach(function (r) { h += '<dt>' + esc(r[0]) + '</dt><dd>' + esc(r[1]) + '</dd>'; });
     h += '</dl><p class="rm-acts">';
     if (n.href) { h += '<a class="btn" href="' + esc(n.href) + '">' + esc(n.link || 'Открыть') + '</a>'; }
-    if (n.ask && data.ai) { h += '<a class="btn primary" href="?p=ai&amp;ask=' + encodeURIComponent(n.ask) + '">Спросить ИИ-помощника, в чём причина</a>'; }
+    if (n.ask && data.ai) { h += '<a class="btn primary" href="?p=ai&amp;c=new&amp;ask=' + encodeURIComponent(n.ask) + '">Спросить ИИ-помощника, в чём причина</a>'; }
     info.innerHTML = h + '</p>';
     info.hidden = false;
     info.querySelector('.map-close').addEventListener('click', function () { show(''); });

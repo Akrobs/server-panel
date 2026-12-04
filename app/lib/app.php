@@ -388,6 +388,18 @@ function ai_ask_btn(string $question, string $cls = ''): string
     return '<a class="btn ai-ask ' . $cls . '" href="?p=ai&amp;c=new&amp;ask=' . e(rawurlencode(mb_substr(trim((string) preg_replace('/\s+/u', ' ', $question)), 0, 1200))) . '" title="Открыть ИИ-помощника с вопросом об этом пункте">Разобраться с ИИ</a>';
 }
 
+/**
+ * Кнопка «Объяснить с ИИ» для длинного текста (вывод неудавшегося действия, строки журнала). Вопрос едет к помощнику
+ * через хранилище вкладки, а не в адресе; подставляется в поле, отправляет его человек сам.
+ */
+function ai_explain_btn(string $question, string $label = 'Объяснить с ИИ'): string
+{
+    if (!can('admin')) {
+        return '';
+    }
+    return '<button type="button" class="btn ai-ask" data-ask="' . e(mb_substr($question, 0, 5000)) . '" title="Открыть ИИ-помощника с этим текстом">' . e($label) . '</button>';
+}
+
 /* ---------- Вид панели: тема ---------- */
 
 /** Темы оформления. «auto» следует за настройкой системы у того, кто смотрит. */

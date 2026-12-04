@@ -68,6 +68,11 @@
           text.textContent = res.ok ? 'Готово.' : 'Не получилось. Подробности ниже.';
           log.textContent = res.log || '';
           log.hidden = !res.log;
+          var ex = document.getElementById('dlg-explain');
+          if (ex) {
+            ex.hidden = res.ok || !res.log;
+            document.getElementById('dlg-ask').setAttribute('data-ask', 'Действие «' + (title.textContent || pending.action) + '» в панели Dewiar Server Panel не выполнилось. Вот что ответил сервер:\n\n' + String(res.log || '').slice(-1800) + '\n\nОбъясни простыми словами, что это значит и что мне сделать.');
+          }
           ok.hidden = true;
           cancel.disabled = false;
           cancel.textContent = 'Закрыть';
@@ -75,6 +80,15 @@
         });
     });
   }
+
+  /* «Объяснить с ИИ»: длинный вопрос (вывод действия, строки журнала, лента происшествия) едет к помощнику
+     через хранилище вкладки, а не в адресе. Там он подставляется в поле; отправляет его человек сам. */
+  document.addEventListener('click', function (ev) {
+    var a = ev.target.closest('[data-ask]');
+    if (!a) { return; }
+    try { sessionStorage.setItem('dwr-ask', a.getAttribute('data-ask')); } catch (e) {}
+    location.href = '?p=ai&c=new&ask=@';
+  });
 
   /* Кнопка «?» у заголовка: справка по разделу в окне, не уходя со страницы */
   var helpDlg = document.getElementById('help-dlg');

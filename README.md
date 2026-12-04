@@ -139,6 +139,8 @@ curl -fsSL https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/ge
 | **Мои серверы** | Несколько серверов с панелью на одном экране: оценка, нагрузка, память, диск, сайты и проверки каждого. Серверы присматривают друг за другом: если сосед пропал из сети, придёт сообщение в Telegram |
 | **Карта сервера** | Живая схема: интернет → nginx → сайты → PHP и приложения → база. По связям бегут настоящие запросы, неработающий путь подсвечен, первопричина названа. У сломанного узла — готовый вопрос ИИ-помощнику |
 | **Разбор происшествий** | Панель сама собирает ленту: что отказало первым, что следом, что меняли перед этим и что было в журналах в эти минуты. Вывод обычными словами; по кнопке — разбор с ИИ-помощником |
+| **Ежедневная сводка** | Раз в день в Telegram обычными словами: происшествия за сутки, сайты и проверки, истекающие сертификаты и прогноз, через сколько дней закончится место на диске |
+| **«Объяснить с ИИ»** | Под неудавшимся действием и под журналом ошибок сайта: кнопка передаёт текст ошибки ИИ-помощнику с просьбой объяснить простыми словами |
 | **Конфигурация** | Редактор файлов nginx и Apache с проверкой перед применением и автоматическим откатом |
 | **Файлы сайта** | Файловый менеджер: просмотр, загрузка, правка, права, архивы. Работает от пользователя сайта, а не от root, и не выходит за пределы его папки |
 | **Доступ к отдельным сайтам** | Роль «Владелец сайта»: человек видит только свои сайты и сам управляет ими: файлы, базы, журналы, копии файлов, сертификат, FTP. Сервер, другие сайты и настройки ему закрыты |
@@ -449,6 +451,8 @@ After the move, point the domains to the new server at your registrar.
 | **My servers** | Several panel servers on one screen: overall state, load, memory, disk, sites and checks of each. Servers watch each other: if a neighbour drops off the network, a Telegram message follows |
 | **Server map** | A live diagram: internet → nginx → sites → PHP and apps → database. Real requests flow along the links, a broken path is highlighted and the root cause is named. A broken node offers a ready question for the AI assistant |
 | **Incident review** | The panel builds the timeline itself: what failed first, what followed, what was changed before and what the logs said in those minutes. A plain-words conclusion; one button hands it to the AI assistant |
+| **Daily digest** | Once a day in Telegram, in plain words: incidents of the day, sites and checks, expiring certificates and a forecast of when the disk fills up |
+| **"Explain with AI"** | Under a failed action and under a site's error log: one button hands the error text to the AI assistant |
 | **Configuration** | Editor for nginx and Apache files with a syntax check before applying and automatic rollback |
 | **Site files** | File manager: browse, upload, edit, permissions, archives. Runs as the site's own user, not root, and cannot leave the site folder |
 | **Per-site access** | The "Site owner" role: a person sees only their own sites and manages them: files, databases, logs, file backups, the certificate, FTP. The server, other sites and settings stay closed |

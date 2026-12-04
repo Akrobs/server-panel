@@ -1263,3 +1263,7 @@ main:has(> .screen) { min-width: 0; }
 .inc-log > summary { cursor: pointer; font-weight: 550; margin-bottom: 8px; }
 .inc-log pre { max-height: 260px; font-size: .76rem; }
 @media (max-width: 560px) { .inc-line li { grid-template-columns: 1fr; gap: 2px; } }
+
+/* «Объяснить с ИИ» под выводом действия и под журналом */
+.explain { margin: 12px 0 0; }
+#dlg-explain { margin: 12px 0 0; }

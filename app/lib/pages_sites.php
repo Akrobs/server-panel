@@ -568,7 +568,9 @@ function page_site_view(): void
             echo '<p class="muted">Журнал пуст: ' . ($kind === 'error' ? 'ошибок не было.' : 'посещений ещё не было.') . '</p>';
         } else {
             echo '<p class="muted">' . ($kind === 'error' ? 'Ошибки' : 'Посещения') . ', последние строки. Свежие внизу. Обновлён ' . date('d.m.Y H:i', (int) $d['time']) . ', размер ' . e(fmt_bytes((float) $d['size'])) . '.</p>'
-                . '<pre class="code site-log" tabindex="0">' . e((string) $d['text']) . '</pre>';
+                . '<pre class="code site-log" tabindex="0">' . e((string) $d['text']) . '</pre>'
+                . ($kind === 'error' ? '<p class="explain">' . ai_explain_btn('В журнале ошибок сайта ' . $domain . " такие последние строки:\n\n" . implode("\n", array_slice(explode("\n", trim((string) $d['text'])), -12))
+                    . "\n\nОбъясни простыми словами, что они значат, есть ли среди них важные и что сделать.", 'Объяснить ошибки с ИИ') . '</p>' : '');
         }
     }
     echo '</section>';

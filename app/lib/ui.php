@@ -235,6 +235,7 @@ function layout(string $title, string $active, string $body, string $intro = '')
   <h2 id="dlg-title"></h2>
   <p id="dlg-text"></p>
   <pre id="dlg-log" hidden></pre>
+  <?php if (can('admin')): ?><p id="dlg-explain" hidden><button type="button" class="btn ai-ask" id="dlg-ask">Объяснить с ИИ</button></p><?php endif; ?>
   <div class="dlg-actions">
     <button class="btn" id="dlg-cancel" type="button">Отмена</button>
     <button class="btn primary" id="dlg-ok" type="button">Выполнить</button>
@@ -259,7 +260,8 @@ function form_result(?array $result): string
         return '';
     }
     cache_clear();
-    return '<section class="panel"><p class="' . ($result[0] === 0 ? 'ok-msg' : 'alert') . '">' . ($result[0] === 0 ? 'Выполнено.' : 'Не выполнено.') . '</p><pre class="code">' . e($result[1]) . '</pre></section>';
+    return '<section class="panel"><p class="' . ($result[0] === 0 ? 'ok-msg' : 'alert') . '">' . ($result[0] === 0 ? 'Выполнено.' : 'Не выполнено.') . '</p><pre class="code">' . e($result[1]) . '</pre>'
+        . ($result[0] !== 0 && trim((string) $result[1]) !== '' ? '<p class="explain">' . ai_explain_btn("Действие в панели Dewiar Server Panel не выполнилось (раздел «" . (string) ($_GET['p'] ?? '') . "»). Вот что ответил сервер:\n\n" . mb_substr(trim((string) $result[1]), -1800) . "\n\nОбъясни простыми словами, что это значит и что мне сделать.") . '</p>' : '') . '</section>';
 }
 
 function form_post(): ?string

@@ -54,6 +54,7 @@ function api_actions(string $arg): array
         'scan_purge' => ['scan-purge', $arg],
         'sitecheck_run' => ['sitecheck-run'],
         'own_delete' => ['own-delete', $arg],
+        'alerts_digest' => ['alerts-digest'],
         'nodes_delete' => ['nodes-delete', $arg],
         'docker_start' => ['docker-start', $arg],
         'docker_stop' => ['docker-stop', $arg],

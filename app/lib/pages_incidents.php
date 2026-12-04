@@ -13,6 +13,9 @@ function inc_time(int $t, int $now): string
 function inc_dur(int $sec): string
 {
     $m = max(1, (int) round($sec / 60));
+    if ($m >= 2880) {
+        return floor($m / 1440) . ' дн.';
+    }
     return $m < 60 ? "$m мин" : floor($m / 60) . ' ч' . ($m % 60 ? ' ' . ($m % 60) . ' мин' : '');
 }
 
@@ -170,6 +173,6 @@ function page_incidents(): void
         echo '</ul></section>';
     }
     echo '<p class="muted">Происшествия восстанавливаются из истории проверок за сутки. Проверки идут раз в 5 минут, поэтому время отказа известно с такой же точностью. <a href="?p=help#incidents">Как читать разбор</a></p>'
-        . '<script src="' . e(asset('incidents.js')) . '" defer></script>';
+        ;
     layout('Происшествия', 'incidents', (string) ob_get_clean(), 'Что сломалось первым, что за ним и что было в журналах.');
 }
