@@ -8,8 +8,15 @@ declare(strict_types=1);
  */
 
 // Библиотеки панели. Порядок не важен: файлы только объявляют функции и константы.
-foreach (['app', 'icons', 'charts', 'license', 'feedback', 'ai', 'widget', 'files', 'ui', 'routes', 'api', 'help', 'changelog', 'tools', 'geo', 'worldmap', 'pages_overview', 'pages_screen', 'pages_snapshot', 'pages_sites', 'pages_data', 'pages_server', 'pages_security', 'pages_settings'] as $lib) {
+foreach (['app', 'icons', 'charts', 'license', 'feedback', 'ai', 'widget', 'files', 'ui', 'routes', 'api', 'help', 'changelog', 'tools', 'geo', 'worldmap', 'pages_overview', 'pages_screen', 'pages_snapshot', 'statusapi', 'pages_sites', 'pages_data', 'pages_server', 'pages_security', 'pages_settings'] as $lib) {
     require __DIR__ . '/../lib/' . $lib . '.php';
+}
+
+// API состояния (/api/v1/…): программы ходят по ключу, без сессии и куки. Подробности в lib/statusapi.php.
+$apiPath = (string) (parse_url((string) ($_SERVER['REQUEST_URI'] ?? '/'), PHP_URL_PATH) ?: '/');
+if (strpos($apiPath, '/api/v1/') === 0 || $apiPath === '/api/v1') {
+    status_api($apiPath);
+    exit;
 }
 
 header('X-Frame-Options: DENY');

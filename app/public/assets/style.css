@@ -1146,3 +1146,12 @@ main:has(> .screen) { min-width: 0; }
 @media (max-width: 1180px) { .own-item { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
 @media (max-width: 620px) { .own-item { grid-template-columns: minmax(0, 1fr); gap: 10px; } .own-d1 .rm-who { padding-left: 12px; } .own-d2 .rm-who { padding-left: 24px; } .own-d3 .rm-who, .own-d4 .rm-who { padding-left: 36px; } .own-nums { white-space: normal; } }
 .own-form .check input { flex: 0 0 17px; }
+
+/* Настройки → API */
+.api-lead { max-width: 92ch; line-height: 1.5; }
+.api-urls { list-style: none; margin: 14px 0; padding: 0; display: grid; gap: 10px; }
+.api-urls li { display: flex; flex-wrap: wrap; gap: 4px 18px; align-items: baseline; }
+.api-urls .mono { overflow-wrap: anywhere; }
+.api-key { user-select: all; font-size: .95rem; overflow-wrap: anywhere; }
+.api-made { box-shadow: var(--up), inset 3px 0 0 var(--accent); }
+.api-new { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line); }

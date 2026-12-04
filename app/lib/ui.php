@@ -140,7 +140,7 @@ function nav_groups(): array
         'services' => ['Сервер', 'server', 'orange', ['services' => 'Службы', 'processes' => 'Процессы', 'cron' => 'Планировщик', 'docker' => 'Docker', 'components' => 'Компоненты', 'snapshot' => 'Слепок сервера']],
         'tools' => ['Инструменты', 'tools', 'amber', ['tools' => 'Инструменты']],
         'security' => ['Безопасность', 'shield', 'rose', ['security' => 'Проверка защиты', 'security-vuln' => 'Уязвимости', 'security-fw' => 'Файрвол', 'security-bans' => 'Блокировки', 'security-iso' => 'Изоляция сайтов', 'scan' => 'Проверка файлов']],
-        'settings' => ['Настройки', 'settings', 'violet', ['settings' => 'Панель', 'alerts' => 'Оповещения', 'users' => 'Пользователи', 'feedback' => 'Обращения', 'help' => 'Справка']],
+        'settings' => ['Настройки', 'settings', 'violet', ['settings' => 'Панель', 'alerts' => 'Оповещения', 'users' => 'Пользователи', 'apikeys' => 'API', 'feedback' => 'Обращения', 'help' => 'Справка']],
     ];
     foreach ($g as $k => $grp) {
         $g[$k][3] = array_filter($grp[3], function ($id) {
@@ -371,6 +371,7 @@ function search_index(): array
         ['Уязвимости и обновления', 'Безопасность', '?p=security&t=vuln', 'security', 'cve обновить nginx apache php пакеты apt автообновление http2'],
         ['Файрвол и открытые порты', 'Безопасность', '?p=security&t=fw', 'security', 'firewall ufw порт закрыть открыть mysql 3306'],
         ['Блокировки адресов', 'Безопасность', '?p=security&t=bans', 'security', 'fail2ban crowdsec бан разблокировать подбор пароля ssh'],
+        ['API состояния', 'Настройки', '?p=apikeys', 'apikeys', 'api ключ токен доступ для программ мониторинг json status health только чтение интеграция'],
         ['Слепок сервера', 'Сервер', '?p=snapshot', 'snapshot', 'слепок клон перенос переезд миграция сервер копия развернуть восстановить новый сервер'],
         ['Изоляция сайтов', 'Безопасность', '?p=security&t=iso', 'security', 'изоляция сайты отдельный пользователь права каталог соседи взлом общий пользователь tmp'],
         ['Проверка сайтов на вирусы', 'Безопасность', '?p=scan', 'scan', 'антивирус вредоносный код malware шелл взлом карантин заражён'],
