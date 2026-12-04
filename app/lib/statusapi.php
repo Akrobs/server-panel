@@ -228,7 +228,9 @@ function status_api(string $path): void
         api_out(401, ['error' => 'Нужен ключ в заголовке «Authorization: Bearer dwr_…». Ключ создаётся в панели: «Настройки» → «API».']);
         return;
     }
-    if ($method !== 'GET' && $method !== 'HEAD') {
+    $path = rtrim($path, '/');
+    $mcp = $path === '/api/v1/mcp';
+    if (!$mcp && $method !== 'GET' && $method !== 'HEAD') {
         header('Allow: GET, HEAD');
         api_out(405, ['error' => 'API только для чтения: поддерживается один метод, GET.']);
         return;
@@ -243,14 +245,171 @@ function status_api(string $path): void
         $keys[$who]['used_ip'] = $ip;
         api_keys_save($keys);
     }
-    $path = rtrim($path, '/');
-    if ($path === '/api/v1/status') {
+    if ($mcp) {
+        mcp_handle($method);
+    } elseif ($path === '/api/v1/status') {
         api_out(200, api_status());
     } elseif ($path === '/api/v1/health') { // для внешних мониторов: им достаточно кода ответа
         $st = api_status();
         api_out($st['state'] === 'bad' ? 503 : 200, ['state' => $st['state'], 'problems' => $st['problems'], 'time' => $st['time']]);
     } else {
-        api_out(404, ['error' => 'Такого адреса нет.', 'endpoints' => ['/api/v1/status' => 'полное состояние сервера', '/api/v1/health' => 'коротко: код 200, пока всё работает, и 503, если что-то не работает']]);
+        api_out(404, ['error' => 'Такого адреса нет.', 'endpoints' => ['/api/v1/status' => 'полное состояние сервера', '/api/v1/health' => 'коротко: код 200, пока всё работает, и 503, если что-то не работает', '/api/v1/mcp' => 'то же состояние для ИИ-ассистентов по протоколу MCP']]);
+    }
+}
+
+/* ---------- MCP: то же состояние для ИИ-ассистентов ---------- */
+
+/*
+ * MCP (Model Context Protocol) — способ, которым ИИ-ассистенты подключают внешние источники. Здесь это тонкая обёртка
+ * над api_status(): четыре инструмента, все только читают. Ключ тот же, что у API.
+ *
+ * Транспорт — Streamable HTTP: каждый запрос JSON-RPC приходит отдельным POST, ответ — один JSON, без потоков и сессий.
+ * Поддержаны обе эпохи протокола: редакция 2026-07-28 (версия и сведения о клиенте в _meta каждого запроса, метод
+ * server/discover, заголовки Mcp-Method и Mcp-Name сверяются с телом) и прежние 2025-03-26…2025-11-25 (сначала initialize).
+ */
+
+const MCP_MODERN = ['2026-07-28'];
+const MCP_LEGACY = ['2025-11-25', '2025-06-18', '2025-03-26'];
+
+function mcp_tools(): array
+{
+    $none = ['type' => 'object', 'properties' => new stdClass(), 'additionalProperties' => false];
+    $ro = ['readOnlyHint' => true, 'destructiveHint' => false, 'idempotentHint' => true, 'openWorldHint' => false];
+    return [
+        ['name' => 'server_status', 'title' => 'Состояние сервера', 'description' => 'Общая оценка сервера (ok, warn или bad), список замечаний, нагрузка, память и диск. Начинать стоит с этого инструмента.', 'inputSchema' => $none, 'annotations' => $ro],
+        ['name' => 'list_sites', 'title' => 'Сайты', 'description' => 'Сайты сервера: отвечает ли каждый, код и время ответа, доля рабочего времени за сутки, сколько дней до конца сертификата.',
+            'inputSchema' => ['type' => 'object', 'properties' => ['only_problems' => ['type' => 'boolean', 'description' => 'Показать только сайты с замечаниями']], 'additionalProperties' => false], 'annotations' => $ro],
+        ['name' => 'list_checks', 'title' => 'Свои проверки', 'description' => 'Проверки служб, заданные администратором (базы, очереди, модели, n8n и другие): состояние, причина отказа и от каких проверок зависит каждая. «wait» значит, что проверка ждёт, пока заработает первопричина.', 'inputSchema' => $none, 'annotations' => $ro],
+        ['name' => 'list_services', 'title' => 'Службы', 'description' => 'Системные службы сервера (nginx, PHP, база данных, почта) и работают ли они.', 'inputSchema' => $none, 'annotations' => $ro],
+    ];
+}
+
+/** Выполняет инструмент и возвращает [текст для ассистента, ошибка ли это]. */
+function mcp_call(string $name, array $args): ?array
+{
+    $j = JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT | JSON_INVALID_UTF8_SUBSTITUTE;
+    $st = api_status();
+    $word = ['ok' => 'всё в порядке', 'warn' => 'есть замечания', 'bad' => 'что-то не работает'];
+    switch ($name) {
+        case 'server_status':
+            return ['Сервер ' . $st['panel']['host'] . ': ' . $word[$st['state']] . '. Замечаний: ' . count($st['problems']) . ".\n"
+                . json_encode(['state' => $st['state'], 'problems' => $st['problems'], 'server' => $st['server'], 'panel' => $st['panel'], 'time' => $st['time'],
+                    'counts' => ['sites' => count($st['sites']), 'checks' => count($st['checks']), 'services' => count($st['services'])]], $j), false];
+        case 'list_sites':
+            $l = $st['sites'];
+            if (!empty($args['only_problems'])) {
+                $l = array_values(array_filter($l, function ($x) {
+                    return $x['state'] !== 'ok' || ($x['cert_days'] !== null && $x['cert_days'] <= 7);
+                }));
+            }
+            return ['Сайтов: ' . count($l) . (!empty($args['only_problems']) ? ' (только с замечаниями)' : '') . ". Проверка идёт раз в 5 минут.\n" . json_encode($l, $j), false];
+        case 'list_checks':
+            return ['Своих проверок: ' . count($st['checks']) . ".\n" . json_encode($st['checks'], $j), false];
+        case 'list_services':
+            return ['Служб: ' . count($st['services']) . ".\n" . json_encode($st['services'], $j), false];
+    }
+    return null;
+}
+
+function mcp_send(int $http, $id, ?array $result, ?array $error = null): void
+{
+    $body = ['jsonrpc' => '2.0', 'id' => $id] + ($error ? ['error' => $error] : ['result' => $result ?: new stdClass()]);
+    api_out($http, $body);
+}
+
+function mcp_handle(string $method): void
+{
+    // Страница чужого сайта в браузере не должна дотянуться до панели: Origin, если он есть, обязан совпадать с адресом панели
+    $origin = (string) ($_SERVER['HTTP_ORIGIN'] ?? '');
+    if ($origin !== '' && strcasecmp((string) parse_url($origin, PHP_URL_HOST) . (parse_url($origin, PHP_URL_PORT) ? ':' . parse_url($origin, PHP_URL_PORT) : ''), (string) ($_SERVER['HTTP_HOST'] ?? '')) !== 0) {
+        mcp_send(403, null, null, ['code' => -32600, 'message' => 'Origin not allowed']);
+        return;
+    }
+    if ($method !== 'POST') {
+        header('Allow: POST');
+        mcp_send(405, null, null, ['code' => -32600, 'message' => 'Use POST: this MCP endpoint has no GET stream and no sessions']);
+        return;
+    }
+    $raw = (string) file_get_contents('php://input', false, null, 0, 262144);
+    $rq = json_decode($raw, true);
+    if (!is_array($rq) || ($rq['jsonrpc'] ?? '') !== '2.0' || !is_string($rq['method'] ?? null)) {
+        mcp_send(400, null, null, is_array($rq) ? ['code' => -32600, 'message' => 'Invalid Request: one JSON-RPC 2.0 request per POST'] : ['code' => -32700, 'message' => 'Parse error']);
+        return;
+    }
+    $rpc = $rq['method'];
+    $params = is_array($rq['params'] ?? null) ? $rq['params'] : [];
+    $meta = is_array($params['_meta'] ?? null) ? $params['_meta'] : [];
+    $hasId = array_key_exists('id', $rq);
+    $id = $rq['id'] ?? null;
+    $hdrVer = trim((string) ($_SERVER['HTTP_MCP_PROTOCOL_VERSION'] ?? ''));
+    $metaVer = isset($meta['io.modelcontextprotocol/protocolVersion']) ? (string) $meta['io.modelcontextprotocol/protocolVersion'] : '';
+    $all = array_merge(MCP_MODERN, MCP_LEGACY);
+    $server = ['name' => 'dewiar-server-panel', 'title' => 'Dewiar Server Panel', 'version' => DSP_VERSION];
+    $about = 'Состояние сервера под управлением Dewiar Server Panel: только чтение. Начните с server_status; подробности дают list_sites, list_checks и list_services. Изменить что-либо на сервере через это подключение нельзя.';
+
+    if (!$hasId) { // уведомление (например, notifications/initialized у прежних клиентов): принять и ничего не отвечать
+        http_response_code(202);
+        return;
+    }
+    $modern = $metaVer !== '' || in_array($hdrVer, MCP_MODERN, true);
+    if ($modern) {
+        if ($hdrVer === '' || $metaVer === '' || $hdrVer !== $metaVer) {
+            mcp_send(400, $id, null, ['code' => -32020, 'message' => 'Header mismatch: MCP-Protocol-Version header must be present and equal to _meta io.modelcontextprotocol/protocolVersion']);
+            return;
+        }
+        if (!in_array($metaVer, MCP_MODERN, true)) {
+            mcp_send(400, $id, null, ['code' => -32022, 'message' => 'Unsupported protocol version', 'data' => ['supported' => $all, 'requested' => $metaVer]]);
+            return;
+        }
+        $un = function (string $v): string { // значение заголовка может прийти в виде =?base64?…?=
+            return preg_match('/^=\?base64\?(.*)\?=$/', $v, $m) ? (string) base64_decode($m[1], true) : $v;
+        };
+        if ((string) ($_SERVER['HTTP_MCP_METHOD'] ?? '') !== $rpc) {
+            mcp_send(400, $id, null, ['code' => -32020, 'message' => 'Header mismatch: Mcp-Method header must equal the request method']);
+            return;
+        }
+        if ($rpc === 'tools/call' && $un((string) ($_SERVER['HTTP_MCP_NAME'] ?? '')) !== (string) ($params['name'] ?? '')) {
+            mcp_send(400, $id, null, ['code' => -32020, 'message' => 'Header mismatch: Mcp-Name header must equal params.name']);
+            return;
+        }
+        $m = ['_meta' => ['io.modelcontextprotocol/serverInfo' => $server]];
+        if ($rpc === 'server/discover') {
+            mcp_send(200, $id, ['resultType' => 'complete', 'supportedVersions' => $all, 'capabilities' => ['tools' => new stdClass()], 'instructions' => $about, 'ttlMs' => 3600000, 'cacheScope' => 'private'] + $m);
+        } elseif ($rpc === 'tools/list') {
+            mcp_send(200, $id, ['resultType' => 'complete', 'tools' => mcp_tools(), 'ttlMs' => 3600000, 'cacheScope' => 'private'] + $m);
+        } elseif ($rpc === 'tools/call') {
+            $r = mcp_call((string) ($params['name'] ?? ''), is_array($params['arguments'] ?? null) ? $params['arguments'] : []);
+            if ($r === null) {
+                mcp_send(200, $id, null, ['code' => -32602, 'message' => 'Unknown tool: ' . mb_substr((string) ($params['name'] ?? ''), 0, 60)]);
+            } else {
+                mcp_send(200, $id, ['resultType' => 'complete', 'content' => [['type' => 'text', 'text' => $r[0]]], 'isError' => $r[1]] + $m);
+            }
+        } else {
+            mcp_send(404, $id, null, ['code' => -32601, 'message' => 'Method not found']);
+        }
+        return;
+    }
+    // Прежние редакции: сначала initialize, версия согласуется один раз
+    if ($hdrVer !== '' && !in_array($hdrVer, MCP_LEGACY, true)) {
+        mcp_send(400, $id, null, ['code' => -32022, 'message' => 'Unsupported protocol version', 'data' => ['supported' => $all, 'requested' => $hdrVer]]);
+        return;
+    }
+    if ($rpc === 'initialize') {
+        $want = (string) ($params['protocolVersion'] ?? '');
+        mcp_send(200, $id, ['protocolVersion' => in_array($want, MCP_LEGACY, true) ? $want : MCP_LEGACY[0], 'capabilities' => ['tools' => new stdClass()], 'serverInfo' => $server, 'instructions' => $about]);
+    } elseif ($rpc === 'ping') {
+        mcp_send(200, $id, []);
+    } elseif ($rpc === 'tools/list') {
+        mcp_send(200, $id, ['tools' => mcp_tools()]);
+    } elseif ($rpc === 'tools/call') {
+        $r = mcp_call((string) ($params['name'] ?? ''), is_array($params['arguments'] ?? null) ? $params['arguments'] : []);
+        if ($r === null) {
+            mcp_send(200, $id, null, ['code' => -32602, 'message' => 'Unknown tool: ' . mb_substr((string) ($params['name'] ?? ''), 0, 60)]);
+        } else {
+            mcp_send(200, $id, ['content' => [['type' => 'text', 'text' => $r[0]]], 'isError' => $r[1]]);
+        }
+    } else {
+        mcp_send(200, $id, null, ['code' => -32601, 'message' => 'Method not found']);
     }
 }
 
@@ -294,8 +453,9 @@ function page_apikeys(): void
         . 'Он <b>только для чтения</b>: ключ не даёт войти в панель и ничего на сервере не меняет. Пригодится внешнему монитору, своей сводке и списку «Мои серверы» в другой панели. '
         . '<a href="?p=help#api">Подробнее в справке</a>.</p>'
         . '<ul class="api-urls"><li><span class="mono">' . e($base) . '/api/v1/status</span><span class="muted">полное состояние в JSON</span></li>'
-        . '<li><span class="mono">' . e($base) . '/api/v1/health</span><span class="muted">коротко для мониторов: код 200, пока всё работает, и 503, если что-то не работает</span></li></ul>'
-        . '<p class="muted">Ключ передаётся в заголовке: <span class="mono">Authorization: Bearer dwr_…</span></p></section>';
+        . '<li><span class="mono">' . e($base) . '/api/v1/health</span><span class="muted">коротко для мониторов: код 200, пока всё работает, и 503, если что-то не работает</span></li>'
+        . '<li><span class="mono">' . e($base) . '/api/v1/mcp</span><span class="muted">для ИИ-ассистентов (протокол MCP): можно спросить о сервере обычными словами</span></li></ul>'
+        . '<p class="muted">Ключ передаётся в заголовке: <span class="mono">Authorization: Bearer dwr_…</span>. Для MCP в настройках ассистента указываются тот же адрес и тот же заголовок.</p></section>';
 
     echo '<section class="panel"><h2>Ключи</h2>';
     if (!$keys) {

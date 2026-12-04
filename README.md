@@ -135,6 +135,7 @@ curl -fsSL https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/ge
 | **Доступность** | Проверка каждого сайта раз в 5 минут: код ответа, время, доля времени в работе |
 | **Свои проверки** | Любой адрес HTTP или порт с ожидаемым кодом и текстом ответа. Зависимости связывают проверки в цепочку: оповещение приходит одно, о первопричине, а зависимые показывают «ждёт». Готовые варианты для n8n, Qdrant, Neo4j, Ollama, vLLM и баз данных |
 | **API состояния** | Состояние сервера для других программ в JSON: нагрузка, диск, службы, сайты, свои проверки, сертификаты. Только чтение, по ключу; `/api/v1/health` отвечает кодом 200 или 503 для внешних мониторов |
+| **MCP для ИИ-ассистентов** | Тот же доступ по протоколу MCP (`/api/v1/mcp`): ассистента можно спросить о сервере обычными словами. Четыре инструмента, все только читают; редакции протокола от 2025-03-26 до 2026-07-28 |
 | **Конфигурация** | Редактор файлов nginx и Apache с проверкой перед применением и автоматическим откатом |
 | **Файлы сайта** | Файловый менеджер: просмотр, загрузка, правка, права, архивы. Работает от пользователя сайта, а не от root, и не выходит за пределы его папки |
 | **Доступ к отдельным сайтам** | Роль «Владелец сайта»: человек видит только свои сайты и сам управляет ими: файлы, базы, журналы, копии файлов, сертификат, FTP. Сервер, другие сайты и настройки ему закрыты |
@@ -429,6 +430,7 @@ After the move, point the domains to the new server at your registrar.
 | **Availability** | Every site checked every 5 minutes: status code, response time, uptime |
 | **Custom checks** | Any HTTP address or port with an expected status code and text; dependencies turn checks into a chain, so one alert names the root cause while dependents show "waiting". Presets for n8n, Qdrant, Neo4j, Ollama, vLLM, databases |
 | **Status API** | Server state for other programs as JSON: load, disk, services, sites, custom checks, certificates. Read-only, key-based; `/api/v1/health` answers 200 or 503 for external monitors |
+| **MCP for AI assistants** | The same read-only state over the Model Context Protocol (`/api/v1/mcp`): ask an assistant about the server in plain words. Four read-only tools; protocol revisions 2025-03-26 to 2026-07-28 |
 | **Configuration** | Editor for nginx and Apache files with a syntax check before applying and automatic rollback |
 | **Site files** | File manager: browse, upload, edit, permissions, archives. Runs as the site's own user, not root, and cannot leave the site folder |
 | **Per-site access** | The "Site owner" role: a person sees only their own sites and manages them: files, databases, logs, file backups, the certificate, FTP. The server, other sites and settings stay closed |
