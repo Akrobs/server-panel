@@ -1293,7 +1293,8 @@ function ext_dispatch(string $cmd, array $argv): bool
             return true;
         case 'sitecheck-run':
             sitecheck_run();
-            echo "Сайты проверены.\n";
+            $own = own_run();
+            echo 'Сайты проверены.' . ($own ? " Свои проверки выполнены: $own." : '') . "\n";
             return true;
         case 'sitecheck':
             echo json_encode(sitecheck_report(), $json);

@@ -380,6 +380,31 @@ function page_analytics(): void
 
 function page_checks(): void
 {
+    $ownMsg = null;
+    $op = form_post();
+    if ($op === '!csrf') {
+        $ownMsg = [1, 'Сессия устарела, обновите страницу'];
+    } elseif ($op === 'own_save' && can('admin')) {
+        $in = [];
+        foreach (['id', 'name', 'kind', 'url', 'method', 'body', 'codes', 'text', 'header', 'host', 'port', 'timeout'] as $k) {
+            $in[$k] = (string) ($_POST[$k] ?? '');
+        }
+        foreach (['header_drop', 'insecure', 'notify', 'on'] as $k) {
+            $in[$k] = !empty($_POST[$k]);
+        }
+        $in['after'] = array_values(array_map('strval', (array) ($_POST['after'] ?? [])));
+        $ownMsg = helper(['own-save'], (string) json_encode($in));
+        audit('Своя проверка: ' . ($in['id'] !== '' ? 'изменение' : 'добавление'), $in['name'], $ownMsg[0] === 0);
+        if ($ownMsg[0] === 0) { // после сохранения открываем страницу заново, чтобы обновление не повторяло отправку
+            $_SESSION['flash'] = $ownMsg;
+            header('Location: ?p=checks#own');
+            exit;
+        }
+    }
+    if (!$ownMsg && isset($_SESSION['flash'])) {
+        $ownMsg = $_SESSION['flash'];
+        unset($_SESSION['flash']);
+    }
     $res = helper_json(['sitecheck']);
     ob_start();
     if (isset($res['error'])) {
@@ -393,7 +418,7 @@ function page_checks(): void
         $cnt[$x['state']]++;
     }
     echo '<div class="toolbar"><span class="grow">' . ($list ? 'Работают: <b>' . $cnt['ok'] . '</b>, с замечаниями: <b>' . $cnt['warn'] . '</b>, не работают: <b>' . $cnt['bad'] . '</b>' : '') . '</span>'
-        . (can('manager') ? action_btn('', 'sitecheck_run', '', 'Проверить сейчас', 'Проверить сайты', 'Панель запросит главную страницу каждого сайта. Занимает до минуты.') : '') . '</div>';
+        . (can('manager') ? action_btn('', 'sitecheck_run', '', 'Проверить сейчас', 'Проверить сайты', 'Панель запросит главную страницу каждого сайта и выполнит свои проверки. Занимает до минуты.') : '') . '</div>';
     if (!$list) {
         echo '<section class="panel"><p class="muted">Первая проверка пройдёт в течение 5 минут после установки. Можно не ждать и нажать «Проверить сейчас».</p></section>';
     } else {
@@ -405,9 +430,118 @@ function page_checks(): void
         }
         echo '</tbody></table></section>';
     }
+    echo own_checks_block($ownMsg, $op === 'own_save' && $ownMsg && $ownMsg[0] !== 0);
     echo '<p class="muted">Проверка идёт каждые 5 минут прямо с сервера: она показывает, что nginx, PHP и база отвечают, и замечает просроченный сертификат. Обрыв связи между интернетом и сервером она не увидит. '
         . 'Красные отметки на графике — неудачные проверки. Оповещение о падении сайта включается в «Оповещениях».</p>';
     layout('Доступность', 'checks', (string) ob_get_clean(), 'Отвечают ли сайты и как быстро.');
+}
+
+/** «Свои проверки» на странице «Доступность»: цепочки служб с ожидаемым ответом. $keep — форма не прошла, показываем введённое. */
+function own_checks_block(?array $msg, bool $keep): string
+{
+    $res = helper_json(['own-list']);
+    $h = '<section class="panel" id="own"><h2>Свои проверки</h2>';
+    if ($msg) {
+        $h .= '<p class="' . ($msg[0] === 0 ? 'ok-msg' : 'alert') . '">' . nl2br(e(trim($msg[1]))) . '</p>';
+    }
+    if (isset($res['error'])) {
+        return $h . '<p class="alert">' . nl2br(e($res['error'])) . '</p></section>';
+    }
+    $list = $res['data']['checks'];
+    $admin = can('admin');
+    $badge = ['ok' => ['ok', 'Проходит'], 'warn' => ['warn', 'Замечание'], 'bad' => ['bad', 'Не проходит'], 'wait' => ['none', 'Ждёт'], 'off' => ['none', 'Выключена'], 'new' => ['none', 'Новая']];
+    $cnt = ['ok' => 0, 'warn' => 0, 'bad' => 0, 'wait' => 0, 'off' => 0, 'new' => 0];
+    foreach ($list as $x) {
+        $cnt[$x['state']]++;
+    }
+    $h .= '<p class="muted own-lead">Для служб без сайта и для случаев, когда «сайт открывается» ещё не значит «работает»: n8n, Qdrant, Neo4j, своя модель, база, очередь. '
+        . 'Задайте адрес и ожидаемый ответ, а зависимости свяжут проверки в цепочку: если не отвечает база, всё, что стоит на ней, показывает «ждёт», и оповещение приходит одно, о первопричине. '
+        . '<a href="?p=help#own-checks">Подробнее в справке</a>.</p>';
+    if ($list) {
+        $h .= '<p>Проходят: <b>' . ($cnt['ok'] + $cnt['warn']) . '</b>, не проходят: <b>' . $cnt['bad'] . '</b>, ждут: <b>' . $cnt['wait'] . '</b>'
+            . ($cnt['off'] ? ', выключены: <b>' . $cnt['off'] . '</b>' : '') . '</p><ul class="own-list">';
+        foreach ($list as $x) {
+            [$cls, $word] = $badge[$x['state']];
+            $nums = $x['time'] ? ($x['state'] === 'bad' || $x['state'] === 'wait' ? '' : number_format((float) $x['ms'], 0, ',', ' ') . ' мс') : '';
+            $up = $x['uptime'] === null ? '' : ($x['uptime'] >= 99.95 ? '100' : number_format((float) $x['uptime'], 1, ',', '')) . '% за сутки';
+            $h .= '<li class="rm-item own-item own-d' . (int) $x['depth'] . '"><div class="rm-who"><b>' . e($x['name']) . '</b><span class="mono own-target">' . e($x['target']) . '</span>'
+                . ($x['after_names'] ? '<span class="muted">после: ' . e(implode(', ', $x['after_names'])) . '</span>' : '') . '</div>'
+                . '<div class="own-state"><span class="badge ' . $cls . '">' . $word . '</span>' . (in_array($x['state'], ['off', 'new'], true) ? '' : '<span>' . e($x['state'] === 'wait' ? str_replace('Ждёт: ', 'пока не проходит ', $x['state_text']) : $x['state_text']) . '</span>') . '</div>'
+                . '<div class="own-nums">' . spark($x['spark']) . '<span>' . e(implode(' · ', array_filter([$nums, $up]))) . '</span></div>';
+            if ($admin) {
+                $h .= '<div class="rm-acts"><a class="btn" href="?p=checks&amp;edit=' . e($x['id']) . '#own-form">Изменить</a>'
+                    . action_btn('danger', 'own_delete', $x['id'], 'Удалить', 'Удалить проверку', 'Проверка «' . $x['name'] . '» и её история будут удалены. У проверок, которые от неё зависели, эта зависимость снимется.') . '</div>';
+            }
+            $h .= '</li>';
+        }
+        $h .= '</ul>';
+    } else {
+        $h .= '<p class="muted">Своих проверок пока нет.' . ($admin ? '' : ' Добавить их может администратор.') . '</p>';
+    }
+    if (!$admin) {
+        return $h . '</section>';
+    }
+    // Форма: новая проверка, изменение существующей или возврат введённого после ошибки
+    $edit = null;
+    foreach ($list as $x) {
+        if ($x['id'] === (string) ($_GET['edit'] ?? '')) {
+            $edit = $x;
+        }
+    }
+    $f = ['id' => '', 'name' => '', 'kind' => 'http', 'url' => '', 'method' => 'GET', 'body' => '', 'codes' => '', 'text' => '', 'host' => '', 'port' => '', 'timeout' => 10,
+        'insecure' => false, 'notify' => true, 'on' => true, 'after' => [], 'header_name' => ''];
+    if ($keep) {
+        foreach ($f as $k => $v) {
+            $f[$k] = is_bool($v) ? !empty($_POST[$k]) : (is_array($v) ? array_map('strval', (array) ($_POST[$k] ?? [])) : (string) ($_POST[$k] ?? ''));
+        }
+        foreach ($list as $x) {
+            $f['header_name'] = $x['id'] === $f['id'] ? $x['header_name'] : $f['header_name'];
+        }
+    } elseif ($edit) {
+        $f = array_intersect_key($edit, $f) + $f;
+        $f['port'] = $edit['kind'] === 'tcp' ? (string) $edit['port'] : '';
+    }
+    $isEdit = $f['id'] !== '';
+    $open = $isEdit || $keep || !$list;
+    $v = function (string $k) use ($f): string {
+        return e((string) $f[$k]);
+    };
+    $chk = function (string $k) use ($f): string {
+        return $f[$k] ? ' checked' : '';
+    };
+    $h .= '<details class="own-form" id="own-form"' . ($open ? ' open' : '') . '><summary>' . ($isEdit ? 'Изменить проверку «' . e($f['name']) . '»' : 'Добавить проверку') . '</summary>'
+        . '<form class="form wide" method="post" action="?p=checks' . ($isEdit ? '&amp;edit=' . e($f['id']) : '') . '#own-form">' . csrf_field() . '<input type="hidden" name="op" value="own_save"><input type="hidden" name="id" value="' . $v('id') . '">'
+        . '<div class="inline"><label>Название<input name="name" required maxlength="60" placeholder="Например: Qdrant" value="' . $v('name') . '"></label>'
+        . '<label>Что проверять<select name="kind" id="own-kind"><option value="http"' . ($f['kind'] === 'http' ? ' selected' : '') . '>Адрес HTTP: код и текст ответа</option>'
+        . '<option value="tcp"' . ($f['kind'] === 'tcp' ? ' selected' : '') . '>Порт: открыт или нет</option></select></label>'
+        . ($isEdit ? '' : '<label>Готовые варианты<select id="own-preset"><option value="">выбрать…</option></select></label>') . '</div>'
+        . '<div data-own="http"><div class="inline"><label class="own-url">Адрес<input name="url" class="mono" maxlength="300" placeholder="http://127.0.0.1:6333/readyz" value="' . $v('url') . '"></label>'
+        . '<label class="own-method">Метод<select name="method" id="own-method"><option' . ($f['method'] === 'GET' ? ' selected' : '') . '>GET</option><option' . ($f['method'] === 'POST' ? ' selected' : '') . '>POST</option></select></label></div>'
+        . '<label data-own-post>Тело запроса, JSON<textarea name="body" class="mono" rows="3" maxlength="4000" placeholder=\'{"model":"имя модели","messages":[{"role":"user","content":"ping"}]}\'>' . $v('body') . '</textarea></label>'
+        . '<div class="inline"><label>Ожидаемый код ответа<input name="codes" class="mono" placeholder="200-299" value="' . $v('codes') . '"></label>'
+        . '<label>Текст, который должен быть в ответе<input name="text" maxlength="200" placeholder="необязательно" value="' . $v('text') . '"></label></div>'
+        . '<label>Заголовок с ключом<input name="header" class="mono" autocomplete="off" placeholder="' . ($f['header_name'] !== '' ? 'сохранён «' . e($f['header_name']) . '»: оставьте пустым, чтобы не менять' : 'необязательно, например api-key: ваш-ключ') . '"></label>'
+        . ($f['header_name'] !== '' ? '<label class="check"><input type="checkbox" name="header_drop" value="1"> Убрать сохранённый заголовок</label>' : '')
+        . '<label class="check"><input type="checkbox" name="insecure" value="1"' . $chk('insecure') . '> Не проверять сертификат: для https со своим, самоподписанным сертификатом</label></div>'
+        . '<div data-own="tcp" class="inline"><label>Узел<input name="host" class="mono" placeholder="127.0.0.1" value="' . $v('host') . '"></label>'
+        . '<label>Порт<input name="port" class="mono" inputmode="numeric" placeholder="5432" value="' . $v('port') . '"></label></div>'
+        . '<div class="inline"><label class="own-short">Ждать ответа, секунд<input name="timeout" inputmode="numeric" value="' . $v('timeout') . '"></label></div>';
+    $others = array_filter($list, function ($x) use ($f) {
+        return $x['id'] !== $f['id'];
+    });
+    if ($others) {
+        $h .= '<fieldset class="own-after"><legend>Зависит от</legend>';
+        foreach ($others as $x) {
+            $h .= '<label class="check"><input type="checkbox" name="after[]" value="' . e($x['id']) . '"' . (in_array($x['id'], $f['after'], true) ? ' checked' : '') . '> ' . e($x['name']) . '</label>';
+        }
+        $h .= '<small class="muted">Пока хотя бы одна из отмеченных не проходит, эта проверка показывает «ждёт» и своих оповещений не шлёт.</small></fieldset>';
+    }
+    $h .= '<label class="check"><input type="checkbox" name="notify" value="1"' . $chk('notify') . '> Сообщать в Telegram, если не проходит два раза подряд, и когда восстановится</label>'
+        . '<label class="check"><input type="checkbox" name="on" value="1"' . $chk('on') . '> Проверка включена</label>'
+        . '<div class="form-foot"><span class="muted">Проверки идут каждые 5 минут. Ответ службы никуда не сохраняется: панель запоминает только код, время и нашёлся ли текст.</span><span class="rm-acts">'
+        . ($isEdit ? '<a class="btn" href="?p=checks#own">Отмена</a>' : '') . '<button class="btn primary" type="submit">' . ($isEdit ? 'Сохранить' : 'Добавить проверку') . '</button></span></div></form></details>'
+        . '<script src="' . asset('checks.js') . '" defer></script>';
+    return $h . '</section>';
 }
 
 /* ---------- Оповещения ---------- */

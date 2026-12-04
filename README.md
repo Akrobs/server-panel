@@ -105,7 +105,7 @@ curl -fsSL https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/ge
 
 - **Что внутри.** Сайты, созданные в панели: файлы с владельцами и правами, настройки nginx вместе с ручными
   правками, версия PHP. Базы данных и их пользователи с прежними паролями. Сертификаты и сведения для
-  автопродления. FTP-учётные записи, задания планировщика, настройки оповещений и ИИ, пользователи панели.
+  автопродления. FTP-учётные записи, задания планировщика, настройки оповещений и ИИ, свои проверки, пользователи панели.
 - **Сначала план, потом дело.** Перед разворачиванием панель читает слепок и показывает, что будет создано,
   что пропущено и чего не хватает (например, нужной версии PHP). Пока чего-то не хватает, она не начинает.
 - **Ничего не перезаписывает.** Сайт или база, которые на сервере уже есть, пропускаются. Повторное
@@ -133,6 +133,7 @@ curl -fsSL https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/ge
 | **Git** | Выкладка сайта из GitHub, GitLab и других Git-серверов кнопкой или автоматически при отправке изменений |
 | **Приложения** | Установка WordPress одной кнопкой: сайт, база и файлы |
 | **Доступность** | Проверка каждого сайта раз в 5 минут: код ответа, время, доля времени в работе |
+| **Свои проверки** | Любой адрес HTTP или порт с ожидаемым кодом и текстом ответа. Зависимости связывают проверки в цепочку: оповещение приходит одно, о первопричине, а зависимые показывают «ждёт». Готовые варианты для n8n, Qdrant, Neo4j, Ollama, vLLM и баз данных |
 | **Конфигурация** | Редактор файлов nginx и Apache с проверкой перед применением и автоматическим откатом |
 | **Файлы сайта** | Файловый менеджер: просмотр, загрузка, правка, права, архивы. Работает от пользователя сайта, а не от root, и не выходит за пределы его папки |
 | **Доступ к отдельным сайтам** | Роль «Владелец сайта»: человек видит только свои сайты и сам управляет ими: файлы, базы, журналы, копии файлов, сертификат, FTP. Сервер, другие сайты и настройки ему закрыты |
@@ -198,6 +199,10 @@ curl -fsSL https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/ge
 **Доступность.** Каждый сайт проверяется раз в 5 минут.
 
 ![Доступность сайтов](docs/checks.png)
+
+**Свои проверки.** Службы без сайта, ожидаемый ответ и цепочки зависимостей: упало нижнее звено — зависимые ждут, оповещение одно.
+
+![Свои проверки](docs/own-checks.png)
 
 **Git.** Выкладка сайта из репозитория кнопкой или автоматически.
 
@@ -395,7 +400,7 @@ on a fresh server with one command, upload the snapshot, press "Deploy" — the 
 
 - **What is inside.** Sites created in the panel: files with owners and permissions, nginx config including
   manual edits, PHP version. Databases and their users with the same passwords. Certificates and renewal
-  data. FTP accounts, scheduled jobs, alert and AI settings, panel users.
+  data. FTP accounts, scheduled jobs, alert and AI settings, custom checks, panel users.
 - **Plan first.** Before deploying, the panel reads the snapshot and shows what will be created, what will be
   skipped and what is missing (a PHP version, for example). It does not start while something is missing.
 - **Never overwrites.** A site or database that already exists is skipped. Deploying the same snapshot twice
@@ -421,6 +426,7 @@ After the move, point the domains to the new server at your registrar.
 | **Git** | Deploy a site from GitHub, GitLab or any Git server with a button or automatically on push |
 | **Apps** | One-click WordPress: site, database and files |
 | **Availability** | Every site checked every 5 minutes: status code, response time, uptime |
+| **Custom checks** | Any HTTP address or port with an expected status code and text; dependencies turn checks into a chain, so one alert names the root cause while dependents show "waiting". Presets for n8n, Qdrant, Neo4j, Ollama, vLLM, databases |
 | **Configuration** | Editor for nginx and Apache files with a syntax check before applying and automatic rollback |
 | **Site files** | File manager: browse, upload, edit, permissions, archives. Runs as the site's own user, not root, and cannot leave the site folder |
 | **Per-site access** | The "Site owner" role: a person sees only their own sites and manages them: files, databases, logs, file backups, the certificate, FTP. The server, other sites and settings stay closed |

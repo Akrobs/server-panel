@@ -18,7 +18,7 @@
 
 const SNAP_RE = '/^dewiar-slepok-[A-Za-z0-9._-]{1,90}\.dwrs$/';
 const SNAP_FORMAT = 1;
-const SNAP_SETTINGS = ['alerts.json', 'ai.json']; // настройки панели, которые переносятся как есть
+const SNAP_SETTINGS = ['alerts.json', 'ai.json', 'checks.json']; // настройки панели, которые переносятся как есть
 
 function snap_dir(): string
 {
@@ -708,7 +708,7 @@ function snap_apply(string $name, string $pass): array
             chmod("$etc/$f", 0600);
             $set[] = $f;
         } elseif (is_file("$w/etc/$f")) {
-            $report['skipped'][] = 'настройки ' . ($f === 'ai.json' ? 'ИИ-помощника' : 'оповещений') . ': на этом сервере они уже заданы, оставлены как есть';
+            $report['skipped'][] = ($f === 'checks.json' ? 'свои проверки' : 'настройки ' . ($f === 'ai.json' ? 'ИИ-помощника' : 'оповещений')) . ': на этом сервере они уже заданы, оставлены как есть';
         }
     }
     // Пользователи панели: добавляем тех, кого здесь нет. Главного администратора новая панель завела сама.

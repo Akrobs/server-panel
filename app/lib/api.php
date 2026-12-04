@@ -7,7 +7,7 @@ declare(strict_types=1);
  */
 
 /** Действия, доступные только администратору (остальные — с роли «Менеджер»). */
-const API_ADMIN_ONLY = '/^(service_|reboot|panel_|sec_|cron_|docker_|user_|alerts_|scan_|ai_|mail_autoclean|shot_setup|dbtool_|screen_)/';
+const API_ADMIN_ONLY = '/^(service_|reboot|panel_|sec_|cron_|docker_|user_|alerts_|scan_|ai_|mail_autoclean|shot_setup|dbtool_|screen_|own_)/';
 
 /** Действия, после которых сбрасываются и тяжёлые кеши (безопасность, обновления, нагрузка). */
 const API_HEAVY_RESET = '/^(sec_|panel_|service_|reboot|docker_|user_|screen_)/';
@@ -53,6 +53,7 @@ function api_actions(string $arg): array
         'scan_restore' => ['scan-restore', $arg],
         'scan_purge' => ['scan-purge', $arg],
         'sitecheck_run' => ['sitecheck-run'],
+        'own_delete' => ['own-delete', $arg],
         'docker_start' => ['docker-start', $arg],
         'docker_stop' => ['docker-stop', $arg],
         'docker_restart' => ['docker-restart', $arg],

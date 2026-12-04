@@ -9,6 +9,12 @@
   var $ = function (id) { return document.getElementById(id); };
   var state = null, chosen = '', timer = 0, lastJob = '';
 
+  function setNames(list) { // какие настройки лежат в слепке, словами
+    var a = [];
+    if (list.indexOf('alerts.json') >= 0 || list.indexOf('ai.json') >= 0) { a.push('настройки оповещений и ИИ'); }
+    if (list.indexOf('checks.json') >= 0) { a.push('свои проверки'); }
+    return a.join(', ');
+  }
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
   function plural(n, a, b, c) { var x = n % 100, y = n % 10; return (x > 10 && x < 20) ? c : (y === 1 ? a : (y >= 2 && y <= 4 ? b : c)); }
   function size(b) { return b >= 1073741824 ? (b / 1073741824).toFixed(1).replace('.', ',') + ' ГБ' : Math.max(0.1, b / 1048576).toFixed(1).replace('.', ',') + ' МБ'; }
@@ -105,7 +111,7 @@
     if (e.ftp) also.push('FTP-учётных записей: ' + e.ftp);
     if (e.cron) also.push('заданий планировщика: ' + e.cron);
     if (e.panel_users) also.push('пользователей панели: ' + e.panel_users);
-    if ((e.settings || []).length) also.push('настройки оповещений и ИИ');
+    if (setNames(e.settings || [])) also.push(setNames(e.settings || []));
     if (also.length) h += '<p>Также перенесено: ' + esc(also.join(', ')) + '.</p>';
     if ((r.skipped || []).length) h += '<details><summary>Пропущено, потому что уже есть на сервере: ' + r.skipped.length + '</summary><ul>' + r.skipped.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul></details>';
     if ((r.notes || []).length) h += '<ul class="snap-notes">' + r.notes.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul>';
@@ -205,7 +211,7 @@
     if (m.ftp) also.push('FTP-учётных записей: ' + m.ftp);
     if (m.cron) also.push('заданий планировщика: ' + m.cron);
     if (m.panel_users) also.push('пользователей панели: ' + m.panel_users);
-    if (m.settings.length) also.push('настройки оповещений и ИИ');
+    if (setNames(m.settings)) also.push(setNames(m.settings));
     if (also.length) h += '<p>Вместе с ними: ' + esc(also.join(', ')) + '. То, что на этом сервере уже есть, останется как есть.</p>';
     if ((m.skipped || []).length) h += '<p class="muted">В слепок не вошли сайты, созданные не в панели: ' + esc(m.skipped.map(function (x) { return x.domain; }).join(', ')) + '.</p>';
     if (p.notes.length) h += '<ul class="snap-notes">' + p.notes.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul>';

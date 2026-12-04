@@ -1119,3 +1119,30 @@ main:has(> .screen) { min-width: 0; }
 .wa-states button { font: inherit; font-size: .85rem; border: 0; border-radius: 999px; padding: 5px 13px; cursor: pointer; background: var(--hover); color: var(--text); }
 .wa-states button.on { background: var(--accent); color: var(--on-accent); }
 @media (max-width: 640px) { .form .wa, .wa { flex-direction: column; align-items: center; } }
+
+/* Сайты → Доступность: свои проверки */
+.own-lead { max-width: 92ch; line-height: 1.5; }
+.own-list { list-style: none; margin: 0 0 6px; padding: 0; }
+.own-item { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1.25fr) 280px auto; align-items: center; gap: 12px 24px; }
+.own-item:not(.own-d0) .rm-who b::before { content: "↳ "; color: var(--muted); font-weight: 400; }
+.own-d1 .rm-who { padding-left: 22px; }
+.own-d2 .rm-who { padding-left: 44px; }
+.own-d3 .rm-who { padding-left: 66px; }
+.own-d4 .rm-who { padding-left: 88px; }
+.own-target { color: var(--muted); font-size: .82rem; }
+.own-state { min-width: 0; display: grid; gap: 5px; justify-items: start; color: var(--muted); font-size: .9rem; overflow-wrap: anywhere; }
+.own-nums { min-height: 26px; display: flex; align-items: center; gap: 12px; color: var(--muted); font-size: .88rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.own-form { margin-top: 10px; padding-top: 16px; border-top: 1px solid var(--line); }
+.own-form > summary { cursor: pointer; font-weight: 650; color: var(--accent-ink); }
+.own-form[open] > summary { margin-bottom: 16px; }
+.own-form [data-own="http"] { display: flex; flex-direction: column; gap: 16px; }
+.own-form textarea { resize: vertical; font-size: .85rem; }
+.own-form .inline label.own-url { flex: 4 1 320px; }
+.own-form .inline label.own-method { flex: 0 1 130px; min-width: 110px; }
+.own-form .inline label.own-short { flex: 0 1 220px; }
+.own-form [hidden] { display: none; }
+.own-after { flex-direction: row; flex-wrap: wrap; gap: 9px 24px; }
+.own-after small { flex-basis: 100%; line-height: 1.45; }
+@media (max-width: 1180px) { .own-item { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
+@media (max-width: 620px) { .own-item { grid-template-columns: minmax(0, 1fr); gap: 10px; } .own-d1 .rm-who { padding-left: 12px; } .own-d2 .rm-who { padding-left: 24px; } .own-d3 .rm-who, .own-d4 .rm-who { padding-left: 36px; } .own-nums { white-space: normal; } }
+.own-form .check input { flex: 0 0 17px; }
