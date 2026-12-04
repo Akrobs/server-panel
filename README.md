@@ -17,7 +17,7 @@ curl -fsSL https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/ge
 
 ![Главная страница](docs/home.png)
 
-> **Версия 0.50.0, ранняя.** Панель работает на реальном сервере автора, но ещё не прошла широкую
+> **Версия 0.54.0, ранняя.** Панель работает на реальном сервере автора, но ещё не прошла широкую
 > проверку и независимый аудит безопасности. Она управляет сервером с правами администратора,
 > учитывайте это. Для своих сайтов панель бесплатна, условия в разделе [«Лицензия»](#лицензия).
 
@@ -86,6 +86,13 @@ curl -fsSL https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/ge
 Вопросов установщик не задаёт: адрес и свободный порт подбираются сами, пароль создаётся случайный.
 Существующие сайты, базы и настройки при установке не изменяются. Панель можно поставить рядом
 с FASTPANEL, они не мешают друг другу.
+
+**Переезд с FASTPANEL.** Сайты, созданные в FASTPANEL, панель сначала только показывает. Перевести сайт
+под её управление можно кнопкой, по одному: панель показывает план и предупреждения, копирует файлы
+(прежние остаются на месте), проверяет ответ сайта до и после и сама возвращает прежние настройки,
+если ответ стал хуже. У каждого переведённого сайта есть кнопка «Вернуть как было».
+
+![Перевод сайта под управление панели](docs/adopt.png)
 
 **Обновление:** кнопка «Обновить панель» в разделе «Настройки», терминал не нужен.
 Логин, пароль и настройки сохраняются.
@@ -377,7 +384,7 @@ curl -fsSL https://raw.githubusercontent.com/dwr-git/dewiar-server-panel/main/ge
 
 A minute later the installer prints the address, login and password. Everything else happens in the browser.
 
-> **Version 0.50.0, early.** The panel runs on the author's production server, but it has not yet
+> **Version 0.54.0, early.** The panel runs on the author's production server, but it has not yet
 > been widely tested or independently audited. It manages the server with administrator
 > privileges, so keep that in mind. It is free for your own sites; see [License](#license).
 
@@ -416,6 +423,11 @@ on any external server: if our website disappears, your panel keeps working.
 The installer asks no questions: it picks the address and a free port and generates a random
 password. Existing sites, databases and settings are not changed. The panel can live next to
 FASTPANEL; they do not interfere.
+
+**Moving off FASTPANEL.** At first the panel only shows sites created in FASTPANEL. A button moves
+a site under the panel's management, one site at a time: the panel shows a plan and warnings, copies
+the files (the old ones stay in place), checks the site's response before and after, and restores the
+old settings by itself if the response got worse. Every moved site has a "Put it back" button.
 
 **Updates:** the "Update panel" button under Settings, no terminal needed.
 

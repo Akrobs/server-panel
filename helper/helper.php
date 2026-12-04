@@ -34,6 +34,7 @@ require __DIR__ . '/helper_checks.php';
 require __DIR__ . '/helper_nodes.php';
 require __DIR__ . '/helper_incidents.php';
 require __DIR__ . '/helper_digest.php';
+require __DIR__ . '/helper_adopt.php';
 require __DIR__ . '/helper_ai.php'; // чтобы клиент MySQL нашёл /root/.my.cnf
 
 const NGINX_BIN  = 'nginx';
@@ -4722,7 +4723,7 @@ switch ($cmd) {
         echo json_encode(site_config((string) ($argv[2] ?? '')), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
         break;
     default:
-        if (!ext_dispatch($cmd, $argv) && !ai_dispatch($cmd) && !widget_dispatch($cmd, $argv) && !tools_dispatch($cmd, $argv) && !screen_dispatch($cmd, $argv) && !snap_dispatch($cmd, $argv) && !checks_dispatch($cmd, $argv) && !nodes_dispatch($cmd, $argv) && !incidents_dispatch($cmd, $argv) && !digest_dispatch($cmd, $argv)) {
+        if (!ext_dispatch($cmd, $argv) && !ai_dispatch($cmd) && !widget_dispatch($cmd, $argv) && !tools_dispatch($cmd, $argv) && !screen_dispatch($cmd, $argv) && !snap_dispatch($cmd, $argv) && !checks_dispatch($cmd, $argv) && !nodes_dispatch($cmd, $argv) && !incidents_dispatch($cmd, $argv) && !digest_dispatch($cmd, $argv) && !adopt_dispatch($cmd, $argv)) {
             fail('Неизвестная команда');
         }
 }

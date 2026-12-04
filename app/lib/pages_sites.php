@@ -74,6 +74,7 @@ function page_domains(): void
     }
     echo '</div>';
     if (can('manager')) {
+        echo sites_adopted_block();
         echo sites_removed_block();
     }
     layout('Сайты', 'domains', (string) ob_get_clean(), 'Все сайты из настроек nginx. Нажмите на сайт, чтобы открыть его страницу: адрес, настройки, доступность, посещения.');
@@ -516,6 +517,9 @@ function page_site_view(): void
             echo '<a class="btn" href="?p=widget&amp;d=' . $q . '">ИИ-виджет</a>';
         }
         echo action_btn('', 'site_shot', $domain, shot_file($domain) ? 'Обновить снимок' : 'Сделать снимок', 'Снимок сайта', 'Панель откроет главную страницу сайта в браузере на сервере и сохранит её изображение. Занимает до минуты.');
+        if (empty($site['managed']) && can('admin')) { // сайт создан не в панели: его можно перевести под её управление
+            echo '<a class="btn" href="?p=adopt&amp;d=' . e(rawurlencode((string) $site['domain'])) . '">Перевести под управление панели</a> ';
+        }
         echo site_delete_btn($site);
     }
     echo '</div></div></section>';

@@ -1286,3 +1286,17 @@ main:has(> .screen) { min-width: 0; }
 
 /* Широкая таблица на узком экране листается внутри своей рамки, страница остаётся по ширине экрана */
 .scroll-x { overflow-x: auto; }
+
+/* Сайты → Перевод сайта под управление панели */
+.adopt-lead { max-width: 92ch; line-height: 1.5; }
+.adopt-facts { display: grid; grid-template-columns: minmax(120px, 200px) 1fr; gap: 6px 20px; margin: 14px 0; }
+.adopt-facts dt { color: var(--muted); font-size: .9rem; }
+.adopt-facts dd { margin: 0; overflow-wrap: anywhere; }
+.adopt-steps { margin: 8px 0 18px; padding-left: 22px; line-height: 1.6; max-width: 92ch; }
+.adopt-list { margin: 8px 0 14px; padding-left: 20px; line-height: 1.5; max-width: 96ch; overflow-wrap: anywhere; }
+.adopt-list.bad li { color: var(--bad); }
+.adopt-list.mono { font-size: .8rem; color: var(--muted); }
+.adopt-warn { padding: 12px 0; border-top: 1px solid var(--line); }
+.adopt-warn p { margin: 6px 0 0 26px; color: var(--muted); font-size: .9rem; line-height: 1.5; max-width: 90ch; }
+.adopt-warn .adopt-list { margin-left: 26px; }
+@media (max-width: 620px) { .adopt-facts { grid-template-columns: 1fr; gap: 2px; } .adopt-facts dd { margin-bottom: 8px; } .adopt-warn p, .adopt-warn .adopt-list { margin-left: 0; } }
