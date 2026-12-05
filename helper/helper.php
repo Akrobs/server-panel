@@ -3043,6 +3043,9 @@ function mail_clear_frozen(): void
 /* ---------- Аналитика посещений по журналам nginx ---------- */
 
 const LOG_RE  = '/^(\S+) \S+ \S+ \[([^\]]+)\] "([A-Z]+) (\S+)[^"]*" (\d{3}) (\d+|-)(?: "([^"]*)" "([^"]*)")?/';
+// Строка обычного вида, но в кавычках не запрос HTTP: пусто, обрывок TLS, чужой протокол. Так стучатся сканеры, nginx отвечает им 400.
+const LOG_JUNK_RE = '/^(\S+) \S+ \S+ \[([^\]]+)\] "(.{0,8192}?)" (\d{3}) (\d+|-)(?: "([^"]*)" "([^"]*)")?/';
+const LOG_JUNK = '(не HTTP-запрос)';
 const BOT_RE  = '/bot|crawl|spider|slurp|curl|wget|python|scrapy|headless|monitor|uptime|scan/i';
 
 function log_time(string $s): int
@@ -3057,6 +3060,22 @@ function log_time(string $s): int
         $cache[$k] = $dt ? $dt->getTimestamp() - (int) substr($s, 18, 2) : 0;
     }
     return $cache[$k] ? $cache[$k] + (int) substr($s, 18, 2) : 0;
+}
+
+/**
+ * Разбирает строку журнала доступа. В $m — те же поля, что даёт LOG_RE: адрес, время, метод, путь, код, байты, источник, клиент.
+ * Запрос, который не является запросом HTTP, тоже понятая строка: метод «-», вместо пути LOG_JUNK.
+ */
+function log_parse(string $line, ?array &$m): bool
+{
+    if (preg_match(LOG_RE, $line, $m)) {
+        return true;
+    }
+    if (!preg_match(LOG_JUNK_RE, $line, $j)) {
+        return false;
+    }
+    $m = [$j[0], $j[1], $j[2], '-', LOG_JUNK, $j[4], $j[5], $j[6] ?? '', $j[7] ?? ''];
+    return true;
 }
 
 /** Читает хвост журнала и вызывает $fn для каждой записи новее $since. Возвращает [разобрано, не разобрано, пример]. */
@@ -3075,8 +3094,8 @@ function log_iter(string $path, int $since, int $tail, callable $fn): array
         fgets($h);
     }
     while (($line = fgets($h)) !== false) {
-        if (!preg_match(LOG_RE, $line, $m)) {
-            $bad++;
+        if (!log_parse($line, $m)) {
+            $bad += trim($line) !== '' ? 1 : 0;
             if ($sample === '') {
                 $sample = substr(trim($line), 0, 300);
             }
@@ -3152,7 +3171,7 @@ function analytics(string $domain, int $hours): array
                     } elseif ($st >= 400) {
                         $row['e4']++;
                     }
-                    if ($ua !== '' && preg_match(BOT_RE, $ua)) {
+                    if (($url === LOG_JUNK && $st === 400) || ($ua !== '' && preg_match(BOT_RE, $ua))) { // не HTTP-запрос с ответом 400 шлют сканеры; 408 бывает и у обычного браузера
                         $row['bots']++;
                     }
                     if (!$detail) {

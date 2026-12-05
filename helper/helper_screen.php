@@ -208,6 +208,9 @@ function screen_is_auth(string $url): bool
  */
 function screen_is_probe(string $url, int $status): bool
 {
+    if ($url === LOG_JUNK) { // не запрос HTTP: обрывок TLS, чужой протокол — так проверяют, что слушает порт. 408 (клиент молчал) бывает и у обычного браузера
+        return $status === 400;
+    }
     if (preg_match('~(/\.env|/\.git|/\.aws|/\.ssh|/\.svn|wp-config|/boaform|eval-stdin)~i', $url)) {
         return true;
     }
@@ -517,7 +520,7 @@ function screen_scan(string $site = ''): array
         $okTs = (int) ($prev['ok'] ?? 0); // время последней понятой строки: по нему видно, читается ли журнал вообще
         $missN = 0;
         while (($line = fgets($h)) !== false) {
-            if (!preg_match(LOG_RE, $line, $m) || filter_var($m[1], FILTER_VALIDATE_IP) === false) {
+            if (!log_parse($line, $m) || filter_var($m[1], FILTER_VALIDATE_IP) === false) {
                 $missN += trim($line) !== '' ? 1 : 0;
                 continue;
             }
@@ -839,7 +842,7 @@ function screen_export(): array
         }
         $seen[$log] = ['ok' => 0, 'miss' => [$now, 0], 'in' => 0, 'shape' => ''];
         while (($line = fgets($h)) !== false) {
-            if (!preg_match(LOG_RE, $line, $m) || filter_var($m[1], FILTER_VALIDATE_IP) === false) {
+            if (!log_parse($line, $m) || filter_var($m[1], FILTER_VALIDATE_IP) === false) {
                 if (trim($line) !== '') {
                     $seen[$log]['miss'][1]++;
                     $seen[$log]['shape'] = $line;
@@ -998,7 +1001,7 @@ function screen_detail(string $ip): array
         }
         $prefix = $ip . ' ';
         while (($line = fgets($h)) !== false) {
-            if (strncmp($line, $prefix, strlen($prefix)) !== 0 || !preg_match(LOG_RE, $line, $m)) {
+            if (strncmp($line, $prefix, strlen($prefix)) !== 0 || !log_parse($line, $m)) {
                 continue; // чужие строки отсеиваем до разбора: так быстрее на больших журналах
             }
             $ts = log_time($m[2]);

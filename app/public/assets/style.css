@@ -1327,3 +1327,10 @@ main:has(> .screen) { min-width: 0; }
   .ai-history { position: static; }
   .ai-history ul { left: 0; right: 0; width: auto; }
 }
+
+/* Боковое меню на невысоком экране прокручивается: полоса тонкая и в цвет панели, а не системная белая */
+.side nav { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--muted) 45%, transparent) transparent; }
+.side nav::-webkit-scrollbar { width: 6px; }
+.side nav::-webkit-scrollbar-track { background: transparent; }
+.side nav::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--muted) 45%, transparent); border-radius: 6px; }
+.side nav::-webkit-scrollbar-button { display: none; }
