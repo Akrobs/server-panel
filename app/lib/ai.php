@@ -435,15 +435,26 @@ function page_ai(): void
         $result = [1, 'Сессия устарела, обновите страницу'];
     } elseif ($op === 'save') {
         @set_time_limit(120);
+        $sel = trim((string) ($_POST['model'] ?? ''));
+        $txt = trim((string) ($_POST['model_text'] ?? ''));
+        // Поле «вручную» бывает заполнено заранее текущей моделью. Если его не трогали, а в списке выбрали другую, действует выбор из списка
+        $model = $txt !== '' && !($sel !== '' && $txt === (string) ($_POST['model_text_was'] ?? '')) ? $txt : $sel;
+        session_write_close(); // проверка подключения идёт секунды: остальные страницы панели не должны её ждать
         $result = helper(['ai-save'], (string) json_encode(['provider' => (string) ($_POST['provider'] ?? 'auto'), 'key' => trim((string) ($_POST['key'] ?? '')), 'base' => trim((string) ($_POST['base'] ?? '')),
-            'model' => trim((string) (($_POST['model_text'] ?? '') !== '' ? $_POST['model_text'] : ($_POST['model'] ?? ''))), 'proxy' => trim((string) ($_POST['proxy'] ?? ''))]));
+            'model' => $model, 'proxy' => trim((string) ($_POST['proxy'] ?? ''))]));
+        session_start();
+        if ($result[0] !== 0) { // не сохранилось: показываем форму с тем, что ввели, а не с прежними настройками. Ключ не запоминаем
+            $_SESSION['ai_form'] = ['provider' => (string) ($_POST['provider'] ?? 'auto'), 'base' => trim((string) ($_POST['base'] ?? '')), 'model' => $model, 'proxy' => trim((string) ($_POST['proxy'] ?? ''))];
+        }
     } elseif ($op === 'exec_on' || $op === 'exec_off') {
         $result = helper(['ai-exec-mode'], (string) json_encode(['on' => $op === 'exec_on', 'login' => (string) $_SESSION['user'], 'password' => (string) ($_POST['password'] ?? '')]));
         audit('ai: выполнение команд ' . ($op === 'exec_on' ? 'включено' : 'выключено'), '', $result[0] === 0);
     } elseif ($op === 'spare') { // запасное подключение: другой ключ или другой поставщик
         @set_time_limit(120);
+        session_write_close();
         $result = helper(['ai-save'], (string) json_encode(['spare' => true, 'provider' => (string) ($_POST['provider'] ?? 'auto'), 'key' => trim((string) ($_POST['key'] ?? '')),
             'base' => trim((string) ($_POST['base'] ?? '')), 'model' => trim((string) ($_POST['model_text'] ?? ''))]));
+        session_start();
         audit('ai: добавлено запасное подключение', '', $result[0] === 0);
     } elseif ($op === 'use' || $op === 'drop') {
         $result = helper([$op === 'use' ? 'ai-use' : 'ai-drop'], (string) json_encode(['id' => (string) ($_POST['id'] ?? '')]));
@@ -524,24 +535,34 @@ function page_ai(): void
             . '<p class="muted">Нужен ключ любого поставщика ИИ или адрес своей модели в локальной сети.</p></div></section>';
     }
     echo howto_block('ai', !$c['configured']);
-    $custom = strpos((string) $c['provider'], 'custom') === 0; // свой сервер: формат OpenAI или Anthropic
+    $kept = null; // значения из неудавшегося сохранения: форма показывает их, а не прежние настройки
+    if (isset($_SESSION['ai_form']) && is_array($_SESSION['ai_form'])) {
+        $kept = $_SESSION['ai_form'];
+        unset($_SESSION['ai_form']);
+    }
+    $f = ['provider' => (string) ($kept['provider'] ?? $c['provider']), 'base' => (string) ($kept['base'] ?? $c['base']), 'model' => (string) ($kept['model'] ?? $c['model']), 'proxy' => (string) ($kept['proxy'] ?? $c['proxy'])];
+    $custom = strpos($f['provider'], 'custom') === 0; // свой сервер: формат OpenAI или Anthropic
+    $modelText = $f['model'] !== '' && !($c['models'] && in_array($f['model'], $c['models'], true)) ? $f['model'] : '';
     echo '<form class="panel form wide" method="post" action="?p=ai&amp;t=setup" autocomplete="off" id="ai-setup">' . csrf_field() . '<input type="hidden" name="op" value="save"><h2>' . ($c['configured'] ? 'Подключение' : 'Подключить ИИ') . '</h2>';
     if ($c['configured']) {
         echo '<p><span class="badge ok">Подключено</span> ' . e($c['provider_name']) . ' · модель <b>' . e($c['model']) . '</b>' . ($c['has_proxy'] ? ' · через прокси' : '') . '</p>';
     }
+    if ($kept) {
+        echo '<p class="ai-kept">Настройки не сохранены. В форме оставлено то, что вы ввели: исправьте и сохраните ещё раз. Действует прежнее подключение.</p>';
+    }
     echo '<div class="inline"><label>Поставщик<select name="provider" id="ai-provider"><option value="auto">Определить по ключу</option>';
     foreach ($c['providers'] as $id => $name) {
-        echo '<option value="' . e($id) . '"' . ($c['provider'] === $id ? ' selected' : '') . '>' . e($name) . '</option>';
+        echo '<option value="' . e($id) . '"' . ($f['provider'] === $id ? ' selected' : '') . '>' . e($name) . '</option>';
     }
     echo '</select></label><label style="flex:2">Ключ API<input name="key" type="text" class="masked" autocomplete="off" spellcheck="false" data-lpignore="true" placeholder="'
         . ($c['key_tail'] !== '' ? 'сохранён (…' . e($c['key_tail']) . '), оставьте пустым' : 'sk-…  ·  sk-ant-…  ·  AIza…') . '"></label></div>';
-    echo '<div class="inline" id="ai-custom"' . ($custom ? '' : ' hidden') . '><label style="flex:2">Адрес своего сервера<input name="base" class="mono" placeholder="http://192.168.1.50:8000/v1" value="' . e($custom ? $c['base'] : '') . '">'
+    echo '<div class="inline" id="ai-custom"' . ($custom ? '' : ' hidden') . '><label style="flex:2">Адрес своего сервера<input name="base" class="mono" placeholder="http://192.168.1.50:8000/v1" value="' . e($custom ? $f['base'] : '') . '">'
         . '<span class="muted">Любой сервер с интерфейсом OpenAI: vLLM, Ollama, LM Studio, llama.cpp. Ключ нужен, только если сервер его требует.</span></label></div>';
-    echo '<div class="inline"><label>Модель' . ($c['models'] ? '<select name="model"><option value="">Выбрать автоматически</option>' . implode('', array_map(function ($m) use ($c) {
-        return '<option' . ($m === $c['model'] ? ' selected' : '') . '>' . e($m) . '</option>';
+    echo '<div class="inline"><label>Модель' . ($c['models'] ? '<select name="model"><option value="">Выбрать автоматически</option>' . implode('', array_map(function ($m) use ($f) {
+        return '<option' . ($m === $f['model'] ? ' selected' : '') . '>' . e($m) . '</option>';
     }, $c['models'])) . '</select>' : '<span class="muted" style="padding:10px 0">список появится после подключения</span>') . '</label>'
-        . '<label>Или название вручную <span class="muted">можно с параметрами запроса: <span class="mono">модель@reasoning_effort=high</span></span><input name="model_text" class="mono" placeholder="например, qwen3-coder" value="' . e($c['models'] && in_array($c['model'], $c['models'], true) ? '' : $c['model']) . '"></label></div>';
-    echo '<label>Прокси <span class="muted">необязательно: если поставщик недоступен с адреса вашего сервера' . ($c['has_proxy'] ? '. Логин и пароль скрыты; чтобы убрать прокси, очистите поле' : '') . '</span><input name="proxy" class="mono" autocomplete="off" placeholder="http://user:password@203.0.113.5:3128 или socks5://…" value="' . e($c['proxy']) . '"></label>';
+        . '<label>Или название вручную <span class="muted">можно с параметрами запроса: <span class="mono">модель@reasoning_effort=high</span></span><input name="model_text" class="mono" placeholder="например, qwen3-coder" value="' . e($modelText) . '"><input type="hidden" name="model_text_was" value="' . e($modelText) . '"></label></div>';
+    echo '<label>Прокси <span class="muted">необязательно: если поставщик недоступен с адреса вашего сервера' . ($c['has_proxy'] ? '. Логин и пароль скрыты; чтобы убрать прокси, очистите поле' : '') . '</span><input name="proxy" class="mono" autocomplete="off" placeholder="http://user:password@203.0.113.5:3128 или socks5://…" value="' . e($f['proxy']) . '"></label>';
     echo '<div class="form-foot"><span class="muted">Панель проверит ключ и сама загрузит список моделей.</span><button class="btn primary" type="submit">' . ($c['configured'] ? 'Сохранить' : 'Подключить') . '</button></div></form>';
 
     if ($c['configured']) {

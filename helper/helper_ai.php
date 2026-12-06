@@ -185,6 +185,70 @@ function ai_detect(string $key): ?string
 }
 
 /** Запрос к поставщику через curl: ключ и адрес прокси передаются файлом, а не в строке запуска. */
+/** Адрес в своей сети или на этом же компьютере: прокси до него не нужен, и ждать его долго незачем. */
+function ai_local_host(string $host): bool
+{
+    $host = strtolower(trim($host, '[]'));
+    if ($host === 'localhost' || $host === 'host.docker.internal' || strpos($host, '.') === false || preg_match('/\.(local|lan|home|internal)$/', $host)) {
+        return true;
+    }
+    return filter_var($host, FILTER_VALIDATE_IP) !== false && filter_var($host, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) === false;
+}
+
+/** Панель работает внутри WSL (Linux в Windows): у такой установки свои причины потери связи с моделью на Windows. */
+function ai_is_wsl(): bool
+{
+    return stripos(php_uname('r'), 'microsoft') !== false;
+}
+
+/** Адрес Windows, как его видно из WSL: шлюз по умолчанию. Пусто, если узнать не удалось. */
+function ai_wsl_host(): string
+{
+    run(['ip', '-4', 'route', 'show', 'default'], $o);
+    return preg_match('/default via (\d+\.\d+\.\d+\.\d+)/', (string) $o, $m) ? $m[1] : '';
+}
+
+/**
+ * Что сказать, когда до модели не удалось достучаться. Для поставщика в интернете совет один (прокси),
+ * для своего сервера в локальной сети — другой: запущен ли он, слушает ли сеть, не закрыт ли порт.
+ */
+function ai_no_link(string $url, int $rc, string $detail, string $proxy, ?bool $wsl = null, ?string $gw = null): string
+{
+    $host = (string) parse_url($url, PHP_URL_HOST);
+    if ($proxy !== '' || !ai_local_host($host)) {
+        return "Нет связи с $host: $detail." . ($proxy !== '' ? ' Проверьте адрес прокси.' : ' Если поставщик недоступен из вашей страны, укажите прокси.');
+    }
+    $port = (int) (parse_url($url, PHP_URL_PORT) ?: (parse_url($url, PHP_URL_SCHEME) === 'https' ? 443 : 80));
+    if ($rc === 6) {
+        return "Имя «{$host}» не найдено. Проверьте адрес своего сервера: «ИИ-помощник» → «Подключение».";
+    }
+    $wsl = $wsl ?? ai_is_wsl();
+    $gw = $wsl ? ($gw ?? ai_wsl_host()) : '';
+    $nat = '/^172\.(1[6-9]|2\d|3[01])\./';
+    if ($gw !== '' && $host !== $gw && preg_match($nat, $host) && preg_match($nat, $gw)) { // самая частая причина в WSL: Windows перезагрузили, её адрес стал другим
+        return "Сервер модели по адресу $host:$port не ответил.\nПанель работает внутри WSL, а адрес Windows оттуда меняется после перезагрузки. Сейчас он $gw, а в подключении указан $host. "
+            . 'Исправьте адрес своего сервера: «ИИ-помощник» → «Подключение».';
+    }
+    if ($wsl && in_array($host, ['127.0.0.1', 'localhost'], true) && preg_match($nat, $gw)) { // в WSL «этот компьютер» — сама Linux, а модель обычно запущена в Windows
+        return "Сервер модели по адресу $host:$port не ответил.\nПанель работает внутри WSL: адрес $host здесь означает саму Linux, а не Windows. "
+            . "Если модель запущена в Windows, укажите в подключении адрес Windows, сейчас это $gw, и разрешите модели принимать подключения с других адресов (у Ollama — переменная OLLAMA_HOST=0.0.0.0).";
+    }
+    if (in_array($host, ['127.0.0.1', 'localhost', '::1'], true)) { // модель на этом же сервере: сеть и брандмауэр ни при чём
+        return "Сервер модели по адресу $host:$port не отвечает. Проверьте, что программа с моделью запущена на этом же сервере и слушает порт $port."
+            . ($wsl ? "\nПанель работает внутри WSL. Если модель запущена в Windows, а не в Linux, проверьте, что она запущена и что порт $port не занят другой программой." : '');
+    }
+    $refused = $rc === 7 || stripos($detail, 'refused') !== false; // 7 — в соединении отказано сразу, 28 — ответа не дождались
+    $msg = $refused ? "Сервер модели не принимает подключение: по адресу $host на порту $port никто не отвечает."
+        : "Сервер модели по адресу $host:$port не ответил: соединение не установилось.";
+    $msg .= "\nПроверьте по порядку:\n1. Программа с моделью запущена.\n"
+        . "2. Она принимает подключения с других адресов, а не только со своего компьютера. Ollama по умолчанию отвечает только себе: задайте ей переменную OLLAMA_HOST=0.0.0.0 и перезапустите её.\n"
+        . "3. Порт $port разрешён в брандмауэре компьютера, где работает модель.";
+    if ($wsl) {
+        $msg .= "\nПанель работает внутри WSL. Пункты 2 и 3 делаются в Windows: переменная OLLAMA_HOST задаётся в переменных среды Windows, порт открывается в брандмауэре Windows.";
+    }
+    return $msg;
+}
+
 function ai_http(string $method, string $url, array $headers, ?string $body, string $proxy, int $timeout): array
 {
     if (!which(['curl'])) {
@@ -196,7 +260,9 @@ function ai_http(string $method, string $url, array $headers, ?string $body, str
     $conf = tempnam(sys_get_temp_dir(), 'dai');
     $bodyFile = null;
     chmod($conf, 0600);
-    $lines = ['url = ' . $q($url), 'request = ' . $q($method), 'silent', 'show-error', 'location', 'max-time = ' . $timeout, 'connect-timeout = ' . min(15, max(3, $timeout)),
+    $lines = ['url = ' . $q($url), 'request = ' . $q($method), 'silent', 'show-error', 'location', 'max-time = ' . $timeout,
+        // свой сервер в локальной сети либо отвечает сразу, либо не ответит вовсе: не держим страницу 15 секунд
+        'connect-timeout = ' . ($proxy === '' && ai_local_host((string) parse_url($url, PHP_URL_HOST)) ? 5 : min(15, max(3, $timeout))),
         'write-out = "\n%{http_code}"', 'header = "Content-Type: application/json"', 'user-agent = "DewiarServerPanel/1"']; // своё имя, а не имя библиотеки: так просят шлюзы, например OpenCode
     foreach ($headers as $h) {
         $lines[] = 'header = ' . $q($h);
@@ -221,8 +287,7 @@ function ai_http(string $method, string $url, array $headers, ?string $body, str
     $code = $pos === false ? 0 : (int) substr($out, $pos + 1);
     $text = $pos === false ? $out : substr($out, 0, $pos);
     if ($rc !== 0 || $code === 0) {
-        $hint = $proxy !== '' ? ' Проверьте адрес прокси.' : ' Если поставщик недоступен из вашей страны, укажите прокси.';
-        return [0, '', 'Нет связи с ' . (string) parse_url($url, PHP_URL_HOST) . ': ' . trim(preg_replace('/^curl: \(\d+\)\s*/', '', trim($text)) ?: 'нет ответа') . '.' . $hint];
+        return [0, '', ai_no_link($url, $rc, trim(preg_replace('/^curl: \(\d+\)\s*/', '', trim($text)) ?: 'нет ответа'), $proxy)];
     }
     return [$code, $text, ''];
 }
@@ -259,7 +324,8 @@ function ai_error(int $code, string $body): string
 /** Список моделей, пригодных для разговора. Возвращает [список, ошибка, код ответа]. */
 function ai_models(array $c): array
 {
-    [$code, $body, $err] = ai_http('GET', $c['base'] . '/models' . ($c['provider'] === 'anthropic' ? '?limit=1000' : ''), ai_headers($c), null, $c['proxy'], 30);
+    [$code, $body, $err] = ai_http('GET', $c['base'] . '/models' . ($c['provider'] === 'anthropic' ? '?limit=1000' : ''), ai_headers($c), null, $c['proxy'],
+        $c['proxy'] === '' && ai_local_host((string) parse_url($c['base'], PHP_URL_HOST)) ? 12 : 30); // свой сервер отдаёт список сразу; ждать его полминуты незачем
     if ($err !== '') {
         return [[], $err, 0];
     }

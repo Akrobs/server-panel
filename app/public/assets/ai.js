@@ -12,6 +12,25 @@
     var row = sel.form.querySelector('[data-ai-custom]');
     sel.addEventListener('change', function () { row.hidden = sel.value.indexOf('custom') !== 0; });
   });
+  var setup = document.getElementById('ai-setup');
+  if (setup) { // модель: либо из списка, либо вручную — последнее изменённое поле очищает другое, чтобы не было двух ответов сразу
+    var mSel = setup.querySelector('select[name=model]'), mTxt = setup.querySelector('input[name=model_text]');
+    if (mSel && mTxt) {
+      mSel.addEventListener('change', function () { if (mSel.value) mTxt.value = ''; });
+      mTxt.addEventListener('input', function () { if (mTxt.value.trim()) mSel.value = ''; });
+    }
+  }
+  // Проверка подключения идёт несколько секунд: показываем это на кнопке и не даём отправить форму второй раз
+  Array.prototype.forEach.call(document.querySelectorAll('#ai-setup, .ai-spare-add form'), function (f) {
+    f.addEventListener('submit', function (ev) {
+      var b = f.querySelector('button[type=submit]');
+      if (ev.defaultPrevented || !b) return;
+      if (b.dataset.busy) { ev.preventDefault(); return; }
+      b.dataset.busy = '1';
+      b.textContent = 'Проверяю подключение…';
+      b.classList.add('busy');
+    });
+  });
   var dataEl = document.getElementById('ai-data');
   if (!dataEl) return;
 
@@ -83,7 +102,7 @@
     add('me', (files && files.length ? '<div class="ai-atts">' + filesHtml(files) + '</div>' : '') + '<p>' + esc(t).replace(/\n/g, '<br>') + '</p>');
   }
   function addBot(t) { if (t) add('bot', md(t)); }
-  function addNote(t, bad) { add('note' + (bad ? ' bad' : ''), '<p>' + esc(t) + '</p>'); }
+  function addNote(t, bad) { add('note' + (bad ? ' bad' : ''), '<p>' + esc(t).replace(/\n/g, '<br>') + '</p>'); } // ошибка связи бывает в несколько строк: причина и что проверить
 
   function termHead(label, cls) { return '<div class="ai-term-head"><span class="ai-dot"></span><span>' + label + '</span>' + (cls ? '<span class="ai-tag ' + cls + '">' + (cls === 'ok' ? 'выполнено' : cls === 'bad' ? 'ошибка' : cls) + '</span>' : '') + '</div>'; }
   function addRan(m) {

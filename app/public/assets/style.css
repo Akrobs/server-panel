@@ -1334,3 +1334,7 @@ main:has(> .screen) { min-width: 0; }
 .side nav::-webkit-scrollbar-track { background: transparent; }
 .side nav::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--muted) 45%, transparent); border-radius: 6px; }
 .side nav::-webkit-scrollbar-button { display: none; }
+
+/* ИИ-помощник → Подключение: несохранённые значения и кнопка во время проверки */
+.ai-kept { padding: 10px 14px; border-radius: 12px; background: var(--warn-bg); color: var(--warn); font-size: .92rem; line-height: 1.5; }
+.btn.busy { opacity: .7; cursor: progress; }
