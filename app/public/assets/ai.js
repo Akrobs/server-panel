@@ -108,7 +108,7 @@
   function addRan(m) {
     var lines = String(m.output || m.content || '').split('\n');
     var long = lines.length > 14;
-    add('term', termHead(m.confirmed ? 'Команда, подтверждена вами' : 'Команда', m.rc === 0 ? 'ok' : 'bad')
+    add('term', termHead(m.remembered ? 'Команда, разрешена вами ранее в этом диалоге' : m.confirmed ? 'Команда, подтверждена вами' : 'Команда', m.rc === 0 ? 'ok' : 'bad')
       + '<pre class="ai-cmd">' + esc(m.cmd) + '</pre>'
       + (long ? '<details><summary>Вывод: ' + lines.length + ' строк</summary><pre class="ai-out">' + esc(lines.join('\n')) + '</pre></details>' : '<pre class="ai-out">' + esc(lines.join('\n')) + '</pre>')
       + (m.rc !== 0 ? '<div class="ai-rc">код завершения ' + m.rc + '</div>' : ''));
@@ -121,12 +121,14 @@
     var danger = p.level === 'danger';
     var el = add('term ask' + (danger ? ' danger' : ''), termHead(danger ? 'Опасная команда: нужно ваше решение' : 'Нужно ваше подтверждение', '')
       + '<pre class="ai-cmd">' + esc(p.cmd) + '</pre><div class="ai-why">' + esc(p.why || '') + '</div>'
-      + '<div class="ai-actions"><button type="button" class="btn ' + (danger ? 'danger' : 'primary') + '" data-ok="1">Выполнить</button><button type="button" class="btn" data-ok="0">Отклонить</button></div>');
+      + '<div class="ai-actions"><button type="button" class="btn ' + (danger ? 'danger' : 'primary') + '" data-ok="1">Выполнить</button>'
+      + (p.can_remember ? '<button type="button" class="btn" data-ok="1" data-rem="1" title="Именно эта команда, слово в слово, будет выполняться в этом диалоге без вопроса">Выполнить и больше не спрашивать о ней</button>' : '')
+      + '<button type="button" class="btn" data-ok="0">Отклонить</button></div>');
     el.querySelectorAll('button').forEach(function (b) {
       b.addEventListener('click', function () {
         if (busy) return;
         el.remove();
-        call('decide', { approve: b.dataset.ok === '1' }, handle);
+        call('decide', { approve: b.dataset.ok === '1', remember: b.dataset.rem === '1' }, handle);
       });
     });
   }

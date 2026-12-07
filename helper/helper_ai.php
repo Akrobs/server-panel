@@ -730,7 +730,22 @@ const AI_SECRET_RE = '~(/etc/(shadow|gshadow|sudoers|ssl/private|dewiar-panel|ex
     . '|/\.ssh/|id_(rsa|ed25519|ecdsa|dsa)|ssh_host_\w+_key|\.(key|pem|p12|pfx|kdbx)\b|privkey|\.env\b|wp-config|configuration\.php|config\.(inc\.)?php|settings(\.local)?\.php|local\.xml|parameters\.ya?ml'
     . '|\.my\.cnf|\.pgpass|\.netrc|\.git-credentials|\.htpasswd|\.docker/config\.json|\.aws/|\.acme\.sh/|account\.conf|_history\b|/proc/\d+/environ|/proc/self/environ|\bpasswd\b.*ftp|ftpd\.passwd)~i';
 
-/** Возвращает ['read'|'confirm'|'danger', пояснение]. */
+/** Собирает полный путь из каталога и аргумента команды и убирает из него «.» и «..»: так «cd /etc && cat shadow» не обходит проверку. */
+function ai_full_path(string $cwd, string $tok): string
+{
+    $p = $tok[0] === '/' ? $tok : ($tok[0] === '~' ? '/root' . substr($tok, 1) : ($cwd !== '' ? "$cwd/$tok" : $tok));
+    $out = [];
+    foreach (explode('/', $p) as $seg) {
+        if ($seg === '..') {
+            array_pop($out);
+        } elseif ($seg !== '' && $seg !== '.') {
+            $out[] = $seg;
+        }
+    }
+    return ($p[0] === '/' ? '/' : '') . implode('/', $out);
+}
+
+/** Возвращает ['read'|'confirm'|'danger', пояснение, вид]. Вид «secret» — команда читает файл с паролями: такое решение панель не запоминает. */
 function ai_classify(string $cmd): array
 {
     $cmd = trim($cmd);
@@ -742,22 +757,29 @@ function ai_classify(string $cmd): array
         . '|\bufw\s+(disable|reset)|\bsystemctl\s+(stop|disable|mask)\s+\S*(ssh|sshd|nginx|apache2|httpd|mysql|mariadb|dewiar-panel)|\bchmod\s+(-R\s+)?777\s+/(\s|$)|\bchown\s+-R\s+\S+\s+/(\s|$)|authorized_keys|/etc/sudoers|\bvisudo\b|\bcrontab\s+-r~i', $cmd)) {
         return ['danger', 'Команда может остановить сервер, удалить данные или изменить доступ к нему.'];
     }
-    $c = (string) preg_replace('~\s2>(&1|/dev/null)~', ' ', ' ' . $cmd);
+    $secret = 'Команда читает файл, в котором могут быть пароли или ключи. Его содержимое уйдёт поставщику ИИ (явные пароли и ключи будут скрыты).';
+    $c = (string) preg_replace('~\s(?:[12&]?>\s?/dev/null|2>&1)(?=[\s;|&]|$)~', ' ', ' ' . $cmd); // вывод в никуда ничего не меняет
     if (preg_match('~[><`\n\r]|\$\(|\$\{|(?<!&)&(?!&)|\bsudo\b|\bsu\b~', $c)) {
         return ['confirm', 'Команда записывает данные, запускает вложенные команды или работает в фоне.'];
     }
     if (preg_match(AI_SECRET_RE, $c)) {
-        return ['confirm', 'Команда читает файл, в котором могут быть пароли или ключи. Его содержимое уйдёт поставщику ИИ (явные пароли и ключи будут скрыты).'];
+        return ['confirm', $secret, 'secret'];
     }
     $any = ['ls', 'cat', 'head', 'tail', 'grep', 'egrep', 'fgrep', 'zgrep', 'zcat', 'wc', 'sort', 'uniq', 'cut', 'tr', 'df', 'du', 'free', 'uptime', 'uname', 'hostname', 'whoami', 'id', 'date', 'stat', 'file',
         'which', 'whereis', 'ps', 'pgrep', 'lsblk', 'lscpu', 'lsmem', 'nproc', 'w', 'who', 'last', 'readlink', 'realpath', 'basename', 'dirname', 'echo', 'printf', 'true', 'getent', 'md5sum', 'sha256sum',
-        'diff', 'cmp', 'jq', 'column', 'nl', 'tac', 'vmstat', 'iostat', 'mpstat', 'lsof', 'nvidia-smi', 'sensors', 'findmnt', 'ss', 'netstat', 'mailq', 'pstree', 'lsb_release', 'arch', 'locale', 'tree', 'rev', 'fold', 'paste', 'expr', 'seq', 'test', '['];
+        'diff', 'cmp', 'jq', 'column', 'nl', 'tac', 'vmstat', 'iostat', 'mpstat', 'lsof', 'nvidia-smi', 'sensors', 'findmnt', 'ss', 'netstat', 'mailq', 'pstree', 'lsb_release', 'arch', 'locale', 'tree', 'rev', 'fold', 'paste', 'expr', 'seq', 'test', '[',
+        'false', 'pwd', 'type', 'groups', 'lsattr', 'getfacl', 'namei', 'ldd', 'lspci', 'lsusb', 'lsmod'];
+    $content = ['cat', 'head', 'tail', 'grep', 'egrep', 'fgrep', 'zgrep', 'zcat', 'sort', 'uniq', 'cut', 'tr', 'awk', 'sed', 'nl', 'tac', 'rev', 'fold', 'paste', 'column', 'jq', 'diff', 'cmp']; // показывают содержимое файлов
     // программа => разрешённые первые аргументы (регулярное выражение по всей строке аргументов)
     $limited = [
         'systemctl' => '~^(status|is-active|is-enabled|is-failed|list-units|list-unit-files|list-timers|list-sockets|show|cat|--failed|--version|get-default)\b~',
         'journalctl' => '~^(?!.*(--vacuum|--rotate|--flush|--sync|--relinquish|--setup-keys|-f\b|--follow)).*$~',
         'nginx' => '~^-[tTvV]$~', 'apache2ctl' => '~^(-[tSvVM]|configtest|status|fullstatus)$~', 'apachectl' => '~^(-[tSvVM]|configtest|status|fullstatus)$~', 'httpd' => '~^-[tSvVM]$~',
-        'php' => '~^(-v|-m|-i|--ini|--version|--ri \w+)$~', 'docker' => '~^(ps|images|logs(?!.*(-f\b|--follow))|stats --no-stream|inspect|version|info|top|port|network ls|volume ls|compose ps)\b~',
+        'php' => '~^(-v|-m|-i|--ini|--version|--ri \w+|-l \S+)$~',
+        'sed' => '~^-n\s+([\'"]?)\d+(,\d+)?p\1(\s+[^\s;|&]+)*$~', // только «показать строки с N по M»
+        'sysctl' => '~^(-a|(-n\s+)?[\w.]+)$~', 'ulimit' => '~^(-[a-zA-Z])?$~', 'sleep' => '~^\d{1,2}$~', 'command' => '~^-v \S+$~',
+        'systemd-analyze' => '~^(blame|time|critical-chain)?$~', 'loginctl' => '~^(list-sessions|list-users|show-session \S+|show-user \S+|session-status( \S+)?|user-status( \S+)?)?$~',
+        'resolvectl' => '~^(status|statistics|dns|domain)?$~', 'docker' => '~^(ps|images|logs(?!.*(-f\b|--follow))|stats --no-stream|inspect|version|info|top|port|network ls|volume ls|compose ps)\b~',
         'git' => '~^(-C \S+ )?(status|log|diff|branch|remote -v|show|describe|rev-parse)\b~', 'apt' => '~^(list|show|policy)\b~', 'apt-cache' => '~^(policy|show|search|madison|depends)\b~',
         'dpkg' => '~^(-l|-s|-L|-S|--get-selections|--list|--status|--print-architecture)\b~', 'dpkg-query' => '~^~', 'rpm' => '~^-q~', 'yum' => '~^(list|info|check-update)\b~', 'dnf' => '~^(list|info|check-update)\b~',
         'ufw' => '~^status\b~', 'fail2ban-client' => '~^(status|ping|version)\b~', 'cscli' => '~^(decisions list|alerts list|bouncers list|machines list|collections list|metrics|version)\b~', 'iptables' => '~^(-t \w+ )?(-L|-S|--list)\b~', 'ip6tables' => '~^(-t \w+ )?(-L|-S|--list)\b~', 'nft' => '~^list\b~',
@@ -768,6 +790,7 @@ function ai_classify(string $cmd): array
         'mount' => '~^$~', 'swapon' => '~^(--show|-s)?$~', 'blkid' => '~^~', 'sar' => '~^~', 'pm2' => '~^(list|ls|status|jlist|describe \S+|logs \S+ --nostream.*)$~', 'supervisorctl' => '~^status\b~',
         'mysqladmin' => '~^(status|processlist|ping|version|extended-status|variables)$~', 'redis-cli' => '~^(info|ping|dbsize)\b~', 'env' => '~^$~', 'tail' => '~^(?!.*(-[a-zA-Z]*f|--follow)\b).*$~',
     ];
+    $cwd = '/root'; // команды запускаются из /root
     foreach (preg_split('~\|\||&&|[|;]~', $c) as $part) {
         $part = trim($part);
         if ($part === '') {
@@ -776,6 +799,27 @@ function ai_classify(string $cmd): array
         [$prog, $args] = array_pad(preg_split('~\s+~', $part, 2), 2, '');
         $prog = basename($prog);
         $args = trim($args);
+        if ($prog === 'cd') { // переход в каталог сам ничего не меняет; запоминаем, куда перешли, чтобы проверить дальнейшие пути
+            $t = trim($args, "\"'");
+            if (preg_match('~\s~', $t)) {
+                return ['confirm', '«cd» с несколькими параметрами.'];
+            }
+            $cwd = $t === '-' ? '' : ai_full_path($cwd, $t === '' ? '~' : $t);
+            continue;
+        }
+        foreach (preg_split('~\s+~', $args) as $tok) { // пути относительно текущего каталога и с «..» проверяем в полном виде
+            $tok = trim($tok, "\"'");
+            if ($tok === '' || $tok[0] === '-') {
+                continue;
+            }
+            $full = ai_full_path($cwd, $tok);
+            if (preg_match(AI_SECRET_RE, $full)) {
+                return ['confirm', $secret, 'secret'];
+            }
+            if (in_array($prog, $content, true) && preg_match('~[*?\[{]~', $tok) && preg_match('~^/(etc|root|home)(/|$)~', $full)) {
+                return ['confirm', 'Под шаблон в этом каталоге может попасть файл с паролями или ключами. Его содержимое уйдёт поставщику ИИ.', 'secret'];
+            }
+        }
         if (isset($limited[$prog])) {
             if (!preg_match($limited[$prog], $args)) {
                 return ['confirm', "«{$prog}» с такими параметрами может изменить состояние сервера или не завершиться сам."];
@@ -801,9 +845,9 @@ function ai_exec(): void
         echo json_encode(['state' => 'disabled'], $json);
         return;
     }
-    [$level, $why] = ai_classify($cmd);
+    [$level, $why, $kind] = ai_classify($cmd) + [2 => ''];
     if (!empty($in['dry']) || ($level !== 'read' && empty($in['confirmed']))) {
-        echo json_encode(['state' => $level === 'read' ? 'read' : 'confirm', 'level' => $level, 'why' => $why], $json);
+        echo json_encode(['state' => $level === 'read' ? 'read' : 'confirm', 'level' => $level, 'why' => $why, 'kind' => $kind], $json);
         return;
     }
     @file_put_contents(AI_LOG, date('c') . "\t" . ($level === 'read' ? 'auto' : 'confirmed') . "\t" . mb_substr((string) ($in['user'] ?? '-'), 0, 40) . "\t" . str_replace(["\n", "\r"], ' ', $cmd) . "\n", FILE_APPEND | LOCK_EX);

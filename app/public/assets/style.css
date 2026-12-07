@@ -410,7 +410,7 @@ dialog pre { box-shadow: var(--down); border-radius: 14px; padding: 12px; max-he
 .ai-msg.term summary { cursor: pointer; color: var(--term-sum); font-size: .82rem; }
 .ai-rc { padding: 0 14px 10px; font-size: .78rem; color: var(--term-bad); }
 .ai-why { padding: 0 14px 12px; font-size: .86rem; color: var(--term-soft); } .ai-why a { color: var(--term-good); }
-.ai-actions { display: flex; gap: 10px; padding: 0 14px 14px; }
+.ai-actions { display: flex; flex-wrap: wrap; gap: 10px; padding: 0 14px 14px; }
 .ai-actions .btn { box-shadow: none; } .ai-actions .btn:not(.primary):not(.danger) { background: var(--term-2); color: var(--term-text); }
 .ai-actions .btn.danger { background: var(--hot); color: var(--on-accent); }
 .ai-msg.term.ask { box-shadow: 0 10px 26px var(--term-shadow), 0 0 0 2px var(--ai-b); }

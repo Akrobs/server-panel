@@ -277,7 +277,11 @@ function ai_json(array $d): void
     echo json_encode($d, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
 }
 
-function ai_run(array &$chat, string $cmd, bool $confirmed): array
+/**
+ * Выполняет команду помощника. $remembered — команда не спрашивалась заново, потому что в этом диалоге
+ * человек уже разрешил выполнять именно её без вопроса.
+ */
+function ai_run(array &$chat, string $cmd, bool $confirmed, bool $remembered = false): array
 {
     @set_time_limit(150);
     [$rc, $out] = helper(['ai-exec'], (string) json_encode(['cmd' => $cmd, 'confirmed' => $confirmed, 'user' => (string) $_SESSION['user']]));
@@ -286,16 +290,21 @@ function ai_run(array &$chat, string $cmd, bool $confirmed): array
         return ['state' => 'error', 'error' => 'Помощник не смог выполнить команду: ' . mb_substr($out, 0, 300)];
     }
     if ($r['state'] === 'confirm') {
-        $chat['pending'] = ['cmd' => $cmd, 'level' => $r['level'], 'why' => $r['why']];
-        return ['state' => 'confirm', 'cmd' => $cmd, 'level' => $r['level'], 'why' => $r['why']];
+        // Запомнить можно только обычное подтверждение: опасные команды и чтение файлов с паролями спрашиваются каждый раз
+        $can = $r['level'] === 'confirm' && ($r['kind'] ?? '') !== 'secret';
+        if ($can && !$confirmed && in_array($cmd, (array) ($chat['allow'] ?? []), true)) {
+            return ai_run($chat, $cmd, true, true);
+        }
+        $chat['pending'] = ['cmd' => $cmd, 'level' => $r['level'], 'why' => $r['why'], 'can_remember' => $can];
+        return ['state' => 'confirm', 'cmd' => $cmd, 'level' => $r['level'], 'why' => $r['why'], 'can_remember' => $can];
     }
     if ($r['state'] === 'disabled') {
         $chat['messages'][] = ['role' => 'tool', 'cmd' => $cmd, 'state' => 'disabled', 'content' => '', 'rc' => 0];
         return ['state' => 'disabled', 'cmd' => $cmd];
     }
-    audit('ai: команда' . ($confirmed ? ' (подтверждена)' : ''), $cmd, (int) $r['rc'] === 0);
-    $chat['messages'][] = ['role' => 'tool', 'cmd' => $cmd, 'state' => 'ran', 'content' => (string) $r['output'], 'rc' => (int) $r['rc'], 'confirmed' => $confirmed];
-    return ['state' => 'ran', 'cmd' => $cmd, 'rc' => (int) $r['rc'], 'output' => (string) $r['output'], 'confirmed' => $confirmed, 'more' => true];
+    audit('ai: команда' . ($remembered ? ' (разрешена ранее в диалоге)' : ($confirmed ? ' (подтверждена)' : '')), $cmd, (int) $r['rc'] === 0);
+    $chat['messages'][] = ['role' => 'tool', 'cmd' => $cmd, 'state' => 'ran', 'content' => (string) $r['output'], 'rc' => (int) $r['rc'], 'confirmed' => $confirmed] + ($remembered ? ['remembered' => true] : []);
+    return ['state' => 'ran', 'cmd' => $cmd, 'rc' => (int) $r['rc'], 'output' => (string) $r['output'], 'confirmed' => $confirmed, 'remembered' => $remembered, 'more' => true];
 }
 
 /** Запросы страницы диалога. */
@@ -386,6 +395,9 @@ function ai_api(string $do): void
             return;
         }
         $cmd = (string) $chat['pending']['cmd'];
+        if (!empty($in['approve']) && !empty($in['remember']) && !empty($chat['pending']['can_remember'])) { // «не спрашивать о ней в этом диалоге»: только эта команда, слово в слово
+            $chat['allow'] = array_slice(array_values(array_unique(array_merge((array) ($chat['allow'] ?? []), [$cmd]))), -30);
+        }
         $chat['pending'] = null;
         if (empty($in['approve'])) {
             $chat['messages'][] = ['role' => 'tool', 'cmd' => $cmd, 'state' => 'denied', 'content' => '', 'rc' => 0];
@@ -461,6 +473,14 @@ function page_ai(): void
         audit($op === 'use' ? 'ai: основное подключение сменено' : 'ai: запасное подключение удалено', '', $result[0] === 0);
     } elseif ($op === 'forget') {
         $result = helper(['ai-forget']);
+    } elseif ($op === 'chat_allow_clear') { // забыть команды, разрешённые в диалоге без вопроса
+        $ch = ai_chat_load((string) ($_POST['id'] ?? ''));
+        if ($ch) {
+            $ch['allow'] = [];
+            ai_chat_save($ch);
+        }
+        header('Location: ?p=ai' . ($ch ? '&c=' . rawurlencode((string) $ch['id']) : ''));
+        exit;
     } elseif ($op === 'chat_del' || $op === 'chat_del_all') { // удаление диалогов: своих, вместе с вложениями
         $n = 0;
         foreach ($op === 'chat_del' ? [(string) ($_POST['id'] ?? '')] : array_column(ai_chat_list(), 'id') as $id) {
@@ -506,6 +526,8 @@ function page_ai(): void
                 return '<li><a href="?p=ai&amp;c=' . e($x['id']) . '">' . e($x['title']) . '<small>' . date('d.m H:i', $x['time']) . '</small></a>'
                     . $del((string) $x['id'], '×', 'ai-del-x', 'Удалить диалог «' . mb_substr((string) $x['title'], 0, 60) . '»? Вернуть его будет нельзя.') . '</li>';
             }, $list)) . '<li class="ai-del-all">' . $del('', 'Удалить все диалоги', 'btn small danger', 'Удалить все ваши диалоги с помощником (' . count($list) . ')? Вернуть их будет нельзя.') . '</li></ul></details>' : '')
+            . ($chat && !empty($chat['allow']) ? '<form method="post" action="?p=ai" class="ai-del">' . csrf_field() . '<input type="hidden" name="op" value="chat_allow_clear"><input type="hidden" name="id" value="' . e((string) $chat['id']) . '">'
+                . '<button class="btn" type="submit" title="' . e(implode("\n", (array) $chat['allow'])) . '">Снова спрашивать (' . count((array) $chat['allow']) . ')</button></form>' : '')
             . ($chat && !empty($chat['messages']) ? $del((string) $chat['id'], 'Удалить диалог', 'btn danger', 'Удалить этот диалог? Вернуть его будет нельзя.') : '')
             . '<a class="btn" href="?p=ai">Новый диалог</a></div>';
         echo '<section class="ai-chat" id="ai-chat"><div class="ai-log" id="ai-log" aria-live="polite"></div>'
