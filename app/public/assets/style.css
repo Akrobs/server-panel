@@ -1338,3 +1338,26 @@ main:has(> .screen) { min-width: 0; }
 /* ИИ-помощник → Подключение: несохранённые значения и кнопка во время проверки */
 .ai-kept { padding: 10px 14px; border-radius: 12px; background: var(--warn-bg); color: var(--warn); font-size: .92rem; line-height: 1.5; }
 .btn.busy { opacity: .7; cursor: progress; }
+
+/* ИИ-помощник: режим вопросов (о чём спрашивать перед выполнением команды) */
+.ai-bar { position: relative; }
+.ai-mode { position: static; } /* список раскрывается от левого края полосы: так он не выходит за экран, где бы ни стояла кнопка */
+.ai-mode summary { list-style: none; }
+.ai-mode summary::-webkit-details-marker { display: none; }
+.ai-mode summary b { font-weight: 600; }
+.ai-mode-services summary { color: var(--accent); }
+.ai-mode-most summary { color: var(--warn); box-shadow: var(--up), inset 0 0 0 1.5px var(--warn); }
+.ai-mode-list { position: absolute; left: 0; top: calc(100% + 8px); z-index: 6; width: min(540px, 100%); padding: 10px; background: var(--bg); border-radius: 16px; box-shadow: var(--up); }
+.ai-mode-item { display: flex; align-items: flex-start; gap: 12px; margin: 0; padding: 12px; border-radius: 12px; }
+.ai-mode-item + .ai-mode-item { border-top: 1px solid var(--line); border-radius: 0; }
+.ai-mode-item.on { box-shadow: var(--down); border-radius: 12px; border-top-color: transparent; }
+.ai-mode-item.on + .ai-mode-item { border-top-color: transparent; }
+.ai-mode-text { flex: 1; min-width: 0; }
+.ai-mode-text p { margin: 4px 0 0; color: var(--muted); font-size: .88rem; line-height: 1.45; }
+.ai-mode-text label { display: block; margin-top: 8px; font-size: .88rem; }
+.ai-mode-text input[type=password] { display: block; width: 100%; max-width: 260px; margin-top: 4px; }
+.ai-mode-foot { margin: 8px 12px 4px; color: var(--muted); font-size: .85rem; line-height: 1.45; }
+@media (max-width: 700px) {
+  .ai-mode-list { right: 0; width: auto; }
+  .ai-mode-item { flex-direction: column; }
+}

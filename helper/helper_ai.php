@@ -835,6 +835,313 @@ function ai_classify(string $cmd): array
     return ['read', ''];
 }
 
+/* ---------- Режимы вопросов: какие команды можно выполнять без подтверждения ---------- */
+
+// Куда команда не пишет без вопроса ни в каком режиме: учётные записи, ключи, автозапуск, сама панель, системные каталоги
+const AI_GUARD_RE = '~^/(etc/(passwd|shadow|gshadow|group|sudoers|ssh|cron|anacrontab|systemd|init\.d|rc\d?\.|rc\.local|profile|bash|environment|ld\.so|pam\.d|security|dewiar-panel|hosts(\.(allow|deny))?$|resolv\.conf|fstab|default/grub|apt|yum|dnf|letsencrypt|ssl/private)'
+    . '|root/\.|home/[^/]+/\.|boot|dev|proc|sys|bin|sbin|lib(32|64)?|usr/(bin|sbin|lib|libexec|local/s?bin|local/lib)|opt/dewiar|var/spool/cron|var/lib/dewiar)~';
+// Файлы, запись в которые равна запуску кода: сценарии сайтов и оболочки
+const AI_CODE_RE = '~(\.(php\d?|phtml|phar|cgi|pl|py|rb|sh|bash|js|mjs|cjs|htaccess|service|timer)|\.user\.ini|authorized_keys|/\.ssh(/.*)?|/\.git/hooks/.*)$~i';
+const AI_MODES = ['ask' => 0, 'services' => 1, 'most' => 2];
+
+/**
+ * Разбирает команду на части. Возвращает список частей: ['argv' => [...], 'raw' => текст до перенаправления, 'out' => [пути перенаправления вывода]],
+ * либо строку с причиной, если в команде есть то, что нельзя оценить по тексту: подстановки, переменные, фоновые задачи.
+ */
+function ai_split(string $cmd)
+{
+    $parts = [];
+    $cur = ['argv' => [], 'raw' => '', 'out' => []];
+    $word = null;
+    $redir = false; // следующее слово — путь перенаправления
+    $n = strlen($cmd);
+    $flush = function () use (&$cur, &$word, &$redir) {
+        if ($word === null) {
+            return;
+        }
+        if ($redir) {
+            $cur['out'][] = $word;
+            $redir = false;
+        } elseif ($cur['out']) {
+            $cur['bad'] = true; // слова после перенаправления: порядок необычный, не оцениваем
+        } else {
+            $cur['argv'][] = $word;
+        }
+        $word = null;
+    };
+    $start = 0;
+    $close = function (int $i) use (&$parts, &$cur, &$start, $cmd, $flush) {
+        $flush();
+        if ($cur['raw'] === '') {
+            $cur['raw'] = trim(substr($cmd, $start, $i - $start));
+        }
+        $parts[] = $cur;
+        $cur = ['argv' => [], 'raw' => '', 'out' => []];
+    };
+    for ($i = 0; $i < $n; $i++) {
+        $ch = $cmd[$i];
+        if ($ch === "'") {
+            $j = strpos($cmd, "'", $i + 1);
+            if ($j === false) {
+                return 'незакрытая кавычка';
+            }
+            $word = ($word ?? '') . substr($cmd, $i + 1, $j - $i - 1);
+            $i = $j;
+        } elseif ($ch === '"') {
+            $j = strpos($cmd, '"', $i + 1);
+            if ($j === false) {
+                return 'незакрытая кавычка';
+            }
+            $in = substr($cmd, $i + 1, $j - $i - 1);
+            if (strpbrk($in, '$`\\') !== false) {
+                return 'подстановка внутри кавычек';
+            }
+            $word = ($word ?? '') . $in;
+            $i = $j;
+        } elseif ($ch === ' ' || $ch === "\t") {
+            $flush();
+        } elseif ($ch === '>') {
+            if ($word !== null && preg_match('/^[12&]$/', $word)) {
+                $word = null; // «2>», «1>», «&>»: это номер потока, а не слово
+            }
+            $flush();
+            if ($cur['raw'] === '') {
+                $cur['raw'] = trim(substr($cmd, $start, $i - $start - (($i > 0 && preg_match('/[12&]/', $cmd[$i - 1]) && ($i < 2 || $cmd[$i - 2] === ' ')) ? 1 : 0)));
+            }
+            if (($cmd[$i + 1] ?? '') === '>') {
+                $i++;
+            }
+            if (($cmd[$i + 1] ?? '') === '&' && preg_match('/[12]/', $cmd[$i + 2] ?? '')) {
+                $i += 2; // «2>&1»: поток в поток, файла нет
+                continue;
+            }
+            if ($redir) {
+                return 'двойное перенаправление';
+            }
+            $redir = true;
+        } elseif ($ch === '|' || $ch === ';' || $ch === '&') {
+            $two = $ch !== ';' && ($cmd[$i + 1] ?? '') === $ch;
+            if ($ch === '&' && !$two) {
+                if (($cmd[$i + 1] ?? '') === '>') {
+                    $word = '&';
+                    continue;
+                }
+                return 'запуск в фоне';
+            }
+            if ($redir && $word === null) {
+                return 'перенаправление без пути';
+            }
+            $close($i);
+            $i += $two ? 1 : 0;
+            $start = $i + 1;
+        } elseif (strpos('$`\\<(){}#!', $ch) !== false || $ch === "\n" || $ch === "\r") {
+            return 'подстановка, переменная или вложенная команда';
+        } else {
+            $word = ($word ?? '') . $ch;
+        }
+    }
+    if ($redir && $word === null) {
+        return 'перенаправление без пути';
+    }
+    $close($n);
+    return array_values(array_filter($parts, function ($p) {
+        return $p['argv'] || $p['out'];
+    }));
+}
+
+/** Можно ли без вопроса писать по этому пути. Возвращает причину отказа или пустую строку. */
+function ai_write_guard(string $full): string
+{
+    if (preg_match('~[*?\[{]~', $full)) {
+        return 'путь записи задан шаблоном';
+    }
+    if (preg_match(AI_GUARD_RE, $full)) {
+        return 'запись в системный каталог, учётные записи, ключи или автозапуск';
+    }
+    if (preg_match(AI_CODE_RE, $full)) {
+        return 'запись в файл, который выполняется как программа';
+    }
+    if (preg_match(AI_SECRET_RE, $full)) {
+        return 'файл с паролями или ключами';
+    }
+    return '';
+}
+
+/**
+ * Самый узкий режим, который может выполнить команду без вопроса: 'services', 'most' или '' (спрашивать всегда).
+ * Вторым значением — причина, если без вопроса нельзя. Всё, чего нет в списках ниже, спрашивается: список разрешающий, а не запрещающий.
+ */
+function ai_scope(string $cmd): array
+{
+    $parts = ai_split($cmd);
+    if (!is_array($parts)) {
+        return ['', "в команде есть $parts: по тексту не видно, что она сделает"];
+    }
+    $crit = '~^(ssh|sshd|dewiar-panel)(\.service|\.socket)?$~';
+    $need = 0;
+    $cwd = '/root';
+    foreach ($parts as $p) {
+        if (!empty($p['bad']) || !$p['argv']) {
+            return ['', 'необычный порядок перенаправления'];
+        }
+        $argv = $p['argv'];
+        $prog = basename($argv[0]);
+        if (strpos($argv[0], '/') !== false && strpos($argv[0], '/') !== 0) {
+            return ['', 'программа запускается по относительному пути'];
+        }
+        $args = array_slice($argv, 1);
+        $opts = array_values(array_filter($args, function ($a) {
+            return $a !== '' && $a[0] === '-';
+        }));
+        $rest = array_values(array_filter($args, function ($a) {
+            return $a === '' || $a[0] !== '-';
+        }));
+        foreach ($rest as $a) { // ни одна часть команды не должна читать файл с паролями
+            if ($a !== '' && preg_match(AI_SECRET_RE, ai_full_path($cwd, $a))) {
+                return ['', 'команда читает файл с паролями или ключами'];
+            }
+        }
+        foreach ($p['out'] as $o) {
+            if ($o === '/dev/null') {
+                continue;
+            }
+            if (($why = ai_write_guard(ai_full_path($cwd, $o))) !== '') {
+                return ['', $why];
+            }
+            $need = max($need, 2);
+        }
+        if ($prog === 'cd') {
+            $cwd = count($args) === 1 && $args[0] !== '-' ? ai_full_path($cwd, $args[0]) : '';
+            if ($cwd === '') {
+                return ['', '«cd» без понятного каталога'];
+            }
+            continue;
+        }
+        $guard = function (array $paths) use ($cwd): string {
+            foreach ($paths as $x) {
+                if (($why = ai_write_guard(ai_full_path($cwd, $x))) !== '') {
+                    return $why;
+                }
+            }
+            return '';
+        };
+        $only = function (array $allowed) use ($opts): bool { // все ключи команды из разрешённых
+            return !array_diff($opts, $allowed);
+        };
+        $rank = 9;
+        $why = "«{$prog}» нет в списке команд, которые можно выполнять без вопроса";
+        if (in_array($prog, ['echo', 'printf'], true) || ($p['raw'] !== '' && ai_classify($p['raw'])[0] === 'read')) { // echo лишь печатает: подстановок в команде нет, это проверено при разборе
+            $rank = 0;
+        } elseif ($prog === 'systemctl' && !$opts) {
+            $sub = $rest[0] ?? '';
+            $units = array_slice($rest, 1);
+            if (array_filter($units, function ($u) use ($crit) {
+                return preg_match($crit, $u);
+            })) {
+                $why = 'служба, от которой зависит доступ к серверу или сама панель';
+            } elseif ((in_array($sub, ['restart', 'reload', 'start', 'try-restart', 'reload-or-restart', 'try-reload-or-restart'], true) && $units) || (in_array($sub, ['daemon-reload', 'reset-failed'], true))) {
+                $rank = 1;
+            } elseif (in_array($sub, ['stop', 'enable', 'disable', 'unmask'], true) && $units) {
+                $rank = 2;
+            }
+        } elseif ($prog === 'service' && !$opts && count($rest) === 2 && !preg_match($crit, $rest[0])) {
+            $rank = in_array($rest[1], ['restart', 'reload', 'start'], true) ? 1 : ($rest[1] === 'stop' ? 2 : 9);
+        } elseif ($prog === 'nginx' && $args === ['-s', 'reload'] || $prog === 'nginx' && $args === ['-s', 'reopen']) {
+            $rank = 1;
+        } elseif (in_array($prog, ['apachectl', 'apache2ctl'], true) && count($args) === 1 && in_array($args[0], ['graceful', 'restart', 'start'], true)) {
+            $rank = 1;
+        } elseif ($prog === 'supervisorctl' && !$opts && in_array($rest[0] ?? '', ['restart', 'start', 'reread', 'update'], true)) {
+            $rank = 1;
+        } elseif ($prog === 'pm2' && !$opts && count($rest) === 2 && in_array($rest[0], ['restart', 'reload'], true)) {
+            $rank = 1;
+        } elseif ($prog === 'docker' && !$opts && (in_array($rest[0] ?? '', ['restart', 'start'], true) && count($rest) > 1 || array_slice($rest, 0, 2) === ['compose', 'restart'])) {
+            $rank = 1;
+        } elseif (in_array($prog, ['postfix', 'rndc'], true) && $args === ['reload']) {
+            $rank = 1;
+        } elseif (in_array($prog, ['mkdir', 'touch'], true) && $only(['-p', '-v', '-a', '-m', '-c']) && $rest) {
+            [$rank, $why] = ($w = $guard($rest)) === '' ? [2, ''] : [9, $w];
+        } elseif (in_array($prog, ['cp', 'mv'], true) && $only(['-p', '-f', '-v', '-n', '-u', '-T', '--']) && count($rest) >= 2) {
+            // Только отдельные файлы: копия целого каталога может вынести наружу то, что лежит в нём глубже (ключи, настройки с паролями)
+            $src = array_slice($rest, 0, -1);
+            if (array_filter($src, function ($x) use ($cwd) {
+                return !is_file(ai_full_path($cwd, $x)) || is_link(ai_full_path($cwd, $x));
+            })) {
+                $why = 'без вопроса копируются и переносятся только отдельные существующие файлы';
+            } else {
+                [$rank, $why] = ($w = $guard($prog === 'mv' ? $rest : [end($rest)])) === '' ? [2, ''] : [9, $w]; // перенос ещё и убирает файл с прежнего места
+            }
+        } elseif (in_array($prog, ['chmod', 'chown', 'chgrp'], true) && $only(['-v', '-c', '-h']) && count($rest) >= 2) {
+            if ($prog === 'chmod' && preg_match('~s|^[1-7]\d{3}$~', $rest[0])) {
+                $why = 'права с особыми битами (запуск от имени владельца)';
+            } else {
+                [$rank, $why] = ($w = $guard(array_slice($rest, 1))) === '' ? [2, ''] : [9, $w];
+            }
+        } elseif ($prog === 'sed' && preg_match('~^-i(\.\w+)?$~', $args[0] ?? '')) {
+            $a = array_values(array_diff(array_slice($args, 1), ['-E', '-r']));
+            if (count($a) === 2 && preg_match('~^s([/|#,@]).*\1.*\1[gI\d]*$~s', $a[0]) && $a[1][0] !== '-') { // одна замена s/../../: без команд «e» и «w», которые запускают программы и пишут в другие файлы
+                [$rank, $why] = ($w = $guard([$a[1]])) === '' ? [2, ''] : [9, $w];
+            } else {
+                $why = 'правка «sed» сложнее одной замены';
+            }
+        } elseif ($prog === 'tee' && $only(['-a']) && $rest) {
+            [$rank, $why] = ($w = $guard($rest)) === '' ? [2, ''] : [9, $w];
+        } elseif (in_array($prog, ['apt', 'apt-get', 'dnf', 'yum'], true) && $only(['-y', '-q', '-qq', '--no-install-recommends', '--yes'])) {
+            $sub = $rest[0] ?? '';
+            $pk = array_slice($rest, 1);
+            if ($sub === 'update' && !$pk) {
+                $rank = 2;
+            } elseif ($sub === 'install' && $pk && !array_filter($pk, function ($x) {
+                return !preg_match('~^[a-z0-9][a-z0-9+.:=-]*$~i', $x);
+            })) {
+                $rank = 2;
+            } else {
+                $why = 'из действий с пакетами без вопроса идут только обновление списков и установка по имени';
+            }
+        } elseif (in_array($prog, ['rm', 'rmdir', 'unlink', 'shred', 'truncate', 'dd', 'find'], true)) {
+            $why = 'команда удаляет или стирает данные';
+        } elseif (in_array($prog, ['curl', 'wget', 'ssh', 'scp', 'sftp', 'rsync', 'nc', 'ncat', 'netcat', 'telnet', 'ftp', 'git', 'dig', 'nslookup', 'host', 'ping', 'mail', 'sendmail'], true)) {
+            $why = 'команда обращается в интернет';
+        } elseif (in_array($prog, ['mysql', 'mariadb', 'psql', 'mysqldump', 'pg_dump', 'redis-cli', 'mongosh', 'sqlite3'], true)) {
+            $why = 'команда работает с базой данных';
+        } elseif (in_array($prog, ['bash', 'sh', 'zsh', 'python', 'python3', 'perl', 'ruby', 'node', 'php', 'wp', 'composer', 'npm', 'npx', 'yarn', 'pip', 'pip3', 'make', 'xargs', 'eval', 'exec', 'source', '.', 'env', 'sudo', 'su', 'nohup', 'timeout', 'watch', 'at'], true)
+            || preg_match('~^php\d~', $prog)) {
+            $why = 'команда запускает другую программу или сценарий';
+        } elseif (in_array($prog, ['tar', 'zip', 'unzip', 'gzip', 'gunzip', 'ln'], true)) {
+            $why = 'архивы и ссылки могут вынести наружу или заменить больше, чем видно по команде';
+        } elseif (in_array($prog, ['useradd', 'usermod', 'userdel', 'groupadd', 'gpasswd', 'passwd', 'chpasswd', 'visudo', 'ufw', 'iptables', 'ip6tables', 'nft', 'firewall-cmd', 'crontab', 'kill', 'pkill', 'killall', 'mount', 'umount', 'swapoff', 'swapon', 'sysctl', 'ip'], true)) {
+            $why = 'команда меняет пользователей, брандмауэр, сеть, планировщик или останавливает процессы';
+        }
+        if ($rank === 9) {
+            return ['', $why];
+        }
+        $need = max($need, $rank);
+    }
+    return [$need <= 1 ? 'services' : 'most', ''];
+}
+
+/** Проверка пароля администратора панели: общая для включения доступа к серверу и для режима «почти всё без вопроса». Возвращает текст ошибки или ''. */
+function ai_admin_pass(string $login, string $pass): string
+{
+    $panel = is_file(PANEL_CFG) ? (array) (include PANEL_CFG) : [];
+    $hash = '';
+    if ($login !== '' && $login === (string) ($panel['login'] ?? '')) {
+        $hash = (string) ($panel['pass_hash'] ?? '');
+    } else {
+        $u = json_decode((string) @file_get_contents(AI_USERS), true);
+        if (is_array($u) && isset($u[$login]) && ($u[$login]['role'] ?? '') === 'admin') {
+            $hash = (string) ($u[$login]['hash'] ?? '');
+        }
+    }
+    if ($hash === '') {
+        return "Пользователь «{$login}» не найден среди администраторов панели.";
+    }
+    if ($pass === '' || !password_verify($pass, $hash)) {
+        sleep(2);
+        return "Пароль пользователя «{$login}» не подошёл. Нужен тот же пароль, с которым вы входите в панель.";
+    }
+    return '';
+}
+
 function ai_exec(): void
 {
     $in = stdin_json();
@@ -847,10 +1154,20 @@ function ai_exec(): void
     }
     [$level, $why, $kind] = ai_classify($cmd) + [2 => ''];
     if (!empty($in['dry']) || ($level !== 'read' && empty($in['confirmed']))) {
-        echo json_encode(['state' => $level === 'read' ? 'read' : 'confirm', 'level' => $level, 'why' => $why, 'kind' => $kind], $json);
+        // scope — самый узкий режим вопросов, в котором команду можно выполнить без подтверждения; у опасных и читающих пароли его нет
+        [$scope, $scopeWhy] = $level === 'confirm' && $kind !== 'secret' ? ai_scope($cmd) : ['', $level === 'danger' ? 'опасная команда' : 'команда читает файл с паролями или ключами'];
+        echo json_encode(['state' => $level === 'read' ? 'read' : 'confirm', 'level' => $level, 'why' => $why, 'kind' => $kind, 'scope' => $scope, 'scope_why' => $scopeWhy], $json);
         return;
     }
-    @file_put_contents(AI_LOG, date('c') . "\t" . ($level === 'read' ? 'auto' : 'confirmed') . "\t" . mb_substr((string) ($in['user'] ?? '-'), 0, 40) . "\t" . str_replace(["\n", "\r"], ' ', $cmd) . "\n", FILE_APPEND | LOCK_EX);
+    $via = preg_match('~^(mode:(services|most)|remembered)$~', (string) ($in['via'] ?? '')) ? (string) $in['via'] : 'confirmed'; // кто разрешил: человек сейчас, человек раньше в диалоге или выбранный им режим
+    if ($level !== 'read' && strpos($via, 'mode:') === 0) { // режим не доверяем панели на слово: команда должна сама подходить под него
+        [$scope] = $level === 'confirm' && $kind !== 'secret' ? ai_scope($cmd) : [''];
+        if ($scope === '' || AI_MODES[$scope] > AI_MODES[substr($via, 5)]) {
+            echo json_encode(['state' => 'confirm', 'level' => $level, 'why' => $why, 'kind' => $kind, 'scope' => $scope, 'scope_why' => 'режим эту команду не пропускает'], $json);
+            return;
+        }
+    }
+    @file_put_contents(AI_LOG, date('c') . "\t" . ($level === 'read' ? 'auto' : $via) . "\t" . mb_substr((string) ($in['user'] ?? '-'), 0, 40) . "\t" . str_replace(["\n", "\r"], ' ', $cmd) . "\n", FILE_APPEND | LOCK_EX);
     @chmod(AI_LOG, 0600);
     $start = microtime(true);
     $p = proc_open(['timeout', '-k', '5', '90', 'bash', '-c', $cmd], [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['redirect', 1]], $pipes, '/root',
@@ -982,6 +1299,13 @@ function ai_dispatch(string $cmd): bool
             return true;
         case 'ai-chat':
             ai_chat();
+            return true;
+        case 'ai-pass-check': // пароль администратора: подтверждение для режима «почти всё без вопроса»
+            $in = stdin_json();
+            if (($err = ai_admin_pass((string) ($in['login'] ?? ''), (string) ($in['password'] ?? ''))) !== '') {
+                fail($err);
+            }
+            echo "ok\n";
             return true;
         case 'ai-exec':
             ai_exec();
